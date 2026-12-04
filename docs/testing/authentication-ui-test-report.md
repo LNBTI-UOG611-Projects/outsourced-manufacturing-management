@@ -1,16 +1,16 @@
 # IOMDMS Authentication and Responsive UI Foundation — Technical Testing Report
 
-| Document attribute                | Value                                                                               |
-| --------------------------------- | ----------------------------------------------------------------------------------- |
-| Report version                    | 1.0                                                                                 |
-| Report date                       | 4 December 2026                                                                     |
-| Time zone                         | Asia/Colombo                                                                        |
-| Development branch                | `work/vismal`                                                                       |
-| Baseline                          | Local pre-integration foundation, including uncommitted implementation              |
-| Automated result                  | 97 tests passed; 483 assertions                                                     |
-| Developer-confirmed manual result | 22 checks passed                                                                    |
-| Integration status                | Three commits behind `origin/main`; reconciliation pending                          |
-| Readiness                         | Conditionally ready for integration review; not a production acceptance certificate |
+| Document attribute                | Value                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------ |
+| Report version                    | 1.1                                                                                  |
+| Report date                       | 4 December 2026                                                                      |
+| Time zone                         | Asia/Colombo                                                                         |
+| Development branch                | `work/vismal`                                                                        |
+| Baseline                          | Pre-integration evidence retained; post-integration verification added in Section 14 |
+| Automated result                  | 97 tests passed; 483 assertions                                                      |
+| Developer-confirmed manual result | 22 pre-integration checks and 14 post-integration smoke checks passed                |
+| Integration status                | Upstream integrated and conflicts resolved; local merge remains in progress          |
+| Readiness                         | READY FOR PULL REQUEST, subject to final Git review; not production acceptance       |
 
 ## 1. Purpose and scope
 
@@ -245,7 +245,7 @@ Do not include local environment files, logs, dumps, caches, dependencies, build
 
 | Priority / area              | Outstanding item                                                                                                                                                                             |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Integration                  | The branch is three commits behind `origin/main`; upstream dashboard/navigation changes require reconciliation.                                                                              |
+| Integration                  | Upstream reconciliation and verification are complete for the current local merge result; final Git review and merge completion remain pending. See Section 14.                              |
 | Profile validation           | Name validation permits 255 characters while the confirmed SQL name column permits 160. Email length and case-insensitive uniqueness handling also require alignment.                        |
 | Account deletion             | Restrictive business/audit foreign keys can prevent deletion once operational records reference an account. Retention and deletion behavior need an explicit policy and regression coverage. |
 | Administration               | Admin account creation, role administration, staff-profile workflows, and full account-state lifecycle functionality remain unfinished.                                                      |
@@ -257,9 +257,11 @@ Do not include local environment files, logs, dumps, caches, dependencies, build
 
 These limitations were not resolved by redesigning interfaces or modifying the confirmed database schema during the reporting task.
 
-## 12. Pre-integration readiness conclusion
+## 12. Original pre-integration readiness conclusion (historical evidence)
 
-**Conclusion: CONDITIONALLY READY for integration review.**
+> Sections 12 and 13 preserve the original pre-integration assessment and planned checklist. Their pending statements describe that earlier baseline; Section 14 records the completed integration verification and current verdict.
+
+**Original conclusion: CONDITIONALLY READY for integration review.**
 
 The pre-integration foundation has a passing automated baseline and 22 developer-confirmed manual checks. The recorded formatting issue is resolved. The implementation provides a tested starting point for team business-module development, not a completed system or completed Identity and Access Management module.
 
@@ -267,7 +269,7 @@ Upstream `origin/main` includes dashboard and navigation changes, including over
 
 Post-integration testing is pending. These results must not be represented as verification of the eventual merged tree. No commit, push, merge, rebase, branch switch, schema change, or development-data change was performed to produce this report.
 
-## 13. Post-integration verification checklist
+## 13. Original post-integration verification checklist (historical plan)
 
 - [ ] Reconcile upstream dashboard, route, navigation, and layout changes with the reviewed foundation.
 - [ ] Confirm the five-role enum values and all dashboard middleware remain intact.
@@ -286,3 +288,97 @@ Post-integration testing is pending. These results must not be represented as ve
 - [ ] Complete full system acceptance testing after operational modules are implemented.
 - [ ] Review the proposed commit file list; retain `IOMDMS_PROGRESS_AUDIT.md` locally while excluding it from the proposed commit.
 - [ ] Update this report's version and evidence with the post-integration outcome before claiming integrated readiness.
+
+## 14. Completed post-integration verification ? 4 December 2026
+
+### 14.1 Integration details and evidence boundary
+
+| Attribute                  | Verified integration result                                             |
+| -------------------------- | ----------------------------------------------------------------------- |
+| Development branch         | `work/vismal`                                                           |
+| Original foundation commit | `9f869d1`                                                               |
+| Integrated upstream commit | `3762fdf`                                                               |
+| Backup branch              | `backup/vismal-foundation`                                              |
+| Merge state                | Conflicts resolved and resolutions staged; merge commit not yet created |
+| Conflicts                  | All six successfully resolved                                           |
+| Conflict markers           | No unresolved conflict markers found                                    |
+
+The five role-dashboard add/add conflicts were resolved by preserving the custom Admin, Manager, Supervisor, Driver, and Worker dashboard implementations. The `routes/web.php` conflict was resolved by preserving protected routing, authentication and email-verification requirements, server-side role guards, role dashboard dispatch, the session-status endpoint, and the settings include. Existing history protections and account-security behavior were retained.
+
+Four upstream sidebar, navigation, and layout contributions were retained:
+
+- `resources/js/components/app-sidebar.tsx`
+- `resources/js/components/dashboard-title.tsx`
+- `resources/js/components/nav-user.tsx`
+- `resources/js/layouts/app/app-sidebar-layout.tsx`
+
+The legacy sidebar, user-menu, and layout components remain available to fallback layouts. `DashboardTitle` is unused by the five custom role dashboards and remains a review item rather than having been silently removed.
+
+The original three-commits-behind comparison in the pre-integration evidence remains historically accurate for that baseline. It does not mean reconciliation is still outstanding: commit `3762fdf` has now been integrated into the local merge result. Because the merge is uncommitted, commit-graph divergence alone does not describe the verified working tree.
+
+### 14.2 Post-integration automated verification
+
+These are results from the completed post-integration automated execution. They are distinct from the developer-confirmed manual smoke results below. This documentation update did not rerun the application suite.
+
+| Check                                 | Post-integration result         |
+| ------------------------------------- | ------------------------------- |
+| Complete PHP test suite               | PASS ? 97 tests, 483 assertions |
+| Laravel Pint                          | PASS                            |
+| PHPStan                               | PASS                            |
+| TypeScript                            | PASS                            |
+| Vite Plus formatting                  | PASS ? 100 files                |
+| Vite Plus lint                        | PASS ? 90 files                 |
+| Production frontend build             | PASS                            |
+| Git whitespace checks                 | PASS                            |
+| Unresolved conflict-marker inspection | PASS ? none found               |
+
+No automated regression was detected compared with the pre-integration baseline of 97 tests and 483 assertions. Formatting/lint file counts changed from 98/89 to 100/90 as the integrated source tree included upstream files; the test and assertion totals remained unchanged.
+
+Database-dependent tests were executed against the verified isolated `iomdms_test` database. The development database `iomdms`, its data, and the confirmed SQL schema remained unchanged.
+
+### 14.3 Developer-confirmed post-integration manual smoke tests
+
+All 14 checks below were explicitly confirmed by the developer as PASS after integration. They are not browser executions performed by the report author. No screenshots, browser versions, device models, or execution times were supplied for these checks.
+
+| Test ID      | Test description                    | Expected result                                                                          | Actual result ? developer-confirmed            | Status |
+| ------------ | ----------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------- | ------ |
+| POST-MAN-001 | Admin login and dashboard           | Admin reaches the correct authorized dashboard.                                          | Admin login and correct dashboard passed.      | PASS   |
+| POST-MAN-002 | Manager login and dashboard         | Manager reaches the correct authorized dashboard.                                        | Manager login and correct dashboard passed.    | PASS   |
+| POST-MAN-003 | Supervisor login and dashboard      | Supervisor reaches the correct authorized dashboard.                                     | Supervisor login and correct dashboard passed. | PASS   |
+| POST-MAN-004 | Driver login and dashboard          | Driver reaches the correct authorized dashboard.                                         | Driver login and correct dashboard passed.     | PASS   |
+| POST-MAN-005 | Worker login and dashboard          | Worker reaches the correct authorized dashboard.                                         | Worker login and correct dashboard passed.     | PASS   |
+| POST-MAN-006 | Desktop sidebar and navigation      | Existing desktop navigation remains functional.                                          | Desktop sidebar and navigation passed.         | PASS   |
+| POST-MAN-007 | Tablet taskbar and expandable menus | Tablet navigation and expandable menus remain usable.                                    | Tablet taskbar and expandable menus passed.    | PASS   |
+| POST-MAN-008 | Driver and Worker mobile navigation | Both mobile-first workspaces retain functional navigation.                               | Driver and Worker mobile navigation passed.    | PASS   |
+| POST-MAN-009 | Operational-role mobile restriction | Admin, Manager, and Supervisor show the larger-screen restriction below 768px.           | All three role restrictions passed.            | PASS   |
+| POST-MAN-010 | Profile and Security navigation     | Existing account destinations remain accessible through the appropriate shell.           | Profile and Security page navigation passed.   | PASS   |
+| POST-MAN-011 | Logout                              | Logout securely ends the authenticated session.                                          | Logout functionality passed.                   | PASS   |
+| POST-MAN-012 | Browser Back and Forward            | History navigation preserves the intended session protections.                           | Browser Back and Forward behavior passed.      | PASS   |
+| POST-MAN-013 | Cross-tab account switching         | Tabs reflect the current account rather than retaining the previous account's workspace. | Cross-tab account switching passed.            | PASS   |
+| POST-MAN-014 | Cross-role dashboard access         | Requests to unauthorized role dashboards return HTTP 403.                                | Cross-role dashboard access returned HTTP 403. | PASS   |
+
+**Post-integration manual smoke total: 14 PASS.** The original 22 pre-integration checks remain recorded in Section 6. The 14 smoke checks do not imply that every earlier detailed manual scenario or exact viewport measurement was separately repeated after integration.
+
+### 14.4 Retained limitations and pending acceptance
+
+The integration result does not resolve or remove the limitations in Section 11:
+
+- Profile length validation and case-insensitive email validation still require alignment with the confirmed SQL constraints.
+- Account deletion and retention policy remain outstanding where business/audit foreign keys restrict deletion.
+- Admin account administration, staff-profile workflows, and business modules remain unfinished.
+- Fine-grained zone, record, assignment, and active-journey authorization must accompany future business workflows.
+- Production HTTPS verification, production session-cookie configuration, and deployment-environment verification remain pending.
+- Full system acceptance testing remains pending after operational functionality is implemented.
+- Offline and storage-restricted cross-tab synchronization limitations remain applicable.
+
+The entire Identity and Access Management module and the complete IOMDMS system are **not** declared complete.
+
+### 14.5 Current foundation readiness conclusion
+
+**READY FOR PULL REQUEST, subject to final Git review.**
+
+The current integrated foundation has passed the complete automated baseline and all 14 developer-confirmed post-integration smoke checks. The earlier reconciliation and verification conditions are satisfied for this local merge result. This verdict applies to the authentication, authorization, security-settings, and responsive five-role UI foundation, not production readiness or complete business functionality.
+
+The local merge remains in progress. No merge commit has been created, and no push, merge completion, rebase, or branch switch is authorized by this report update. Final review must confirm the staged integration changes and select this documentation update intentionally before a future commit.
+
+`IOMDMS_PROGRESS_AUDIT.md` remains an untracked local document and must stay excluded from the proposed commit. The backup branch must remain preserved. Any subsequent source changes require the relevant checks to be rerun before relying on this readiness verdict.
