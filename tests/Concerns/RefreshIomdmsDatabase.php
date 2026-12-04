@@ -41,6 +41,8 @@ trait RefreshIomdmsDatabase
             '--path' => [
                 'database/migrations/2026_11_17_135029_add_fortify_columns_to_system_users_table.php',
                 'database/migrations/2026_11_17_164143_create_password_reset_tokens_table.php',
+                'database/migrations/2026_12_04_000000_add_status_to_net_types_table.php',
+                'database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php',
             ],
             '--force' => true,
         ])->assertExitCode(0);

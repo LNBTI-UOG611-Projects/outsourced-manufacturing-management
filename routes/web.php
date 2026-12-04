@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\SessionStatusController;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
@@ -21,6 +22,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
 
     Route::inertia('manager/dashboard', 'manager/dashboard')->middleware('role:'.UserRole::Manager->value)->name('manager.dashboard');
+    Route::middleware('role:'.UserRole::Manager->value)->prefix('manager/net-types')->name('manager.net-types.')->group(function () {
+        Route::get('/', [NetTypeController::class, 'index'])->name('index');
+        Route::post('/', [NetTypeController::class, 'store'])->name('store');
+        Route::patch('{netType}', [NetTypeController::class, 'update'])->whereUuid('netType')->name('update');
+        Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
+    });
     Route::inertia('supervisor/dashboard', 'supervisor/dashboard')->middleware('role:'.UserRole::Supervisor->value)->name('supervisor.dashboard');
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');

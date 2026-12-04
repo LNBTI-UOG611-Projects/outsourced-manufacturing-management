@@ -6,6 +6,7 @@ import {
     LayoutDashboard,
     LockKeyhole,
     MapPinned,
+    Package,
     ReceiptText,
     Route,
     Truck,
@@ -14,6 +15,7 @@ import {
     Wallet,
 } from 'lucide-react';
 import { dashboard } from '@/routes/manager';
+import { index as netTypes } from '@/routes/manager/net-types';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
@@ -33,6 +35,7 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
         items: [
             { title: 'Supervisors & Zones', icon: UsersRound },
             { title: 'Production Overview', icon: Factory },
+            { title: 'Net Types', href: netTypes.url(), icon: Package },
             { title: 'Distribution Overview', icon: Truck },
             { title: 'Live Route Monitoring', icon: MapPinned },
         ],

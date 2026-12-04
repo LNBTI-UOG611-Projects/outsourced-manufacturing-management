@@ -44,8 +44,13 @@ CREATE TABLE net_types (
     type_name VARCHAR(150) NOT NULL,
     unit_mfg_price NUMERIC(12,2) NOT NULL,
 
-    CONSTRAINT ck_net_types_unit_mfg_price CHECK (unit_mfg_price >= 0)
+    status VARCHAR(20) NOT NULL DEFAULT 'active',
+
+    CONSTRAINT ck_net_types_unit_mfg_price CHECK (unit_mfg_price >= 0),
+    CONSTRAINT ck_net_types_status CHECK (status IN ('active', 'inactive', 'discontinued'))
 );
+
+CREATE UNIQUE INDEX uq_net_types_name_ci ON net_types (lower(type_name));
 
 -- SUPPORT :: equipment
 CREATE TABLE equipment (
