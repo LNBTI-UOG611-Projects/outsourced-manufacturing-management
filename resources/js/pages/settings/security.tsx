@@ -67,7 +67,10 @@ export default function Security({ passwordRules, twoFactorStatus }: Props) {
                                     placeholder="Current password"
                                 />
 
-                                <InputError message={errors.current_password} />
+                                <InputError
+                                    className="text-brand-red dark:text-brand-red"
+                                    message={errors.current_password}
+                                />
                             </div>
 
                             <div className="grid gap-2">
@@ -83,7 +86,10 @@ export default function Security({ passwordRules, twoFactorStatus }: Props) {
                                     passwordrules={passwordRules}
                                 />
 
-                                <InputError message={errors.password} />
+                                <InputError
+                                    className="text-brand-red dark:text-brand-red"
+                                    message={errors.password}
+                                />
                             </div>
 
                             <div className="grid gap-2">
@@ -101,6 +107,7 @@ export default function Security({ passwordRules, twoFactorStatus }: Props) {
                                 />
 
                                 <InputError
+                                    className="text-brand-red dark:text-brand-red"
                                     message={errors.password_confirmation}
                                 />
                             </div>

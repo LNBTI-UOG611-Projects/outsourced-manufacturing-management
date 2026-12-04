@@ -5,6 +5,21 @@ use Illuminate\Support\Facades\Hash;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 
+test('two factor changes require successful password confirmation', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->postJson(route('two-factor.enable'))->assertStatus(423);
+    $this->postJson(route('password.confirm.store'), ['password' => 'incorrect'])
+        ->assertUnprocessable()->assertJsonValidationErrors('password');
+    $this->postJson(route('two-factor.enable'))->assertStatus(423);
+    $this->postJson(route('password.confirm.store'), ['password' => 'password'])
+        ->assertCreated()->assertSessionHas('auth.password_confirmed_at');
+    $this->postJson(route('two-factor.enable'))->assertSuccessful();
+
+    expect($user->fresh()->two_factor_secret)->not->toBeNull();
+    $this->getJson(route('two-factor.qr-code'))->assertOk()->assertJsonStructure(['svg']);
+});
+
 test('security page is displayed', function () {
     $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
 

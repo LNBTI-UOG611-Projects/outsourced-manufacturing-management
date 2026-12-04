@@ -1,5 +1,8 @@
 import { Head, useForm } from '@inertiajs/react';
 import { useState } from 'react';
+import { LoginLayout } from '@/pages/auth/login';
+import { store } from '@/routes/two-factor/login';
+import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react';
 
 export default function TwoFactorChallenge() {
     const [usingRecoveryCode, setUsingRecoveryCode] = useState(false);
@@ -18,20 +21,37 @@ export default function TwoFactorChallenge() {
         <>
             <Head title="Two-factor authentication" />
 
-            {/* The layout draws the card and the title. This line changes with
-                the mode, so it lives here and is pulled up under the title. */}
-            <p className="-mt-6 mb-6 text-center text-sm leading-relaxed text-balance text-slate-500 sm:text-base">
-                {usingRecoveryCode
-                    ? 'Enter one of your unused recovery codes.'
-                    : 'Enter the 6-digit code from your authenticator app.'}
-            </p>
+            <header className="mb-7 text-left">
+                <div className="mb-5 flex items-center gap-3">
+                    <span
+                        aria-hidden="true"
+                        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-blue text-white"
+                    >
+                        <ShieldCheck className="size-5" />
+                    </span>
+                    <span className="text-xs font-semibold tracking-[0.12em] text-brand-blue uppercase">
+                        Sign-in security
+                    </span>
+                </div>
+                <h1
+                    id="login-title"
+                    className="text-[28px] leading-tight font-semibold tracking-tight text-soft-black md:text-[30px]"
+                >
+                    Verify your sign-in
+                </h1>
+                <p className="mt-3 text-sm leading-relaxed text-ash-600">
+                    {usingRecoveryCode
+                        ? 'Enter one of your unused recovery codes.'
+                        : 'Enter the 6-digit code from your authenticator app.'}
+                </p>
+            </header>
 
             <form
                 className="space-y-5"
                 onSubmit={(event) => {
                     event.preventDefault();
 
-                    post('/two-factor-challenge', {
+                    post(store.url(), {
                         onFinish: () => reset(),
                     });
                 }}
@@ -39,7 +59,7 @@ export default function TwoFactorChallenge() {
                 <div className="grid gap-2">
                     <label
                         htmlFor="two-factor-code"
-                        className="block text-sm font-medium text-slate-700"
+                        className="block text-sm font-medium text-ash-700"
                     >
                         {label}
                     </label>
@@ -65,10 +85,10 @@ export default function TwoFactorChallenge() {
                         aria-describedby={
                             error ? 'two-factor-code-error' : undefined
                         }
-                        className={`h-12 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 text-base text-slate-900 transition-colors outline-none placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-blue-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-blue-600/15 aria-invalid:border-red-500 aria-invalid:ring-4 aria-invalid:ring-red-500/15 ${
+                        className={`h-14 w-full rounded-lg border border-ash-300 bg-ash-50 px-4 text-base text-soft-black transition-colors outline-none placeholder:text-ash-500 hover:border-ash-400 focus-visible:border-brand-blue focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-brand-blue/15 aria-invalid:border-brand-red aria-invalid:ring-2 aria-invalid:ring-brand-red/20 ${
                             usingRecoveryCode
                                 ? ''
-                                : 'text-center text-xl font-medium tracking-[0.4em]'
+                                : 'text-center font-mono text-2xl font-medium tracking-[0.3em]'
                         }`}
                         required
                     />
@@ -77,7 +97,7 @@ export default function TwoFactorChallenge() {
                         <p
                             id="two-factor-code-error"
                             role="alert"
-                            className="text-sm text-red-600"
+                            className="text-sm text-brand-red"
                         >
                             {error}
                         </p>
@@ -87,22 +107,31 @@ export default function TwoFactorChallenge() {
                 <button
                     type="submit"
                     disabled={processing}
-                    className="h-12 w-full rounded-xl bg-blue-600 px-4 text-base font-semibold text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-700 focus-visible:ring-4 focus-visible:ring-blue-600/25 focus-visible:outline-none active:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-70"
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-blue px-4 text-sm font-semibold text-white transition-colors hover:bg-brand-blue-hover focus-visible:ring-2 focus-visible:ring-brand-blue/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70"
                 >
                     {processing ? 'Verifying…' : 'Verify and sign in'}
+                    {!processing && (
+                        <ArrowRight aria-hidden="true" className="size-4" />
+                    )}
                 </button>
 
-                <div className="flex justify-center">
+                <div className="border-t border-ash-200 pt-4 text-center">
+                    <p className="text-xs leading-relaxed text-ash-500">
+                        {usingRecoveryCode
+                            ? 'Have access to your authenticator app?'
+                            : 'Can’t access your authenticator app?'}
+                    </p>
                     <button
                         type="button"
                         disabled={processing}
-                        className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-600 no-underline transition-colors hover:text-blue-700 focus-visible:ring-4 focus-visible:ring-blue-600/15 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex min-h-11 items-center gap-2 rounded px-2 text-sm font-medium text-brand-blue no-underline transition-colors hover:text-brand-blue-hover focus-visible:ring-2 focus-visible:ring-brand-blue/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                         onClick={() => {
                             reset();
                             clearErrors();
                             setUsingRecoveryCode((current) => !current);
                         }}
                     >
+                        <KeyRound aria-hidden="true" className="size-4" />
                         {usingRecoveryCode
                             ? 'Use an authenticator code'
                             : 'Use a recovery code'}
@@ -113,6 +142,4 @@ export default function TwoFactorChallenge() {
     );
 }
 
-TwoFactorChallenge.layout = {
-    title: 'Verify your sign-in',
-};
+TwoFactorChallenge.layout = [LoginLayout];

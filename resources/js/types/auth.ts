@@ -1,11 +1,20 @@
+export type UserRole =
+    | 'admin'
+    | 'manager'
+    | 'supervisor'
+    | 'delivery_staff'
+    | 'outside_worker';
+
 export type User = {
-    id: number;
+    user_id: string;
+    role: UserRole;
+    account_status: 'active' | 'deactivated';
+    profile_pic: string | null;
     name: string;
     email: string;
     avatar?: string;
     email_verified_at: string | null;
-    created_at: string;
-    updated_at: string;
+    two_factor_confirmed_at?: string | null;
     [key: string]: unknown;
 };
 

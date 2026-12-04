@@ -1,5 +1,6 @@
 import { Form, Head } from '@inertiajs/react';
-import type { PropsWithChildren } from 'react';
+import { ArrowRight, KeyRound } from 'lucide-react';
+import { LoginLayout } from '@/pages/auth/login';
 import InputError from '@/components/input-error';
 import PasswordInput from '@/components/password-input';
 import { Button } from '@/components/ui/button';
@@ -14,45 +15,37 @@ type Props = {
     passwordRules: string;
 };
 
-/* Same field styling as the login page */
 const fieldClass =
-    'h-12 rounded-xl border-slate-200 bg-slate-50 text-base text-slate-900 shadow-none transition-colors placeholder:text-slate-400 hover:border-slate-300 focus-visible:border-blue-600 focus-visible:bg-white focus-visible:ring-4 focus-visible:ring-blue-600/15 aria-invalid:border-red-500 aria-invalid:ring-red-500/15 md:text-base';
+    'h-12 rounded-lg border-ash-300 bg-white pl-4 pr-12 text-base text-soft-black shadow-none transition-colors placeholder:text-ash-500 hover:border-ash-400 focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/15 aria-invalid:border-brand-red aria-invalid:ring-brand-red/20 md:text-base dark:bg-white';
 
-/* Locked (read-only) email: slightly darker, no hover/focus highlight */
 const readOnlyFieldClass =
-    'h-12 cursor-default rounded-xl border-slate-200 bg-slate-100 text-base text-slate-600 shadow-none focus-visible:border-slate-300 focus-visible:ring-4 focus-visible:ring-slate-400/15 md:text-base';
-
-function ResetLayout({ children }: PropsWithChildren) {
-    return (
-        <main
-            aria-labelledby="reset-title"
-            className="grid min-h-dvh place-items-center bg-white px-5 py-10 text-slate-900 sm:bg-gradient-to-br sm:from-slate-50 sm:via-blue-50/60 sm:to-red-50/50 sm:px-8"
-        >
-            <div className="relative w-full max-w-md overflow-hidden bg-white sm:rounded-2xl sm:border sm:border-slate-200/80 sm:p-8 sm:shadow-xl sm:shadow-slate-900/5 md:p-10">
-                <div
-                    aria-hidden="true"
-                    className="absolute inset-x-0 top-0 hidden h-1 bg-gradient-to-r from-blue-600 to-red-500 sm:block"
-                />
-                {children}
-            </div>
-        </main>
-    );
-}
+    'h-12 cursor-default rounded-lg border-ash-200 bg-ash-100 px-4 text-base text-ash-600 shadow-none focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/15 md:text-base dark:bg-ash-100';
 
 export default function ResetPassword({ token, email, passwordRules }: Props) {
     return (
         <>
             <Head title="Reset password" />
 
-            <header className="mb-8 space-y-2 text-center">
+            <header className="mb-7 text-left">
+                <div className="mb-5 flex items-center gap-3">
+                    <span
+                        aria-hidden="true"
+                        className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-blue text-white"
+                    >
+                        <KeyRound className="size-5" />
+                    </span>
+                    <span className="text-xs font-semibold tracking-[0.12em] text-brand-blue uppercase">
+                        Account recovery
+                    </span>
+                </div>
                 <h1
-                    id="reset-title"
-                    className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl"
+                    id="login-title"
+                    className="text-[28px] leading-tight font-semibold tracking-tight text-soft-black md:text-[30px]"
                 >
-                    Reset password
+                    Set a new password
                 </h1>
-                <p className="text-sm leading-relaxed text-slate-500 sm:text-base">
-                    Please enter your new password below
+                <p className="mt-3 text-sm leading-relaxed text-ash-600">
+                    Choose a strong password to secure your account.
                 </p>
             </header>
 
@@ -66,12 +59,18 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                         <div className="grid gap-2">
                             <Label
                                 htmlFor="email"
-                                className="text-sm font-medium text-slate-700"
+                                className="text-sm font-medium text-ash-700"
                             >
-                                Email
+                                Email address
                             </Label>
                             <Input
                                 id="email"
+                                aria-invalid={Boolean(errors.email)}
+                                aria-describedby={
+                                    errors.email
+                                        ? 'reset-email-error'
+                                        : undefined
+                                }
                                 type="email"
                                 name="email"
                                 autoComplete="email"
@@ -80,62 +79,90 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                                 readOnly
                             />
                             <InputError
+                                id="reset-email-error"
+                                role="alert"
                                 message={errors.email}
-                                className="text-sm text-red-600"
+                                className="text-sm text-brand-red dark:text-brand-red"
                             />
                         </div>
 
                         <div className="grid gap-2">
                             <Label
                                 htmlFor="password"
-                                className="text-sm font-medium text-slate-700"
+                                className="text-sm font-medium text-ash-700"
                             >
-                                Password
+                                New password
                             </Label>
                             <PasswordInput
                                 id="password"
+                                aria-invalid={Boolean(errors.password)}
+                                aria-describedby={
+                                    errors.password
+                                        ? 'reset-password-error'
+                                        : undefined
+                                }
                                 name="password"
                                 autoComplete="new-password"
                                 className={fieldClass}
                                 autoFocus
-                                placeholder="Password"
+                                placeholder="Enter new password"
                                 passwordrules={passwordRules}
                             />
                             <InputError
+                                id="reset-password-error"
+                                role="alert"
                                 message={errors.password}
-                                className="text-sm text-red-600"
+                                className="text-sm text-brand-red dark:text-brand-red"
                             />
                         </div>
 
                         <div className="grid gap-2">
                             <Label
                                 htmlFor="password_confirmation"
-                                className="text-sm font-medium text-slate-700"
+                                className="text-sm font-medium text-ash-700"
                             >
                                 Confirm password
                             </Label>
                             <PasswordInput
                                 id="password_confirmation"
+                                aria-invalid={Boolean(
+                                    errors.password_confirmation,
+                                )}
+                                aria-describedby={
+                                    errors.password_confirmation
+                                        ? 'reset-password_confirmation-error'
+                                        : undefined
+                                }
                                 name="password_confirmation"
                                 autoComplete="new-password"
                                 className={fieldClass}
-                                placeholder="Confirm password"
+                                placeholder="Re-enter new password"
                                 passwordrules={passwordRules}
                             />
                             <InputError
+                                id="reset-password_confirmation-error"
+                                role="alert"
                                 message={errors.password_confirmation}
-                                className="text-sm text-red-600"
+                                className="text-sm text-brand-red dark:text-brand-red"
                             />
                         </div>
 
                         <Button
                             type="submit"
-                            className="mt-1 h-12 w-full rounded-xl bg-blue-600 text-base font-semibold text-white shadow-sm shadow-blue-600/20 transition-colors hover:bg-blue-700 focus-visible:ring-4 focus-visible:ring-blue-600/25 active:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-70"
+                            className="mt-1 h-12 w-full gap-2 rounded-lg bg-brand-blue text-sm font-semibold text-white shadow-none transition-colors hover:bg-brand-blue-hover focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/25 disabled:cursor-not-allowed disabled:opacity-70 dark:hover:bg-brand-blue-hover"
                             disabled={processing}
                             data-test="reset-password-button"
                         >
                             {processing && <Spinner />}
-                            Reset password
+                            {processing
+                                ? 'Resetting password?'
+                                : 'Reset password'}
+                            {!processing && (
+                                <ArrowRight
+                                    aria-hidden="true"
+                                    className="size-4"
+                                />
+                            )}
                         </Button>
                     </div>
                 )}
@@ -144,4 +171,4 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
     );
 }
 
-ResetPassword.layout = [ResetLayout];
+ResetPassword.layout = [LoginLayout];

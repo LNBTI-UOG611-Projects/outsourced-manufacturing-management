@@ -4,10 +4,26 @@ use App\Models\User;
 use Illuminate\Auth\Events\Verified;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
+use Inertia\Testing\AssertableInertia;
 use Laravel\Fortify\Features;
 
 beforeEach(function () {
     $this->skipUnlessFortifyHas(Features::emailVerification());
+});
+
+test('unverified password login leads to the verification popup page', function () {
+    $user = User::factory()->unverified()->create();
+
+    $this->post(route('login.store'), [
+        'email' => $user->email,
+        'password' => 'password',
+    ])->assertRedirect('/dashboard');
+
+    $this->assertAuthenticatedAs($user);
+    $this->get(route('dashboard'))->assertRedirect(route('verification.notice'));
+    $this->get(route('verification.notice'))->assertOk()->assertInertia(
+        fn (AssertableInertia $page) => $page->component('auth/verify-email'),
+    );
 });
 
 test('email verification screen can be rendered', function () {

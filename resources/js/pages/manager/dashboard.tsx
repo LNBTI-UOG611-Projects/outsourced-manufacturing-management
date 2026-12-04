@@ -1,14 +1,9 @@
 import { Head } from '@inertiajs/react';
-import DashboardTitle from '@/components/dashboard-title';
-
-export default function DriverDashboard() {
+export default function Dashboard() {
     return (
-        <main className="min-h-dvh w-full space-y-6 bg-white p-6 text-black">
-            <Head title="Manager Dashboard" />
-            <DashboardTitle title="Manager Dashboard" />
-            <p className="text-base text-black">
-                Test page for the Manager role.
-            </p>
-        </main>
+        <>
+            <Head title="Manager dashboard" />
+            <h1 className="sr-only">Manager dashboard</h1>
+        </>
     );
 }

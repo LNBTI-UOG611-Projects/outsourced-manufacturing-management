@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\UserRole;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -17,7 +18,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property string $user_id
  * @property string $name
  * @property string $email
- * @property string $role
+ * @property UserRole|null $role
  * @property string $account_status
  * @property string $password_hash
  * @property Carbon|null $email_verified_at
@@ -43,6 +44,13 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public $timestamps = false;
 
+    public function supportedRole(): ?UserRole
+    {
+        $role = $this->getAttributes()['role'] ?? null;
+
+        return is_string($role) ? UserRole::tryFrom($role) : null;
+    }
+
     public function getAuthPasswordName(): string
     {
         return 'password_hash';
@@ -54,6 +62,7 @@ class User extends Authenticatable implements MustVerifyEmail
     protected function casts(): array
     {
         return [
+            'role' => UserRole::class,
             'email_verified_at' => 'datetime',
             'password_hash' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
