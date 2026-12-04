@@ -1,4 +1,12 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import PasswordInput from '@/components/password-input';
+import {
+    Dialog,
+    DialogContent,
+    DialogTitle,
+    DialogDescription,
+} from '@/components/ui/dialog';
+import { store as confirmPassword } from '@/routes/password/confirm';
 import Heading from '@/components/heading';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -9,12 +17,14 @@ type Props = {
     initialStatus: TwoFactorStatus;
 };
 
+class PasswordConfirmationRequired extends Error {}
+
 const setupUrl = '/user/two-factor-authentication';
 
 async function fortifyRequest(
     path: string,
     method: 'GET' | 'POST' | 'DELETE' = 'GET',
-    body?: { code: string },
+    body?: { code: string } | { password: string },
 ): Promise<Response> {
     const headers = new Headers({ Accept: 'application/json' });
 
@@ -47,9 +57,7 @@ async function fortifyRequest(
     const response = await fetch(path, options);
 
     if (response.status === 423) {
-        throw new Error(
-            'Confirm your password using the link below, then return to Security settings and try again.',
-        );
+        throw new PasswordConfirmationRequired();
     }
 
     if (
@@ -61,10 +69,12 @@ async function fortifyRequest(
     }
 
     if (response.status === 422) {
-        const result: { errors?: { code?: string[] } } = await response.json();
+        const result: { errors?: { code?: string[]; password?: string[] } } =
+            await response.json();
 
         throw new Error(
-            result.errors?.code?.[0] ??
+            result.errors?.password?.[0] ??
+                result.errors?.code?.[0] ??
                 'Check the authenticator code and try again.',
         );
     }
@@ -85,6 +95,42 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
     const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const [confirmationOpen, setConfirmationOpen] = useState(false);
+    const [password, setPassword] = useState('');
+    const [confirmationError, setConfirmationError] = useState('');
+    const [confirming, setConfirming] = useState(false);
+    const pendingAction = useRef<(() => Promise<void>) | null>(null);
+
+    function closeConfirmation(open: boolean) {
+        setConfirmationOpen(open);
+        if (!open) {
+            setPassword('');
+            setConfirmationError('');
+            pendingAction.current = null;
+        }
+    }
+
+    async function submitConfirmation() {
+        setConfirming(true);
+        setConfirmationError('');
+        try {
+            await fortifyRequest(confirmPassword.url(), 'POST', { password });
+            const action = pendingAction.current;
+            closeConfirmation(false);
+            if (action) {
+                await run(action);
+            }
+        } catch (problem) {
+            setConfirmationError(
+                problem instanceof Error
+                    ? problem.message
+                    : 'Unable to confirm your password. Try again.',
+            );
+        } finally {
+            setPassword('');
+            setConfirming(false);
+        }
+    }
 
     async function run(action: () => Promise<void>) {
         setBusy(true);
@@ -93,6 +139,12 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
         try {
             await action();
         } catch (problem) {
+            if (problem instanceof PasswordConfirmationRequired) {
+                pendingAction.current = action;
+                setConfirmationError('');
+                setConfirmationOpen(true);
+                return;
+            }
             setError(
                 problem instanceof Error
                     ? problem.message
@@ -169,20 +221,72 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
             </p>
 
             {error && (
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="text-sm text-brand-red">
                     {error}
                 </p>
             )}
 
-            <a href="/user/confirm-password" className="text-sm underline">
-                Confirm your password if prompted
-            </a>
+            <Dialog open={confirmationOpen} onOpenChange={closeConfirmation}>
+                <DialogContent className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border-0 bg-ash-50 p-6 text-soft-black sm:max-w-md [&>button]:flex [&>button]:size-11 [&>button]:items-center [&>button]:justify-center [&>button]:text-ash-500">
+                    <DialogTitle className="pr-10 text-xl font-semibold">
+                        Confirm your password
+                    </DialogTitle>
+                    <DialogDescription className="text-sm text-ash-500">
+                        Enter your current password to continue with 2FA.
+                    </DialogDescription>
+                    <form
+                        className="space-y-4"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void submitConfirmation();
+                        }}
+                    >
+                        <div className="grid gap-2">
+                            <Label htmlFor="two-factor-password">
+                                Current password
+                            </Label>
+                            <PasswordInput
+                                id="two-factor-password"
+                                autoComplete="current-password"
+                                required
+                                value={password}
+                                onChange={(event) =>
+                                    setPassword(event.target.value)
+                                }
+                                aria-invalid={Boolean(confirmationError)}
+                                aria-describedby={
+                                    confirmationError
+                                        ? 'two-factor-password-error'
+                                        : undefined
+                                }
+                                className="h-12 border-ash-300 bg-white text-base text-soft-black aria-invalid:border-brand-red aria-invalid:ring-brand-red/20 md:text-base dark:bg-white"
+                            />
+                            {confirmationError && (
+                                <p
+                                    id="two-factor-password-error"
+                                    role="alert"
+                                    className="text-sm text-brand-red"
+                                >
+                                    {confirmationError}
+                                </p>
+                            )}
+                        </div>
+                        <Button
+                            type="submit"
+                            disabled={confirming}
+                            className="h-12 w-full bg-brand-blue text-white hover:bg-brand-blue-hover dark:hover:bg-brand-blue-hover"
+                        >
+                            {confirming ? 'Confirming?' : 'Confirm password'}
+                        </Button>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {status === 'disabled' && (
                 <div>
                     <Button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || confirmationOpen}
                         onClick={() => void run(enable)}
                     >
                         Enable 2FA
@@ -201,7 +305,7 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
                     ) : (
                         <Button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || confirmationOpen}
                             onClick={() => void run(loadQrCode)}
                         >
                             Show setup QR code
@@ -232,7 +336,10 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
                             className="block w-full max-w-xs rounded-md border bg-background p-2"
                         />
 
-                        <Button type="submit" disabled={busy}>
+                        <Button
+                            type="submit"
+                            disabled={busy || confirmationOpen}
+                        >
                             Verify and enable 2FA
                         </Button>
                     </form>
@@ -244,7 +351,7 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
                     <Button
                         type="button"
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || confirmationOpen}
                         onClick={() => {
                             if (recoveryCodes.length > 0) {
                                 setRecoveryCodes([]);
@@ -279,7 +386,7 @@ export default function TwoFactorSettings({ initialStatus }: Props) {
                     <Button
                         type="button"
                         variant="outline"
-                        disabled={busy}
+                        disabled={busy || confirmationOpen}
                         onClick={() => void run(disable)}
                     >
                         {status === 'pending' ? 'Cancel setup' : 'Disable 2FA'}
