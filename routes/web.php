@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
+use App\Http\Controllers\Manufacturing\WeeklyStockController;
 use App\Http\Controllers\SessionStatusController;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
@@ -29,6 +30,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
     });
     Route::inertia('supervisor/dashboard', 'supervisor/dashboard')->middleware('role:'.UserRole::Supervisor->value)->name('supervisor.dashboard');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/weekly-stock')->name('supervisor.weekly-stock.')->group(function () {
+        Route::get('/', [WeeklyStockController::class, 'index'])->name('index');
+        Route::post('/', [WeeklyStockController::class, 'store'])->name('store');
+        Route::patch('{stockId}', [WeeklyStockController::class, 'update'])->whereUuid('stockId')->name('update');
+        Route::post('{stockId}/cancel', [WeeklyStockController::class, 'cancel'])->whereUuid('stockId')->name('cancel');
+    });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
 });

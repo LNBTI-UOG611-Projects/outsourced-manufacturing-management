@@ -16,6 +16,7 @@ import {
     Wrench,
 } from 'lucide-react';
 import { dashboard } from '@/routes/supervisor';
+import { index as weeklyStock } from '@/routes/supervisor/weekly-stock';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
@@ -34,7 +35,7 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
         label: 'Workforce & Production',
         items: [
             { title: 'Workers & Capacity', icon: UsersRound },
-            { title: 'Weekly Stock', icon: Package },
+            { title: 'Weekly Stock', href: weeklyStock.url(), icon: Package },
             { title: 'Net Progress', icon: ClipboardList },
         ],
     },

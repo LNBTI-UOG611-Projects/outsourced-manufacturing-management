@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Models;
+
+use App\StockStatus;
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * @property string $outside_worker_id
+ * @property StockStatus $status
+ */
+#[Fillable(['outside_worker_id', 'week_start_date', 'planned_quantity'])]
+class Stock extends Model
+{
+    use HasUuids;
+
+    public const BUSINESS_TIMEZONE = 'Asia/Colombo';
+
+    public const MAX_PLANNED_QUANTITY = 2147483647;
+
+    protected $table = 'iomdms.stocks';
+
+    protected $primaryKey = 'stock_id';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    public $timestamps = false;
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'week_start_date' => 'immutable_date:Y-m-d',
+            'planned_quantity' => 'integer',
+            'status' => StockStatus::class,
+        ];
+    }
+}

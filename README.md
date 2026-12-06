@@ -2,7 +2,9 @@
 
 🏭 Integrated Outsourced Manufacturing & Distribution Management System
 
-Team members should make changes on their own branches and open a pull request into `main` when ready for review.
+Develop and verify assigned features on the responsible developer's branch. Avishka uses `work/avishka`, Vismal uses `work/vismal`, and Abishek uses `work/abhishek`. Use an explicitly approved feature branch when needed. Commit and push completed features to the responsible developer's branch after individual review.
+
+Keep the shared authentication and dashboard foundation on `main`. Pull requests into `main` require explicit team approval during final integration. Coordinate shared schema changes and cross-module dependencies with the team, and preserve all approved targeted migrations in version control. Individual feature acceptance and final integration acceptance are separate milestones.
 
 ### Local PostgreSQL setup
 
@@ -15,8 +17,9 @@ Team members should make changes on their own branches and open a pull request i
     php artisan migrate --path=database/migrations/2026_11_17_164143_create_password_reset_tokens_table.php
     php artisan migrate --path=database/migrations/2026_12_04_000000_add_status_to_net_types_table.php
     php artisan migrate --path=database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php
+    php artisan migrate --path=database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php
     ```
 
 Use the targeted paths above for this setup. If the starter migration already created `password_reset_tokens`, keep the existing table and confirm its migration status with the team before running the targeted password-reset migration.
 
-For existing databases, see the [Net Type lifecycle migration instructions](database/sql/README.md#updating-each-developers-database).
+For existing databases, see the [Net Type migrations](database/sql/README.md#updating-each-developers-database) and the [Weekly Stock index migration](database/sql/README.md#scrum-29-weekly-stock-index).

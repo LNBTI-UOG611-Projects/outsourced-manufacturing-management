@@ -701,6 +701,7 @@ CREATE INDEX idx_supervisor_zone_assignments_zone ON supervisor_zone_assignments
 -- INDEXES :: manufacturing
 CREATE INDEX idx_worker_qualifications_net_type ON worker_qualifications (net_type_id);
 CREATE INDEX idx_stocks_worker_week ON stocks (outside_worker_id, week_start_date);
+CREATE UNIQUE INDEX uq_stocks_worker_week_active ON stocks (outside_worker_id, week_start_date) WHERE status <> 'cancelled';
 CREATE INDEX idx_stock_items_stock ON stock_items (stock_id);
 CREATE INDEX idx_stock_items_net_type ON stock_items (net_type_id);
 CREATE INDEX idx_stock_items_monthly_earning ON stock_items (monthly_earning_id);
