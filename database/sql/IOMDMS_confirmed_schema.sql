@@ -427,6 +427,8 @@ CREATE TABLE route_assignments (
 );
 
 -- MANUFACTURING :: stock_items
+CREATE SEQUENCE stock_item_net_no_seq AS BIGINT INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 1;
+
 CREATE TABLE stock_items (
     item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     stock_id UUID NOT NULL,

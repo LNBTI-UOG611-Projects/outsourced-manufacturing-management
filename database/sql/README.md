@@ -77,3 +77,21 @@ php artisan migrate --path=database/migrations/2026_12_06_000000_add_unique_work
 ```
 
 The transactional migration locks `iomdms.stocks` against writes while checking non-cancelled worker/week groups and creating or verifying the index. If duplicates exist, it reports the worker UUID, week and count, then stops. Review the affected records with the team before rerunning. The migration preserves records and foreign keys.
+
+## SCRUM-30 numbered StockItems
+
+`iomdms.stock_item_net_no_seq` is a standalone PostgreSQL `BIGINT` sequence with a minimum of 1, increment of 1, `NO CYCLE`, and `CACHE 1`. The server issues `NET-` numbers globally with a minimum of six digits. `NET-999999` advances to `NET-1000000` when there is no intervening issuance. The sequence never resets by worker, zone, week or year. The existing `stock_items.unique_net_no` constraint remains the final authority. Preserve existing serials exactly and keep issued numbers permanent.
+
+Fresh installations receive the sequence from the confirmed SQL. After obtaining the approved schema changes, each developer should verify the database target and migration ledger, apply outstanding targeted migrations in the documented order, then run this targeted migration only after approval for that database.
+
+```cmd
+php artisan migrate --path=database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php
+```
+
+The migration holds a `SHARE ROW EXCLUSIVE` lock on StockItems while inspecting the identifier namespace. It reserves the suffix of any case-insensitive `NET-` identifier consisting entirely of digits, regardless of padding, and starts a new sequence above the highest such suffix. Other identifiers remain untouched. Numeric values that exhaust the available BIGINT range stop migration. A sequence that already exists must match the required definition and have a next value above the stored numeric suffixes. An incompatible or exhausted sequence stops migration for review. The migration never rewinds it. Retain the sequence state when restoring data, including numbers issued and lost to rollbacks. A live catalog check can compare with retained records but cannot reconstruct issuance history after an external reset or a data-only restore. PostgreSQL does not roll back `nextval`, so failed operations can leave gaps. The migration is forward-only to preserve number history.
+
+The internal writer generates one complete allocation for an existing Planned Stock with zero items. Line quantities must be positive integers, each Net Type may appear only once, and the total must equal the planned quantity. The parent remains Planned. New items capture the exact current rate from the locked Active Net Type and begin Planned at zero progress without verification, handover or earnings data. A generated-number collision aborts the item transaction without rewinding the sequence. Price changes preserve prior snapshots.
+
+SCRUM-30 exposes only read-only Supervisor item details. SCRUM-31 will call the generator with real qualification and capacity validation after it locks the selected Net Types and before it writes items. Keep the order as Stock header, Supervisor, Zone, assignments, worker records, Net Types in UUID order, qualification/capacity records, then child writes. The generator owns the transaction and runs the required caller-supplied validation while holding the locks. Do not expose it as a production write operation until that validation exists. Current-or-future week and complete Monday–Sunday assignment coverage apply conservatively until the SCRUM-31 allocation-date policy is agreed.
+
+Future decisions include physical printing and reprints, any pre-delivery correction policy, the parent status transition, the practical production submission limit, replay/idempotency, remaining capacity and special-net fallback. The internal 1,000-item guard bounds resources and does not establish an approved production limit. The proposal target is 95% of routine submissions of up to 40 items within five seconds.

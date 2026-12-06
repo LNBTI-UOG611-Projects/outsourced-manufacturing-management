@@ -6,6 +6,7 @@ use App\StockStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property string $outside_worker_id
@@ -29,6 +30,12 @@ class Stock extends Model
     public $incrementing = false;
 
     public $timestamps = false;
+
+    /** @return HasMany<StockItem, $this> */
+    public function items(): HasMany
+    {
+        return $this->hasMany(StockItem::class, 'stock_id', 'stock_id');
+    }
 
     /**
      * @return array<string, string>

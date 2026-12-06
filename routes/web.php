@@ -33,6 +33,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/weekly-stock')->name('supervisor.weekly-stock.')->group(function () {
         Route::get('/', [WeeklyStockController::class, 'index'])->name('index');
         Route::post('/', [WeeklyStockController::class, 'store'])->name('store');
+        Route::get('{stockId}/items', [WeeklyStockController::class, 'items'])->whereUuid('stockId')->name('items');
         Route::patch('{stockId}', [WeeklyStockController::class, 'update'])->whereUuid('stockId')->name('update');
         Route::post('{stockId}/cancel', [WeeklyStockController::class, 'cancel'])->whereUuid('stockId')->name('cancel');
     });

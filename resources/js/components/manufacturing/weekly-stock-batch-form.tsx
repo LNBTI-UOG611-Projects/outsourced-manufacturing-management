@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import { Check, ChevronDown, Plus } from 'lucide-react';
+import { Check, ChevronDown, Pencil, Plus } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import InputError from '@/components/input-error';
 import ProductionWeekPicker from '@/components/manufacturing/production-week-picker';
@@ -166,10 +166,10 @@ export default function WeeklyStockBatchForm({
                         type="button"
                         size="sm"
                         variant="destructive"
-                        className="bg-brand-red text-white hover:bg-brand-red-hover dark:bg-brand-red dark:hover:bg-brand-red-hover"
+                        className="gap-1.5 bg-brand-red text-white hover:bg-brand-red-hover dark:bg-brand-red dark:hover:bg-brand-red-hover"
                         aria-label={`Edit batch for ${batch.worker_name}`}
                     >
-                        Edit
+                        <Pencil aria-hidden="true" /> Edit
                     </Button>
                 ) : (
                     <Button type="button" disabled={zone === null}>

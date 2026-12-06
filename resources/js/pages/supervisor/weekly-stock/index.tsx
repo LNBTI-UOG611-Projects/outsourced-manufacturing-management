@@ -1,4 +1,5 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Eye } from 'lucide-react';
 import type { FormEvent } from 'react';
 import WeeklyStockBatchForm, {
     type WeeklyStockWorker,
@@ -8,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { index } from '@/routes/supervisor/weekly-stock';
+import { index, items } from '@/routes/supervisor/weekly-stock';
 
 const stockStatuses = {
     planned: {
@@ -180,7 +181,7 @@ export default function WeeklyStock({
                         workers={workers}
                     />
                     <div className="overflow-x-auto rounded-lg border bg-card text-card-foreground">
-                        <table className="w-full min-w-[42rem] table-fixed text-center text-sm">
+                        <table className="w-full min-w-[46rem] table-fixed text-center text-sm">
                             <caption className="sr-only">
                                 Weekly stock batches in your authorized zone
                             </caption>
@@ -194,27 +195,33 @@ export default function WeeklyStock({
                                     </th>
                                     <th
                                         scope="col"
-                                        className="px-3 py-3 text-left font-semibold"
+                                        className="w-[17%] px-3 py-3 text-left font-semibold"
                                     >
                                         Zone
                                     </th>
                                     <th
                                         scope="col"
-                                        className="px-3 py-3 font-semibold"
+                                        className="w-32 px-2 py-3 font-semibold whitespace-nowrap"
                                     >
                                         Production week
                                     </th>
                                     <th
                                         scope="col"
-                                        className="px-3 py-3 font-semibold"
+                                        className="w-34 px-2 py-3 font-semibold whitespace-nowrap"
                                     >
                                         Planned quantity
                                     </th>
                                     <th
                                         scope="col"
-                                        className="px-3 py-3 font-semibold"
+                                        className="w-26 px-2 py-3 font-semibold"
                                     >
                                         Status
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="w-24 px-2 py-3 font-semibold"
+                                    >
+                                        StockItems
                                     </th>
                                     <th
                                         scope="col"
@@ -227,13 +234,19 @@ export default function WeeklyStock({
                             <tbody className="divide-y">
                                 {batches.data.map((batch) => (
                                     <tr key={batch.stock_id}>
-                                        <td className="px-3 py-3 text-left font-medium [overflow-wrap:anywhere]">
+                                        <td
+                                            className="truncate px-3 py-2 text-left font-medium"
+                                            title={batch.worker_name}
+                                        >
                                             {batch.worker_name}
                                         </td>
-                                        <td className="px-3 py-3 text-left [overflow-wrap:anywhere]">
+                                        <td
+                                            className="truncate px-3 py-2 text-left"
+                                            title={batch.zone_name}
+                                        >
                                             {batch.zone_name}
                                         </td>
-                                        <td className="px-3 py-3">
+                                        <td className="px-2 py-2 whitespace-nowrap">
                                             <time
                                                 dateTime={batch.week_start_date}
                                             >
@@ -245,12 +258,12 @@ export default function WeeklyStock({
                                                 )}
                                             </time>
                                         </td>
-                                        <td className="px-3 py-3 tabular-nums">
+                                        <td className="px-2 py-2 whitespace-nowrap tabular-nums">
                                             {batch.planned_quantity.toLocaleString(
                                                 'en-LK',
                                             )}
                                         </td>
-                                        <td className="px-3 py-3">
+                                        <td className="px-2 py-2">
                                             <Badge
                                                 variant="outline"
                                                 className={
@@ -264,21 +277,54 @@ export default function WeeklyStock({
                                                 }
                                             </Badge>
                                         </td>
-                                        <td className="px-2 py-3">
-                                            {batch.manageable && (
-                                                <div className="flex justify-center gap-1">
-                                                    <WeeklyStockBatchForm
-                                                        batch={batch}
-                                                        zone={zone}
-                                                        workers={workers}
-                                                        currentWeek={
-                                                            currentWeek
-                                                        }
-                                                        maxPlannedQuantity={
-                                                            maxPlannedQuantity
-                                                        }
-                                                    />
-                                                </div>
+                                        <td className="px-2 py-2">
+                                            <Button
+                                                asChild
+                                                size="sm"
+                                                variant="outline"
+                                                className="gap-1.5"
+                                            >
+                                                <Link
+                                                    href={items(
+                                                        batch.stock_id,
+                                                        {
+                                                            query: {
+                                                                ...filters,
+                                                                return_page:
+                                                                    batches.current_page,
+                                                            },
+                                                        },
+                                                    )}
+                                                    aria-label={`View StockItems for ${batch.worker_name}`}
+                                                >
+                                                    <Eye aria-hidden="true" />
+                                                    View
+                                                </Link>
+                                            </Button>
+                                        </td>
+                                        <td className="px-2 py-2">
+                                            {batch.manageable ? (
+                                                <WeeklyStockBatchForm
+                                                    batch={batch}
+                                                    zone={zone}
+                                                    workers={workers}
+                                                    currentWeek={currentWeek}
+                                                    maxPlannedQuantity={
+                                                        maxPlannedQuantity
+                                                    }
+                                                />
+                                            ) : (
+                                                <>
+                                                    <span
+                                                        aria-hidden="true"
+                                                        className="text-muted-foreground"
+                                                    >
+                                                        —
+                                                    </span>
+                                                    <span className="sr-only">
+                                                        Editing unavailable
+                                                    </span>
+                                                </>
                                             )}
                                         </td>
                                     </tr>
@@ -286,7 +332,7 @@ export default function WeeklyStock({
                                 {batches.data.length === 0 && (
                                     <tr>
                                         <td
-                                            colSpan={6}
+                                            colSpan={7}
                                             className="px-4 py-8 text-muted-foreground"
                                         >
                                             {hasFilters

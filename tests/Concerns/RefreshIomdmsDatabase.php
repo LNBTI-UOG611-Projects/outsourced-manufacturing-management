@@ -45,6 +45,7 @@ trait RefreshIomdmsDatabase
                 'database/migrations/2026_12_04_000000_add_status_to_net_types_table.php',
                 'database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php',
                 'database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php',
+                'database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php',
             ],
             '--force' => true,
         ])->assertExitCode(0);
