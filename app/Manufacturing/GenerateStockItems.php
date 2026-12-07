@@ -8,61 +8,66 @@ use App\Models\User;
 use App\NetTypeStatus;
 use App\StockItemStatus;
 use App\StockStatus;
-use App\UserRole;
 use Carbon\CarbonImmutable;
-use Carbon\CarbonInterface;
-use Closure;
+use Illuminate\Database\Connection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use LogicException;
 
-/** @internal SCRUM-31 must supply real allocation validation before exposing a write entry point. */
+/** @internal Allocation route exposure is pending integration approval. */
 final class GenerateStockItems
 {
     public function __construct(
         private readonly WeeklyStockWorkforce $workforce,
         private readonly NetNumberGenerator $numbers,
+        private readonly StockAllocationValidator $validator,
     ) {}
 
     /**
-     * The caller supplies qualification and capacity validation under the locks owned by this transaction.
-     *
      * @param  array{outside_worker_id: string, week_start_date: string, planned_quantity: int}  $expected
      * @param  array<array-key, mixed>  $lines  Submitted line values to validate.
-     * @param  Closure(Stock, array<string, int>): void  $validateAllocation
      */
-    public function generate(User $supervisor, string $stockId, array $expected, array $lines, Closure $validateAllocation): void
+    public function generate(User $supervisor, string $stockId, array $expected, array $lines): void
     {
-        abort_unless($supervisor->supportedRole() === UserRole::Supervisor && $supervisor->hasVerifiedEmail() &&
-            $this->workforce->hasSupervisorProfile($supervisor->user_id), 403);
+        abort_unless($this->workforce->activeAllocationSupervisor($supervisor->user_id), 403);
 
-        $quantities = $this->quantities($lines);
+        $quantities = $this->validator->quantities($lines);
         $total = array_sum($quantities);
         $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
 
         try {
-            DB::transaction(function () use ($supervisor, $stockId, $expected, $quantities, $total, $today, $validateAllocation): void {
+            DB::transaction(function (Connection $connection) use ($supervisor, $stockId, $expected, $quantities, $total, $today): void {
+                if ($connection->transactionLevel() === 1) {
+                    $connection->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                } elseif ($connection->scalar('SHOW transaction_isolation') !== 'read committed') {
+                    throw new LogicException('Weekly Stock allocation requires a Read Committed transaction.');
+                }
                 $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
                 $zoneId = $this->workforce->lockCurrentZoneId($supervisor->user_id, $today);
-                abort_unless($zoneId !== null && $this->workforce->lockWorkerZone($stock->outside_worker_id) === $zoneId, 404);
+                abort_unless($zoneId !== null && $this->workforce->lockAllocationWorker($stock->outside_worker_id) === $zoneId, 404);
+                abort_unless($this->workforce->activeAllocationSupervisor($supervisor->user_id, lock: true), 403);
 
                 $week = CarbonImmutable::parse($stock->getRawOriginal('week_start_date'), Stock::BUSINESS_TIMEZONE);
                 $plannedQuantity = (int) $stock->getRawOriginal('planned_quantity');
-                if ($stock->outside_worker_id !== $expected['outside_worker_id'] || $week->toDateString() !== $expected['week_start_date'] ||
+                if ($stock->outside_worker_id !== strtolower($expected['outside_worker_id']) || $week->toDateString() !== $expected['week_start_date'] ||
                     $plannedQuantity !== $expected['planned_quantity']) {
-                    throw ValidationException::withMessages(['stock' => 'The weekly Stock changed. Reload it before allocating items.']);
+                    throw ValidationException::withMessages(['stale_stock' => 'The weekly Stock changed. Reload it before allocating items.']);
                 }
-                if ($stock->status !== StockStatus::Planned || $stock->items()->exists()) {
+                if ($stock->status !== StockStatus::Planned) {
                     throw ValidationException::withMessages(['stock' => 'Only Planned Stocks with no existing items can receive an initial allocation.']);
                 }
-                if ($this->workforce->lockWorkerZone($stock->outside_worker_id, eligibleOnly: true) !== $zoneId) {
+                if (! $this->workforce->lockAllocationWorkerEligibility($stock->outside_worker_id)) {
                     throw ValidationException::withMessages(['stock' => 'The outside worker is no longer eligible for allocation.']);
                 }
-                if (! $week->isMonday() || $week->lessThan($today->startOfWeek(CarbonInterface::MONDAY)) ||
-                    ! $this->workforce->coversWeek($supervisor->user_id, $zoneId, $today, $week) ||
-                    $this->workforce->hasWeekConflict($supervisor->user_id, $zoneId, $week)) {
+                if (! $this->workforce->canAllocateWeek($supervisor->user_id, $zoneId, $today, $week)) {
                     throw ValidationException::withMessages(['stock' => 'Allocation requires a current or future production week covered by your zone assignment without conflicts.']);
+                }
+                if ($stock->items()->exists()) {
+                    throw ValidationException::withMessages(['already_allocated' => 'This Stock already contains items. Initial allocation requires no existing items.']);
+                }
+                if ($plannedQuantity > Stock::MAX_PLANNED_QUANTITY) {
+                    throw ValidationException::withMessages(['oversized_stock' => 'Edit the planned quantity to at most '.number_format(Stock::MAX_PLANNED_QUANTITY).' items before allocating.']);
                 }
                 if ($plannedQuantity !== $total) {
                     throw ValidationException::withMessages(['lines' => 'Total item quantity must equal the planned Stock quantity.']);
@@ -74,7 +79,7 @@ final class GenerateStockItems
                     throw ValidationException::withMessages(['lines' => 'All selected Net Types must exist and be Active.']);
                 }
 
-                $validateAllocation($stock, $quantities);
+                $this->validator->enforce($stock, $quantities);
 
                 $numbers = $this->numbers->issue($total);
                 $rows = [];
@@ -103,38 +108,7 @@ final class GenerateStockItems
                 throw $exception;
             }
 
-            throw ValidationException::withMessages(['stock' => 'The StockItem number sequence conflicts with an existing identifier. Contact an administrator.']);
+            throw ValidationException::withMessages(['sequence' => 'The StockItem number sequence conflicts with an existing identifier. Contact an administrator.']);
         }
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $lines
-     * @return array<string, int>
-     */
-    private function quantities(array $lines): array
-    {
-        if ($lines === [] || count($lines) > NetNumberGenerator::MAX_BATCH_SIZE) {
-            throw ValidationException::withMessages(['lines' => 'Select at least one Net Type within the internal item limit.']);
-        }
-
-        $quantities = [];
-        $total = 0;
-        foreach ($lines as $line) {
-            if (! is_array($line) || array_diff(array_keys($line), ['net_type_id', 'quantity']) !== [] ||
-                ! is_string($line['net_type_id'] ?? null) || ! Str::isUuid($line['net_type_id']) ||
-                ! is_int($line['quantity'] ?? null) || $line['quantity'] < 1 || $line['quantity'] > NetNumberGenerator::MAX_BATCH_SIZE - $total) {
-                throw ValidationException::withMessages(['lines' => 'Each line requires a Net Type and a positive whole quantity within the internal item limit.']);
-            }
-
-            $id = strtolower($line['net_type_id']);
-            if (isset($quantities[$id])) {
-                throw ValidationException::withMessages(['lines' => 'Select each Net Type only once.']);
-            }
-
-            $quantities[$id] = $line['quantity'];
-            $total += $line['quantity'];
-        }
-
-        return $quantities;
     }
 }

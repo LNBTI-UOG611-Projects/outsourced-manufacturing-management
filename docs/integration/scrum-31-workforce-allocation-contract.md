@@ -1,0 +1,60 @@
+# IOMDMS SCRUM-31 — Workforce allocation integration contract
+
+| Attribute         | Value                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| Scope             | SCRUM-31 / M03-T04 · Phase 2                                                            |
+| Development owner | Avishka Sanduni (D2)                                                                    |
+| Approval          | Developer-approved for independent D2 development                                       |
+| D3 integration    | Pending SCRUM-25, SCRUM-26, SCRUM-50 and SCRUM-51 implementation and joint verification |
+
+## Shared data and business rules
+
+- The existing Stock supplies the worker, zone, production week and planned quantity. The worker and week can change through the existing authorized empty-header edit workflow. Allocation uses an empty Planned Stock, its exact planned quantity and distinct Active Net Types. Dates use `Asia/Colombo`. The current assignment must cover the action date and the full Monday–Sunday production week without conflicts.
+- A `worker_qualifications` row grants qualification for its `outside_worker_id` and `net_type_id`. The unique pair has one integer `weekly_capacity`. A missing row prohibits allocation. Zero capacity allows zero new items. There are no effective dates or separate qualification statuses.
+- Count StockItems joined through the worker's Stocks for that production week. Count every item on non-cancelled Stocks regardless of progress, including Completed and Verified items. Empty headers use no capacity. Remaining per type is the maximum of zero and `weekly_capacity − counted items of that type`. Unused capacity stays with its Net Type. Historical cancelled entries are preserved. A cancelled parent with items or a parent with more items than its planned quantity blocks new allocation until reviewed.
+- `availability_requests` applies to a worker and production week. Pending and rejected requests have no allocation effect. One approved `unavailable` request blocks allocation. One approved `quantity_change` sets a worker-wide ceiling. Subtract already committed units across all types and floor the result at zero. Per-type limits still apply. Any two or more approved rows are ambiguous, including identical decisions. Resolve the records before allocating.
+- The common application limit is **1,000 items** for creation, editing, and generation. PostgreSQL's integer column and existing records stay intact. Older oversized empty headers can be edited down or cancelled under the existing authorization and lifecycle rules.
+- Generate all items in the existing transaction. Snapshot each locked catalog rate into `stock_items.applied_unit_price`, assign the existing permanent global net number and set Planned with zero progress and null completion, verification, and earnings references. The parent remains Planned. Once populated it cannot be edited or cancelled through Weekly Stock. Retries detect an already populated parent before issuing any new number. Sequence values consumed by rolled-back operations remain issued.
+
+## Lock order for participating writers
+
+Use a short PostgreSQL **Read Committed** transaction. For an operation that needs both an existing Stock and worker, lock the Stock header first. The allocation writer then takes locks in this order.
+
+1. Stock header, `FOR UPDATE`.
+2. Supervisor profile, then authorized zone, `FOR UPDATE`.
+3. Assignment rows touching either endpoint in assignment UUID order, `FOR SHARE`. Resolve current authorization again and check the selected week under the locks.
+4. The exact `iomdms.outside_workers` row, `FOR NO KEY UPDATE`, before any shared lock on that row. Check its zone.
+5. Supervisor staff and account, followed by worker staff and account, `FOR SHARE OF staff, account`. Recheck verification, roles and active account/staff state as appropriate. The worker row is already protected by step 4.
+6. Selected Net Type rows in UUID order, `FOR SHARE`. Recheck status and use the locked rate.
+7. The worker's qualification rows in Net Type UUID order, then approved availability rows for the week in request UUID order, `FOR SHARE`.
+8. Query committed item usage, validate qualification and both limits, then issue sequence numbers and insert items. Keep the locks through commit.
+
+Use the same worker lock for qualification inserts, removals and capacity changes, and for availability inserts and approval changes that can alter effective allocation. Acquire it **before** reading commitments or changing dependent rows. Use deterministic order for multiple workers or Net Types. A stable worker row protects the missing-child case among participating writers. A foreign key or a lock on the currently matching qualification/availability rows does not provide that protocol by itself. Account, staff and assignment writers that touch multiple shared resources must follow the compatible order. If a future operation needs an existing Stock lock, taking it after the worker lock can deadlock with allocation.
+
+Read effective data after waiting for the lock. Allocation sets Read Committed for root writes and rejects a nested transaction with a different isolation level. Advisory options and suggestions use a separate read-only Repeatable Read snapshot. Transaction retries repeat validation. Keep emailable notifications, labels, and other external effects outside the allocation transaction.
+
+## D3 mutations and existing commitments
+
+D3's future application actions own writing qualifications, capacity and requests. Before qualification removal, capacity reduction, or approved availability changes, lock the worker and check affected committed allocation under the same policy and isolation. Reject a change that would make existing commitments invalid unless a separately authorized correction workflow exists. An earlier change committed under this protocol governs a later allocation. An earlier allocation committed under this protocol governs a later mutation.
+
+The protocol is cooperative. Writers that bypass it, including arbitrary SQL, can defeat the missing-row and usage guarantees. D3 should demonstrate both operation orderings against the real endpoints at integration. SCRUM-23 remains responsible for compatible assignment writes. D1 remains responsible for shared session invalidation policy.
+
+## Alternatives and caller contract
+
+Special-net fallback is read-only advice for another eligible worker in the same authorized zone and week. The worker must meet qualification, per-type capacity and approved availability checks. A populated or non-Planned existing Stock excludes the candidate. An empty existing Stock can be used as-is for a full request at the same planned quantity, or edited through Weekly Stock when its quantity differs. A worker without a non-cancelled Stock requires setup first. Single-type advice never represents a whole multi-type allocation. A matching full request and a single-type query have separate response scopes. Advice never transfers the original Stock, creates a new Stock, or reserves capacity.
+
+The response is limited to ten eligible workers ordered by worker UUID. It gives only worker identity, name, any usable Stock ID and next workflow step. Single-type advice on an existing header uses `review_existing` because the remainder of the allocation is unverified.
+
+The unregistered POST action expects JSON `expected` containing `outside_worker_id`, `week_start_date` and integer `planned_quantity`, plus `lines` containing `net_type_id` and integer `quantity`. Expected fields are compared against the locked header. Return navigation accepts only the existing filter and page fields. Authorization returns 403 for ineligible accounts and 404 for missing/out-of-zone Stocks or unresolved current zones. If later mounted under existing middleware, guest and email-verification behavior comes from that middleware. Stale and already allocated responses use 409 and distinct codes. A successful write returns 201 and the existing item details URL. Structured 422 errors distinguish invalid input, qualification, capacity, availability, oversized headers, historical ambiguity and numbering conflicts. Unexpected generation/database failures return a generic 503 from the action.
+
+## Evidence and handoff
+
+Phase 2 tests use committed or transactional synthetic records in guarded `iomdms_test`. The concurrency harness uses independent PHP processes and verifies each PostgreSQL connection before operating. It observes blocking PIDs and exercises the D2 writer, existing application Edit/Cancel and catalog endpoints, and controlled D3 mutation participants. The latter are test-only transactions and do not establish acceptance of D3's production code. Evidence and remaining browser and performance checks are in the interim test report. Phase 2 registers neither allocation nor advice production routes.
+
+## Phase 3 controlled application routes
+
+The three Supervisor allocation routes are registered for Wayfinder generation and gated on each request. They are available only in `local` or `testing` when `WEEKLY_STOCK_ALLOCATION_ENABLED=true`. The isolated demo launcher uses the `local` environment. The setting defaults to disabled and production requests are rejected even when the flag is on. Existing authentication, email verification, role, profile, active staff and account, zone scope, and authoritative transaction validation still apply. Advice now includes remaining capacity by requested type and any effective overall remainder. These values remain advisory.
+
+[Phase 3 UI and route report](../testing/scrum-31-allocation-ui-phase-3-report.md)
+
+[Confirmed SQL](../../database/sql/IOMDMS_confirmed_schema.sql) · [Writer](../../app/Manufacturing/GenerateStockItems.php) · [Validator](../../app/Manufacturing/StockAllocationValidator.php) · [Advisory service](../../app/Manufacturing/StockAllocationOptions.php) · [Phase 2 testing report](../testing/scrum-31-allocation-backend-phase-2-report.md)

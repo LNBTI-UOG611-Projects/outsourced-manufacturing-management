@@ -1,5 +1,5 @@
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
-import { Eye } from 'lucide-react';
+import { ClipboardPlus, Eye } from 'lucide-react';
 import type { FormEvent } from 'react';
 import WeeklyStockBatchForm, {
     type WeeklyStockWorker,
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { index, items } from '@/routes/supervisor/weekly-stock';
+import { show as showAllocation } from '@/routes/supervisor/weekly-stock/allocation';
 
 const stockStatuses = {
     planned: {
@@ -39,6 +40,7 @@ type Batch = {
     stock_id: string;
     outside_worker_id: string;
     manageable: boolean;
+    allocatable?: boolean;
     worker_name: string;
     zone_name: string;
     week_start_date: string;
@@ -147,6 +149,8 @@ export default function WeeklyStock({
     maxPlannedQuantity,
 }: Props) {
     const hasFilters = filters.outside_worker_id || filters.week_start_date;
+    const hasAllocatable = batches.data.some((batch) => batch.allocatable);
+    const returnQuery = { ...filters, return_page: batches.current_page };
     const { errors } = usePage<{ errors: { batch?: string } }>().props;
     return (
         <div className="mx-auto max-w-6xl space-y-6">
@@ -181,7 +185,9 @@ export default function WeeklyStock({
                         workers={workers}
                     />
                     <div className="overflow-x-auto rounded-lg border bg-card text-card-foreground">
-                        <table className="w-full min-w-[46rem] table-fixed text-center text-sm">
+                        <table
+                            className={`w-full table-fixed text-center text-sm ${hasAllocatable ? 'min-w-[52rem]' : 'min-w-[46rem]'}`}
+                        >
                             <caption className="sr-only">
                                 Weekly stock batches in your authorized zone
                             </caption>
@@ -219,7 +225,7 @@ export default function WeeklyStock({
                                     </th>
                                     <th
                                         scope="col"
-                                        className="w-24 px-2 py-3 font-semibold"
+                                        className={`px-2 py-3 font-semibold ${hasAllocatable ? 'w-50' : 'w-24'}`}
                                     >
                                         StockItems
                                     </th>
@@ -278,29 +284,47 @@ export default function WeeklyStock({
                                             </Badge>
                                         </td>
                                         <td className="px-2 py-2">
-                                            <Button
-                                                asChild
-                                                size="sm"
-                                                variant="outline"
-                                                className="gap-1.5"
-                                            >
-                                                <Link
-                                                    href={items(
-                                                        batch.stock_id,
-                                                        {
-                                                            query: {
-                                                                ...filters,
-                                                                return_page:
-                                                                    batches.current_page,
-                                                            },
-                                                        },
-                                                    )}
-                                                    aria-label={`View StockItems for ${batch.worker_name}`}
+                                            <div className="flex items-center justify-center gap-1.5">
+                                                <Button
+                                                    asChild
+                                                    size="sm"
+                                                    variant="outline"
+                                                    className="gap-1.5"
                                                 >
-                                                    <Eye aria-hidden="true" />
-                                                    View
-                                                </Link>
-                                            </Button>
+                                                    <Link
+                                                        href={items(
+                                                            batch.stock_id,
+                                                            {
+                                                                query: returnQuery,
+                                                            },
+                                                        )}
+                                                        aria-label={`View StockItems for ${batch.worker_name}`}
+                                                    >
+                                                        <Eye aria-hidden="true" />
+                                                        View
+                                                    </Link>
+                                                </Button>
+                                                {batch.allocatable && (
+                                                    <Button
+                                                        asChild
+                                                        size="sm"
+                                                        className="gap-1.5"
+                                                    >
+                                                        <Link
+                                                            href={showAllocation(
+                                                                batch.stock_id,
+                                                                {
+                                                                    query: returnQuery,
+                                                                },
+                                                            )}
+                                                            aria-label={`Allocate StockItems for ${batch.worker_name}`}
+                                                        >
+                                                            <ClipboardPlus aria-hidden="true" />
+                                                            Allocate
+                                                        </Link>
+                                                    </Button>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="px-2 py-2">
                                             {batch.manageable ? (

@@ -19,7 +19,7 @@ class Stock extends Model
 
     public const BUSINESS_TIMEZONE = 'Asia/Colombo';
 
-    public const MAX_PLANNED_QUANTITY = 2147483647;
+    public const MAX_PLANNED_QUANTITY = 1000;
 
     protected $table = 'iomdms.stocks';
 

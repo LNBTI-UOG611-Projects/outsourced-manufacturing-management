@@ -3,7 +3,12 @@
 namespace App\Http\Controllers\Manufacturing;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnableWeeklyStockAllocation;
+use App\Http\Requests\Manufacturing\AllocateWeeklyStockRequest;
 use App\Http\Requests\Manufacturing\StoreWeeklyStockRequest;
+use App\Manufacturing\GenerateStockItems;
+use App\Manufacturing\StockAllocationOptions;
+use App\Manufacturing\StockItemNumberUnavailable;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Models\Stock;
 use App\Models\User;
@@ -13,7 +18,9 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Database\Connection;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +32,10 @@ use LogicException;
 
 class WeeklyStockController extends Controller
 {
-    public function __construct(private readonly WeeklyStockWorkforce $workforce) {}
+    public function __construct(
+        private readonly WeeklyStockWorkforce $workforce,
+        private readonly StockAllocationOptions $options,
+    ) {}
 
     public function index(Request $request): Response
     {
@@ -35,6 +45,66 @@ class WeeklyStockController extends Controller
     public function items(Request $request, string $stockId): Response
     {
         return Inertia::render('supervisor/weekly-stock/items', $this->readSnapshot(fn () => $this->itemDetails($request, $stockId)));
+    }
+
+    public function allocationOptions(Request $request, string $stockId): JsonResponse|Response
+    {
+        $supervisor = $this->supervisor($request);
+        [$return, $back] = $this->returnContext($request);
+
+        $props = $this->readSnapshot(fn () => [
+            ...$this->options->forStock($supervisor, $stockId),
+            'backUrl' => route('supervisor.weekly-stock.index', $back),
+            'returnContext' => $return,
+        ]);
+
+        return $request->expectsJson()
+            ? response()->json($props)
+            : Inertia::render('supervisor/weekly-stock/allocate', $props);
+    }
+
+    public function allocationAlternatives(Request $request, string $stockId, StockAllocationOptions $options): JsonResponse
+    {
+        $supervisor = $this->supervisor($request);
+        // This advisory lookup is a read-only operation even when the caller sends a JSON body.
+        $data = $request->validate([
+            'scope' => ['required', 'in:single_type,full_allocation'],
+            ...AllocateWeeklyStockRequest::lineRules(),
+        ]);
+
+        return response()->json($this->readSnapshot(fn () => $options->alternatives(
+            $supervisor, $stockId, $data['lines'], $data['scope'] === 'single_type',
+        )));
+    }
+
+    public function allocate(AllocateWeeklyStockRequest $request, string $stockId, GenerateStockItems $writer): JsonResponse
+    {
+        [$return] = $this->returnContext($request);
+        $data = $request->validated();
+        $supervisor = $this->supervisor($request);
+        $itemsUrl = route('supervisor.weekly-stock.items', ['stockId' => $stockId, ...$return]);
+
+        try {
+            $writer->generate($supervisor, $stockId, $data['expected'], $data['lines']);
+        } catch (ValidationException $exception) {
+            $errors = $exception->errors();
+            if (isset($errors['already_allocated'])) {
+                return response()->json(['status' => 'already_allocated', 'errors' => $errors, 'itemsUrl' => $itemsUrl], 409);
+            }
+            if (isset($errors['stale_stock'])) {
+                return response()->json(['status' => 'stale_stock', 'errors' => $errors], 409);
+            }
+            throw $exception;
+        } catch (StockItemNumberUnavailable|QueryException $exception) {
+            report($exception);
+
+            return response()->json([
+                'status' => 'generation_failed',
+                'errors' => ['generation' => ['StockItems could not be generated. Try again or contact an administrator.']],
+            ], 503);
+        }
+
+        return response()->json(['status' => 'allocated', 'itemsUrl' => $itemsUrl], 201);
     }
 
     /**
@@ -69,18 +139,7 @@ class WeeklyStockController extends Controller
             ->first(['stock.stock_id', 'account.name as worker_name', 'zone.zone_name', 'stock.week_start_date', 'stock.planned_quantity', 'stock.status']);
         abort_if($stock === null, 404);
 
-        $filters = Validator::make($request->query(), [
-            'outside_worker_id' => ['nullable', 'uuid'],
-            'week_start_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:0001-01-01'],
-            'return_page' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
-        ]);
-        abort_if($filters->fails(), 404);
-        $return = array_filter($filters->validated());
-        $back = $return;
-        if (isset($back['return_page'])) {
-            $back['page'] = $back['return_page'];
-            unset($back['return_page']);
-        }
+        [$return, $back] = $this->returnContext($request);
 
         $query = DB::table('iomdms.stock_items as item')->where('item.stock_id', $stockId)
             ->join('iomdms.net_types as type', 'type.net_type_id', '=', 'item.net_type_id');
@@ -98,7 +157,31 @@ class WeeklyStockController extends Controller
             'items' => $items,
             'remainingQuantity' => max(0, $stock->planned_quantity - $items['total']),
             'backUrl' => route('supervisor.weekly-stock.index', $back),
+            'allocationUrl' => EnableWeeklyStockAllocation::enabled()
+                && $stock->status === StockStatus::Planned->value && $items['total'] === 0
+                && $this->workforce->activeAllocationSupervisor($supervisor->user_id)
+                ? route('supervisor.weekly-stock.allocation.show', ['stockId' => $stockId, ...$return])
+                : null,
         ];
+    }
+
+    /** @return array{array<string, mixed>, array<string, mixed>} */
+    private function returnContext(Request $request): array
+    {
+        $filters = Validator::make($request->query(), [
+            'outside_worker_id' => ['nullable', 'uuid'],
+            'week_start_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:0001-01-01'],
+            'return_page' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
+        ]);
+        abort_if($filters->fails(), 404);
+        $return = array_filter($filters->validated());
+        $back = $return;
+        if (isset($back['return_page'])) {
+            $back['page'] = $back['return_page'];
+            unset($back['return_page']);
+        }
+
+        return [$return, $back];
     }
 
     /** @return array<string, mixed> */
@@ -149,11 +232,30 @@ class WeeklyStockController extends Controller
         }
 
         $selectedFilters = ['outside_worker_id' => $workerId, 'week_start_date' => $week];
+        $page = $batches->orderByDesc('stock.week_start_date')->orderByDesc('stock.stock_id')
+            ->paginate(20)->appends(array_filter($selectedFilters));
+        $allocationEnabled = EnableWeeklyStockAllocation::enabled() && $zoneId !== null
+            && $this->workforce->activeAllocationSupervisor($supervisor->user_id);
+
+        if ($allocationEnabled) {
+            $eligibleWorkers = $workers->where('eligible', true)->keyBy('user_id');
+            $coveredWeeks = [];
+            foreach ($page->items() as $batch) {
+                $batch->allocatable = false;
+                if (! $batch->manageable || $batch->planned_quantity > Stock::MAX_PLANNED_QUANTITY || ! $eligibleWorkers->has($batch->outside_worker_id)) {
+                    continue;
+                }
+                $coveredWeeks[$batch->week_start_date] ??= $this->workforce->canAllocateWeek(
+                    $supervisor->user_id, $zoneId, $today, CarbonImmutable::parse($batch->week_start_date, Stock::BUSINESS_TIMEZONE),
+                );
+                $batch->allocatable = $coveredWeeks[$batch->week_start_date]
+                    && $this->options->hasCapacity($batch->outside_worker_id, $batch->week_start_date, $batch->planned_quantity);
+            }
+        }
 
         // Count, fetch and serialize the paginated rows before the snapshot ends.
         return [
-            'batches' => $batches->orderByDesc('stock.week_start_date')->orderByDesc('stock.stock_id')
-                ->paginate(20)->appends(array_filter($selectedFilters))->toArray(),
+            'batches' => $page->toArray(),
             'filters' => $selectedFilters,
             'zone' => $zone,
             'assignmentConflict' => $assignmentConflict,

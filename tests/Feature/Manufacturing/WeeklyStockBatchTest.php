@@ -110,7 +110,7 @@ test('a planned UUID batch saves for the current or a future week with zero item
         ->and($stock->planned_quantity)->toBe((int) $quantity)
         ->and($stock->status)->toBe('planned');
     $this->assertDatabaseCount('iomdms.stock_items', 0);
-})->with(['current' => ['2026-11-30', '12'], 'future at integer limit' => ['2026-12-07', '2147483647']]);
+})->with(['current' => ['2026-11-30', '12'], 'future at application limit' => ['2026-12-07', '1000']]);
 
 test('the production week rolls over at midnight in Colombo', function () {
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-06 18:35:00', 'UTC'));
@@ -184,6 +184,7 @@ test('invalid batch fields are rejected without writing a stock row', function (
     'negative quantity' => ['planned_quantity', '-1'],
     'fractional quantity' => ['planned_quantity', '1.5'],
     'boolean quantity' => ['planned_quantity', true],
+    'above allocation maximum' => ['planned_quantity', '1001'],
     'integer overflow' => ['planned_quantity', '2147483648'],
     'client-selected status' => ['status', 'completed'],
     'client-supplied null status' => ['status', null],
@@ -353,6 +354,7 @@ test('invalid edits leave the batch unchanged', function (string $field, mixed $
     'non-Monday' => ['week_start_date', '2026-12-08'],
     'zero quantity' => ['planned_quantity', '0'],
     'fractional quantity' => ['planned_quantity', '1.5'],
+    'above allocation maximum' => ['planned_quantity', '1001'],
     'integer overflow' => ['planned_quantity', '2147483648'],
     'client status' => ['status', 'cancelled'],
 ]);

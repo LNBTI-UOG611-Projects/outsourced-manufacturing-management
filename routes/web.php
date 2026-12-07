@@ -4,6 +4,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
@@ -34,6 +35,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/', [WeeklyStockController::class, 'index'])->name('index');
         Route::post('/', [WeeklyStockController::class, 'store'])->name('store');
         Route::get('{stockId}/items', [WeeklyStockController::class, 'items'])->whereUuid('stockId')->name('items');
+        Route::middleware(EnableWeeklyStockAllocation::class)
+            ->prefix('{stockId}/allocate')->name('allocation.')->group(function () {
+                Route::get('/', [WeeklyStockController::class, 'allocationOptions'])->whereUuid('stockId')->name('show');
+                Route::post('/', [WeeklyStockController::class, 'allocate'])->whereUuid('stockId')->name('store');
+                Route::post('alternatives', [WeeklyStockController::class, 'allocationAlternatives'])->whereUuid('stockId')->name('alternatives');
+            });
         Route::patch('{stockId}', [WeeklyStockController::class, 'update'])->whereUuid('stockId')->name('update');
         Route::post('{stockId}/cancel', [WeeklyStockController::class, 'cancel'])->whereUuid('stockId')->name('cancel');
     });

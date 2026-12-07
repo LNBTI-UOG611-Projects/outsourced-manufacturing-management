@@ -70,7 +70,7 @@ class StoreWeeklyStockRequest extends FormRequest
         return [
             'outside_worker_id.required' => 'Select an outside worker.',
             'week_start_date.after_or_equal' => 'Select the current production week or a future week.',
-            'planned_quantity.max' => 'The planned quantity exceeds the supported integer range.',
+            'planned_quantity.max' => 'A Stock can have at most '.number_format(Stock::MAX_PLANNED_QUANTITY).' items.',
             'status.missing' => 'Batch status cannot be set through this form.',
         ];
     }

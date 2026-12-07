@@ -37,6 +37,7 @@ type Props = {
     };
     remainingQuantity: number;
     backUrl: string;
+    allocationUrl: string | null;
 };
 
 const weekFormat = new Intl.DateTimeFormat('en-GB', {
@@ -50,6 +51,7 @@ export default function WeeklyStockItems({
     items,
     remainingQuantity,
     backUrl,
+    allocationUrl,
 }: Props) {
     return (
         <div className="mx-auto max-w-6xl space-y-6">
@@ -92,9 +94,18 @@ export default function WeeklyStockItems({
                 ))}
             </dl>
             {items.total === 0 ? (
-                <p className="rounded-lg border bg-card px-4 py-8 text-center text-muted-foreground">
-                    No StockItems have been created for this Stock.
-                </p>
+                <div className="space-y-3 rounded-lg border bg-card px-4 py-8 text-center">
+                    <p className="text-muted-foreground">
+                        No StockItems have been created for this Stock.
+                    </p>
+                    {allocationUrl && (
+                        <Button asChild variant="outline">
+                            <Link href={allocationUrl}>
+                                Review allocation options
+                            </Link>
+                        </Button>
+                    )}
+                </div>
             ) : (
                 <>
                     <section

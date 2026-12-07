@@ -412,6 +412,16 @@ export default function WeeklyStockBatchForm({
                                 role="alert"
                                 message={errors.planned_quantity}
                             />
+                            {!cancelling &&
+                                Number(form.data.planned_quantity) >
+                                    maxPlannedQuantity &&
+                                !errors.planned_quantity && (
+                                    <p className="text-sm text-brand-red">
+                                        Enter at most{' '}
+                                        {maxPlannedQuantity.toLocaleString()}{' '}
+                                        items to save.
+                                    </p>
+                                )}
                         </div>
                         {batch ? (
                             <div className="grid min-w-0 gap-2">

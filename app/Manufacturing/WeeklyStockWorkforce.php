@@ -4,6 +4,7 @@ namespace App\Manufacturing;
 
 use App\UserRole;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -55,6 +56,43 @@ class WeeklyStockWorkforce
             : $this->workerRecords()->where('worker.zone_id', $zoneId);
     }
 
+    public function eligibleWorkersInZone(string $zoneId): Builder
+    {
+        return $this->eligibleWorkers($this->workersInZone($zoneId));
+    }
+
+    public function activeAllocationSupervisor(string $supervisorId, bool $lock = false): bool
+    {
+        $query = DB::table('iomdms.supervisors as supervisor')
+            ->join('iomdms.company_staff as staff', 'staff.user_id', '=', 'supervisor.user_id')
+            ->join('iomdms.system_users as account', 'account.user_id', '=', 'supervisor.user_id')
+            ->where('supervisor.user_id', $supervisorId)
+            ->where('account.role', UserRole::Supervisor->value)
+            ->where('account.account_status', 'active')
+            ->whereNotNull('account.email_verified_at')
+            ->where('staff.status', 'active');
+
+        if ($lock) {
+            $query->lock('FOR SHARE OF staff, account');
+        }
+
+        return $query->first(['supervisor.user_id']) !== null;
+    }
+
+    public function lockAllocationWorker(string $workerId): ?string
+    {
+        return DB::table('iomdms.outside_workers')
+            ->where('user_id', $workerId)
+            ->lock('FOR NO KEY UPDATE')
+            ->first(['zone_id'])?->zone_id;
+    }
+
+    public function lockAllocationWorkerEligibility(string $workerId): bool
+    {
+        return $this->eligibleWorkers($this->workerRecords()->where('worker.user_id', $workerId))
+            ->lock('FOR SHARE OF staff, account')->first(['worker.user_id']) !== null;
+    }
+
     private function workerRecords(): Builder
     {
         return DB::table('iomdms.outside_workers as worker')
@@ -84,17 +122,30 @@ class WeeklyStockWorkforce
             })->exists();
     }
 
+    public function canAllocateWeek(string $supervisorId, string $zoneId, CarbonImmutable $today, CarbonImmutable $week): bool
+    {
+        return $week->isMonday()
+            && $week->greaterThanOrEqualTo($today->startOfWeek(CarbonInterface::MONDAY))
+            && $this->coversWeek($supervisorId, $zoneId, $today, $week)
+            && ! $this->hasWeekConflict($supervisorId, $zoneId, $week);
+    }
+
     public function lockWorkerZone(string $workerId, bool $eligibleOnly = false): ?string
     {
         $query = $this->workerRecords()->where('worker.user_id', $workerId);
 
         if ($eligibleOnly) {
-            $query->where('account.role', UserRole::Worker->value)
-                ->where('account.account_status', 'active')
-                ->where('staff.status', 'active');
+            $this->eligibleWorkers($query);
         }
 
         return $query->sharedLock()->first(['worker.zone_id'])?->zone_id;
+    }
+
+    private function eligibleWorkers(Builder $query): Builder
+    {
+        return $query->where('account.role', UserRole::Worker->value)
+            ->where('account.account_status', 'active')
+            ->where('staff.status', 'active');
     }
 
     private function activeAssignmentsOverlapping(CarbonImmutable $start, CarbonImmutable $end): Builder
