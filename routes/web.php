@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
 use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Middleware\EnableManufacturingVerification;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
@@ -25,14 +27,29 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::inertia('notifications', 'admin/notifications')->name('notifications');
     });
 
-    Route::inertia('manager/dashboard', 'manager/dashboard')->middleware('role:'.UserRole::Manager->value)->name('manager.dashboard');
+    Route::middleware('role:'.UserRole::Manager->value)->prefix('manager')->name('manager.')->group(function () {
+        Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
+        Route::get('production/items/{itemId}', [ManufacturingProductionController::class, 'show'])
+            ->whereUuid('itemId')->name('production-items.show');
+    });
     Route::middleware('role:'.UserRole::Manager->value)->prefix('manager/net-types')->name('manager.net-types.')->group(function () {
         Route::get('/', [NetTypeController::class, 'index'])->name('index');
         Route::post('/', [NetTypeController::class, 'store'])->name('store');
         Route::patch('{netType}', [NetTypeController::class, 'update'])->whereUuid('netType')->name('update');
         Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
     });
-    Route::inertia('supervisor/dashboard', 'supervisor/dashboard')->middleware('role:'.UserRole::Supervisor->value)->name('supervisor.dashboard');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor')->name('supervisor.')->group(function () {
+        Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
+        Route::prefix('production/items/{itemId}')->name('production-items.')->group(function () {
+            Route::get('/', [ManufacturingProductionController::class, 'show'])->whereUuid('itemId')->name('show');
+            Route::middleware(EnableManufacturingVerification::class)->group(function () {
+                Route::post('verify', [ManufacturingProductionController::class, 'verify'])->whereUuid('itemId')->name('verify');
+                Route::post('discrepancies', [ManufacturingProductionController::class, 'report'])->whereUuid('itemId')->name('report');
+                Route::patch('discrepancies/{discrepancyId}', [ManufacturingProductionController::class, 'resolve'])
+                    ->whereUuid(['itemId', 'discrepancyId'])->name('resolve');
+            });
+        });
+    });
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/weekly-stock')->name('supervisor.weekly-stock.')->group(function () {
         Route::get('/', [WeeklyStockController::class, 'index'])->name('index');
         Route::post('/', [WeeklyStockController::class, 'store'])->name('store');

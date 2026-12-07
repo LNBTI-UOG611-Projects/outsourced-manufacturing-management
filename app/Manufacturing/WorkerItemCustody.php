@@ -18,7 +18,22 @@ final class WorkerItemCustody
      */
     public function states(string $workerId, string $stockId, array $itemIds): array
     {
-        if ($itemIds === []) {
+        $items = DB::table('iomdms.stock_items')->whereIn('item_id', $itemIds)
+            ->get(['item_id', 'completed_at'])->map(fn (stdClass $item) => (object) [
+                ...(array) $item, 'stock_id' => $stockId, 'outside_worker_id' => $workerId,
+            ]);
+
+        return array_map(fn (array $evidence) => $evidence['worker_state'], $this->evidence($items));
+    }
+
+    /**
+     * @param  iterable<stdClass>  $items  Item id, parent id, worker id and completion timestamp.
+     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string}>
+     */
+    public function evidence(iterable $items): array
+    {
+        $items = collect($items);
+        if ($items->isEmpty()) {
             return [];
         }
 
@@ -30,7 +45,9 @@ final class WorkerItemCustody
             ->join('iomdms.system_users as recipient', 'recipient.user_id', '=', 'h.to_user_id')
             ->leftJoin('iomdms.route_stop_visits as v', 'v.visit_id', '=', 'h.route_stop_visit_id')
             ->leftJoin('iomdms.route_stops as s', 's.stop_id', '=', 'v.route_stop_id')
-            ->whereIn('line.stock_item_id', $itemIds)
+            ->leftJoin('iomdms.managers as receiving_manager', 'receiving_manager.user_id', '=', 'h.to_user_id')
+            ->leftJoin('iomdms.admins as receiving_admin', 'receiving_admin.user_id', '=', 'h.to_user_id')
+            ->whereIn('line.stock_item_id', $items->pluck('item_id'))
             ->orderBy('h.handover_date')->orderBy('h.handover_id')
             ->get([
                 'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status',
@@ -38,26 +55,30 @@ final class WorkerItemCustody
                 'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at',
                 'a.status as assignment_status', 'r.status as route_status',
                 'sender.role as sender_role', 'recipient.role as recipient_role',
+                'receiving_manager.user_id as receiving_manager_id', 'receiving_admin.user_id as receiving_admin_id',
                 'v.route_assignment_id as visit_assignment_id', 'v.status as visit_status',
                 'v.arrived_at', 'v.departed_at', 's.outside_worker_id as stop_worker_id',
             ])->groupBy('stock_item_id');
 
         $result = [];
         $now = CarbonImmutable::now();
-        $unscopedOutbound = DB::table('iomdms.stock_handovers as h')->where('h.stock_id', $stockId)
+        $unscopedOutbound = DB::table('iomdms.stock_handovers as h')->whereIn('h.stock_id', $items->pluck('stock_id')->unique())
             ->whereIn('h.type', ['worker_to_driver', 'driver_to_company'])->whereIn('h.status', ['completed', 'partial'])
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('iomdms.stock_handover_items as line')
                 ->whereColumn('line.handover_id', 'h.handover_id'))
-            ->max('handover_date');
-        foreach ($itemIds as $id) {
+            ->groupBy('h.stock_id')->selectRaw('h.stock_id, max(h.handover_date) as latest')->pluck('latest', 'stock_id');
+        foreach ($items as $item) {
+            $id = $item->item_id;
+            $workerId = $item->outside_worker_id;
             $holder = null;
-            $delivered = false;
             $lastTransfer = null;
-            $result[$id] = 'awaiting_delivery';
+            $workerState = 'awaiting_delivery';
+            $invalidChain = false;
+            $deliveredAt = $collectedAt = $returnedAt = null;
             foreach ($events->get($id, []) as $event) {
                 $time = CarbonImmutable::parse($event->handover_date);
-                if ($event->stock_id !== $stockId || ! $this->consistent($event, $workerId)) {
-                    $result[$id] = 'needs_review';
+                if ($event->stock_id !== $item->stock_id || ! $this->consistent($event, $workerId)) {
+                    $workerState = 'needs_review';
                     break;
                 }
                 if ($event->outcome === 'not_transferred') {
@@ -66,18 +87,46 @@ final class WorkerItemCustody
                 if ($event->status === 'failed' || $time->greaterThan($now) || ($lastTransfer !== null && $time->equalTo($lastTransfer))
                     || ($holder !== null && $holder !== $event->from_user_id)
                     || ($holder === null && ! in_array($event->type, ['company_to_driver', 'driver_to_worker'], true))) {
-                    $result[$id] = 'needs_review';
+                    $workerState = 'needs_review';
                     break;
                 }
                 $lastTransfer = $time;
                 $holder = $event->to_user_id;
-                $delivered = $delivered || $event->type === 'driver_to_worker';
-                $result[$id] = $holder === $workerId ? 'with_worker' : ($delivered ? 'transferred_away' : 'awaiting_delivery');
+                if ($event->type === 'driver_to_worker') {
+                    $deliveredAt = $event->handover_date;
+                    $collectedAt = $returnedAt = null;
+                } elseif ($event->type === 'worker_to_driver') {
+                    $invalidChain = $invalidChain || $deliveredAt === null || $item->completed_at === null
+                        || $time->lessThan(CarbonImmutable::parse($item->completed_at));
+                    $collectedAt = $event->handover_date;
+                    $returnedAt = null;
+                } elseif ($event->type === 'driver_to_company') {
+                    $invalidChain = $invalidChain || $collectedAt === null
+                        || ($event->recipient_role === UserRole::Admin->value && $event->receiving_admin_id === null)
+                        || ($event->recipient_role === UserRole::Manager->value && $event->receiving_manager_id === null);
+                    $returnedAt = $event->handover_date;
+                } elseif ($returnedAt !== null) {
+                    $collectedAt = $returnedAt = null;
+                }
+                $workerState = $holder === $workerId ? 'with_worker' : ($deliveredAt !== null ? 'transferred_away' : 'awaiting_delivery');
             }
-            if ($result[$id] === 'with_worker' && $lastTransfer !== null && $unscopedOutbound !== null
-                && CarbonImmutable::parse($unscopedOutbound)->greaterThanOrEqualTo($lastTransfer)) {
-                $result[$id] = 'needs_review';
+            $latest = $unscopedOutbound->get($item->stock_id);
+            if ($latest !== null && ($deliveredAt === null || CarbonImmutable::parse($latest)->greaterThanOrEqualTo(CarbonImmutable::parse($deliveredAt)))) {
+                $invalidChain = true;
             }
+            if ($latest !== null && ($lastTransfer === null || CarbonImmutable::parse($latest)->greaterThanOrEqualTo($lastTransfer))) {
+                if ($workerState === 'with_worker') {
+                    $workerState = 'needs_review';
+                }
+            }
+            $state = match (true) {
+                $invalidChain || $workerState === 'needs_review' => 'needs_review',
+                $returnedAt !== null => 'returned_to_company',
+                $collectedAt !== null => 'with_driver',
+                $workerState === 'transferred_away' => 'awaiting_delivery',
+                default => $workerState,
+            };
+            $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt') + ['worker_state' => $workerState];
         }
 
         return $result;

@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import { ArrowLeft } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { show as productionItem } from '@/routes/supervisor/production-items';
 
 const statuses = {
     planned: 'Planned',
@@ -159,7 +160,18 @@ export default function WeeklyStockItems({
                                             scope="row"
                                             className="px-4 py-3 text-left font-medium [overflow-wrap:anywhere] tabular-nums"
                                         >
-                                            {item.unique_net_no}
+                                            {stock.status === 'cancelled' ? (
+                                                item.unique_net_no
+                                            ) : (
+                                                <Link
+                                                    className="text-brand-blue underline underline-offset-2"
+                                                    href={productionItem(
+                                                        item.item_id,
+                                                    )}
+                                                >
+                                                    {item.unique_net_no}
+                                                </Link>
+                                            )}
                                         </th>
                                         <td className="px-4 py-3 [overflow-wrap:anywhere]">
                                             {item.type_name}

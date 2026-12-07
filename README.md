@@ -18,8 +18,10 @@ Keep the shared authentication and dashboard foundation on `main`. Pull requests
     php artisan migrate --path=database/migrations/2026_12_04_000000_add_status_to_net_types_table.php
     php artisan migrate --path=database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php
     php artisan migrate --path=database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php
+    php artisan migrate --path=database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php
+    php artisan migrate --path=database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php
     ```
 
 Use the targeted paths above for this setup. If the starter migration already created `password_reset_tokens`, keep the existing table and confirm its migration status with the team before running the targeted password-reset migration.
 
-For existing databases, see the [Net Type migrations](database/sql/README.md#updating-each-developers-database) and the [Weekly Stock index migration](database/sql/README.md#scrum-29-weekly-stock-index).
+For existing databases, see the [database upgrade instructions](database/sql/README.md), including the [StockItem discrepancy migration](database/sql/README.md#scrum-34-stockitem-discrepancies).

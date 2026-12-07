@@ -97,3 +97,15 @@ The internal writer generates one complete allocation for an existing Planned St
 The Phase 2 generator always validates qualification, per-type capacity and approved weekly availability inside its write transaction. It locks the worker before reading those inputs. Creation, editing and generation share an application limit of 1,000 items. The SQL column and constraints are unchanged. Supervisor StockItem details remain read-only. Production allocation and alternative-worker routes require a later integration decision.
 
 D3's qualification, capacity and availability writers must share the worker serialization protocol and protect existing commitments. See the [SCRUM-31 workforce allocation contract](../../docs/integration/scrum-31-workforce-allocation-contract.md) for the lock order, shared rules and integration responsibilities. Physical printing, correction and production rollout remain separate decisions. The proposal targets 95% of routine submissions of up to 40 items within five seconds.
+
+## SCRUM-34 StockItem discrepancies
+
+The confirmed SQL now contains 35 domain tables. It adds only `iomdms.stock_item_discrepancies` and its indexes for item history and open issues. The table protects its StockItem, reporter and resolver references with restrictive foreign keys. Category, nonblank description, resolution completeness and chronology are enforced in PostgreSQL. The final decision and its evidence stay independent of manufacturing progress and finance.
+
+After verifying the database target and obtaining approval, upgrade an existing database by applying this targeted migration after its earlier targeted migrations. A fresh install imports the confirmed SQL first. Run the same command to recognize its existing table and record the migration. Reapplying the path preserves discrepancy history. The migration is forward-only.
+
+```cmd
+php artisan migrate --path=database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php
+```
+
+SCRUM-35 dashboard reads require this table. Before the update, authorized office users see an unavailable dashboard state. SCRUM-34 writes also require `MANUFACTURING_VERIFICATION_ENABLED=true` and a `local` or `testing` environment. Manager monitoring remains read-only. Production continues to block the SCRUM-34 writes when the flag is enabled.

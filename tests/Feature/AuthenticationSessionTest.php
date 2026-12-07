@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 use PragmaRX\Google2FA\Google2FA;
 
@@ -34,6 +35,7 @@ test('logout invalidates session data and prevents later protected access', func
 });
 
 test('logout and login as another role shares only the new identity', function () {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $admin = User::factory()->create(['role' => 'admin']);
     $manager = User::factory()->create(['role' => 'manager']);
     $this->actingAs($admin)->post(route('logout'));

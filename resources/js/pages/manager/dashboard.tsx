@@ -1,9 +1,7 @@
-import { Head } from '@inertiajs/react';
-export default function Dashboard() {
-    return (
-        <>
-            <Head title="Manager dashboard" />
-            <h1 className="sr-only">Manager dashboard</h1>
-        </>
-    );
+import ProductionDashboard, {
+    type ProductionDashboardProps,
+} from '@/components/manufacturing/production-dashboard';
+
+export default function Dashboard(props: ProductionDashboardProps) {
+    return <ProductionDashboard {...props} manager={true} />;
 }

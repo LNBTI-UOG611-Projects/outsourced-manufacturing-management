@@ -57,4 +57,12 @@ The three Supervisor allocation routes are registered for Wayfinder generation a
 
 [Phase 3 UI and route report](../testing/scrum-31-allocation-ui-phase-3-report.md)
 
+## M05 handover and manufacturing verification
+
+Future M05 writers must lock affected Stock headers first. Acquire the same worker serialization lock and affected StockItem locks in stable ID order before changing evidence. Use a single transaction to write the handover header and item outcomes. Apply the same protocol to corrections to a route, assignment, visit, recipient or transfer that could affect custody. Writers touching multiple records must consistently order IDs within each lock group. M02 assignment changes must continue to lock Supervisor, zone and assignment records in the shared order.
+
+SCRUM-34 writers lock the Stock header, Supervisor, zone and assignments, the Outside Worker, the Supervisor's staff and account records, and the item. They then check the latest custody and open discrepancies. A verification requires item-level delivery, collection at or after manufacturing completion and a later company return by the Driver holding the item. The return recipient must have a Manager or Admin profile. Future M05 routes must establish current receipt and preserve item outcomes for partial transfers. SCRUM-34 preserves the original manufacturing completion, assigned number, owner, stock status and applied rate. A resolved issue records its evidence separately and leaves verification pending.
+
+The guarantees depend on cooperating writers. Verify both operation orderings with the real M05 application endpoints before production rollout. SCRUM-57 owns earnings eligibility for appropriately Verified items under separate approved rules.
+
 [Confirmed SQL](../../database/sql/IOMDMS_confirmed_schema.sql) · [Writer](../../app/Manufacturing/GenerateStockItems.php) · [Validator](../../app/Manufacturing/StockAllocationValidator.php) · [Advisory service](../../app/Manufacturing/StockAllocationOptions.php) · [Phase 2 testing report](../testing/scrum-31-allocation-backend-phase-2-report.md)
