@@ -3,8 +3,10 @@
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
+use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
+use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
@@ -46,6 +48,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
+    Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {
+        Route::get('/', [WorkerWeeklyStockController::class, 'index'])->name('index');
+        Route::patch('items/{itemId}/progress', [WorkerWeeklyStockController::class, 'update'])
+            ->middleware(EnableWorkerManufacturingProgress::class)->whereUuid('itemId')->name('progress');
+    });
 });
 
 require __DIR__.'/settings.php';

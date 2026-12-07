@@ -93,6 +93,17 @@ class WeeklyStockWorkforce
             ->lock('FOR SHARE OF staff, account')->first(['worker.user_id']) !== null;
     }
 
+    public function activeVerifiedWorker(string $workerId, bool $lock = false): bool
+    {
+        $query = $this->eligibleWorkers($this->workerRecords()->where('worker.user_id', $workerId))
+            ->whereNotNull('account.email_verified_at');
+        if ($lock) {
+            $query->lock('FOR SHARE OF staff, account');
+        }
+
+        return $query->first(['worker.user_id']) !== null;
+    }
+
     private function workerRecords(): Builder
     {
         return DB::table('iomdms.outside_workers as worker')

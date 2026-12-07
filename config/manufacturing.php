@@ -2,4 +2,5 @@
 
 return [
     'weekly_stock_allocation' => env('WEEKLY_STOCK_ALLOCATION_ENABLED', false),
+    'worker_progress' => env('WORKER_MANUFACTURING_PROGRESS_ENABLED', false),
 ];
