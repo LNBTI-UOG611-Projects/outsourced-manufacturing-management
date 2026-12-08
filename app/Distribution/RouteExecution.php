@@ -47,7 +47,7 @@ final class RouteExecution
         abort_if($zone !== null && $route->zone_id !== $zone, 404);
         abort_unless($this->activeStaff($assignment->delivery_staff_id, UserRole::Driver, lock: true), 403);
         if ($historical) {
-            $stops = $zone === null ? collect() : $this->stops($assignmentId, $route->route_id)->get();
+            $stops = $this->stops($assignmentId, $route->route_id)->get();
             abort_if($zone !== null && $stops->contains(fn (stdClass $stop) => $stop->zone_id !== $zone), 404);
 
             return compact('assignment', 'stops');

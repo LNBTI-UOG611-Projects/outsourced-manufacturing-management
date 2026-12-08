@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\StockStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * @property string $outside_worker_id
+ * @property CarbonImmutable $week_start_date
  * @property StockStatus $status
  */
 #[Fillable(['outside_worker_id', 'week_start_date', 'planned_quantity'])]

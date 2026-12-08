@@ -45,6 +45,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
         Route::post('stock-dispatch/{assignmentId}', [StockHandoverController::class, 'dispatch'])->whereUuid('assignmentId')
             ->middleware(EnableStockHandover::class)->name('stock-dispatch.store');
+        Route::middleware(EnableStockHandover::class)->prefix('stock-dispatch/{assignmentId}')->name('stock-dispatch.')->group(function () {
+            Route::post('receipt', [StockHandoverController::class, 'receipt'])->whereUuid('assignmentId')->name('receive');
+            Route::post('continuation', [StockHandoverController::class, 'continuation'])->whereUuid('assignmentId')->name('resume');
+            Route::post('collection-window', [StockHandoverController::class, 'collectionWindow'])->whereUuid('assignmentId')->name('authorize-collection');
+        });
         Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
         Route::prefix('production/items/{itemId}')->name('production-items.')->group(function () {
             Route::get('/', [ManufacturingProductionController::class, 'show'])->whereUuid('itemId')->name('show');
@@ -77,6 +82,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
                 ->whereUuid(['assignmentId', 'stopId'])->whereIn('action', ['arrive', 'depart', 'skip'])->name('visit');
             Route::post('{assignmentId}/visits/{visitId}/delivery', [StockHandoverController::class, 'delivery'])
                 ->whereUuid(['assignmentId', 'visitId'])->name('deliver');
+            Route::post('{assignmentId}/visits/{visitId}/collection', [StockHandoverController::class, 'collection'])
+                ->whereUuid(['assignmentId', 'visitId'])->name('collect');
         });
     });
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');

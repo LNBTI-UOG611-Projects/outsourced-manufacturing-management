@@ -28,7 +28,7 @@ final class WorkerItemCustody
 
     /**
      * @param  iterable<stdClass>  $items  Item id, parent id, worker id and completion timestamp.
-     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string, holder: ?string, dispatchAssignment: ?string, dispatchedAt: ?string, latestTransferAt: ?string, deliveryVisitStatus: ?string, hasUnscopedTransfer: bool}>
+     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string, holder: ?string, dispatchAssignment: ?string, dispatchedAt: ?string, latestTransferAt: ?string, deliveryVisitStatus: ?string, hasUnscopedTransfer: bool, holderKind: ?string, holdingAssignment: ?string, dispatchClass: ?string, collectionClass: ?string, receiptClass: ?string, qualifiedReceipt: bool, collectionSnapshot: ?array<string, mixed>, receiptSnapshot: ?array<string, mixed>, dispatchSnapshot: ?array<string, mixed>, latestCollectionOutcome: ?string}>
      */
     public function evidence(iterable $items): array
     {
@@ -47,10 +47,14 @@ final class WorkerItemCustody
             ->leftJoin('iomdms.route_stops as s', 's.stop_id', '=', 'v.route_stop_id')
             ->leftJoin('iomdms.managers as receiving_manager', 'receiving_manager.user_id', '=', 'h.to_user_id')
             ->leftJoin('iomdms.admins as receiving_admin', 'receiving_admin.user_id', '=', 'h.to_user_id')
+            ->leftJoinLateral(DB::table('iomdms.audit_logs as evidence')->whereColumn('evidence.entity_id', 'h.handover_id')
+                ->where('evidence.entity_type', 'stock_handover')->whereRaw("evidence.action = 'stock_' || h.type")
+                ->selectRaw('evidence.new_values AS facts, evidence.actor_user_id AS actor, evidence.timestamp AS recorded, count(*) over () AS matches')
+                ->orderBy('evidence.audit_id')->limit(1), 'audit')
             ->whereIn('line.stock_item_id', $items->pluck('item_id'))
             ->orderBy('h.handover_date')->orderBy('h.handover_id')
             ->get([
-                'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status',
+                'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status', 'h.route_stop_visit_id',
                 'h.from_user_id', 'h.to_user_id', 'h.handover_date', 'h.route_assignment_id',
                 'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at',
                 'a.status as assignment_status', 'r.status as route_status',
@@ -58,6 +62,7 @@ final class WorkerItemCustody
                 'receiving_manager.user_id as receiving_manager_id', 'receiving_admin.user_id as receiving_admin_id',
                 'v.route_assignment_id as visit_assignment_id', 'v.status as visit_status',
                 'v.arrived_at', 'v.departed_at', 's.outside_worker_id as stop_worker_id',
+                'audit.facts', 'audit.actor', 'audit.recorded', 'audit.matches',
             ])->groupBy('stock_item_id');
 
         $result = [];
@@ -73,6 +78,10 @@ final class WorkerItemCustody
             $workerId = $item->outside_worker_id;
             $holder = null;
             $lastTransfer = null;
+            $holderKind = $holdingAssignment = $dispatchClass = $collectionClass = $receiptClass = null;
+            $dispatchSnapshot = $collectionSnapshot = $receiptSnapshot = null;
+            $qualifiedReceipt = false;
+            $latestCollectionOutcome = null;
             $dispatchedAt = $dispatchAssignment = $deliveryVisitStatus = null;
             $workerState = 'awaiting_delivery';
             $invalidChain = false;
@@ -83,11 +92,24 @@ final class WorkerItemCustody
                     $workerState = 'needs_review';
                     break;
                 }
+                $facts = $event->facts === null ? [] : json_decode($event->facts, true, flags: JSON_THROW_ON_ERROR);
+                $operation = $facts['operation'] ?? null;
+                $snapshot = $facts['snapshots'][$id] ?? null;
+                if ((int) $event->matches > 1 || ($operation === null && array_key_exists('snapshots', $facts))
+                    || ($operation !== null && ! $this->validRecordedEvidence($event, $facts, $workerId, $time, $snapshot))
+                    || ($event->type === 'driver_to_company' && $event->recipient_role === UserRole::Supervisor->value && $operation !== 'receipt')) {
+                    $workerState = 'needs_review';
+                    break;
+                }
+                if ($event->type === 'worker_to_driver') {
+                    $latestCollectionOutcome = $event->outcome;
+                }
                 if ($event->outcome === 'not_transferred') {
                     continue;
                 }
                 if ($event->status === 'failed' || $time->greaterThan($now) || ($lastTransfer !== null && $time->equalTo($lastTransfer))
-                    || ($holder !== null && $holder !== $event->from_user_id)
+                    || ($holder !== null && $holder !== $event->from_user_id
+                        && ! ($holderKind === 'company' && $event->type === 'company_to_driver'))
                     || ($holder === null && ! in_array($event->type, ['company_to_driver', 'driver_to_worker'], true))) {
                     $workerState = 'needs_review';
                     break;
@@ -95,27 +117,70 @@ final class WorkerItemCustody
                 $lastTransfer = $time;
                 $holder = $event->to_user_id;
                 if ($event->type === 'driver_to_worker') {
+                    if ($operation !== null && ($holderKind !== 'driver' || $dispatchAssignment !== $event->route_assignment_id
+                        || ($dispatchSnapshot !== null && ! HandoverManufacturing::same($dispatchSnapshot, $snapshot)))) {
+                        $workerState = 'needs_review';
+                        break;
+                    }
+                    $holderKind = 'worker';
+                    $holdingAssignment = null;
                     $deliveredAt = $event->handover_date;
                     $deliveryVisitStatus = $event->visit_status;
-                    $collectedAt = $returnedAt = null;
+                    $collectedAt = $returnedAt = $latestCollectionOutcome = null;
                 } elseif ($event->type === 'worker_to_driver') {
-                    $invalidChain = $invalidChain || $deliveredAt === null || $item->completed_at === null
-                        || $time->lessThan(CarbonImmutable::parse($item->completed_at));
+                    $holderKind = 'driver';
+                    $holdingAssignment = $event->route_assignment_id;
+                    $collectionSnapshot = $snapshot;
+                    $collectionClass = $snapshot['classification'] ?? 'legacy_completed';
+                    $invalidChain = $invalidChain || $deliveredAt === null || ($snapshot === null && ! HandoverManufacturing::completedBy($item->completed_at, $time));
+                    $completion = $snapshot === null ? $item->completed_at : $snapshot['completed_at'];
+                    if (! $invalidChain && $completion !== null && CarbonImmutable::parse($completion)->lessThan(CarbonImmutable::parse($deliveredAt))) {
+                        $invalidChain = true;
+                    }
                     $collectedAt = $event->handover_date;
                     $returnedAt = null;
                 } elseif ($event->type === 'driver_to_company') {
-                    $invalidChain = $invalidChain || $collectedAt === null
-                        || ($event->recipient_role === UserRole::Admin->value && $event->receiving_admin_id === null)
-                        || ($event->recipient_role === UserRole::Manager->value && $event->receiving_manager_id === null);
+                    $receiptClass = $snapshot['classification'] ?? 'legacy_completed';
+                    $expected = match ($collectionClass) {
+                        'completed_manufacturing' => 'completed_manufacturing',
+                        'incomplete_manufacturing' => 'incomplete_manufacturing',
+                        default => $collectedAt === null && $deliveredAt === null && $dispatchedAt !== null
+                            ? ($dispatchClass === 'incomplete_continuation' ? 'undelivered_continuation' : 'unused_stock') : null,
+                    };
+                    $invalidChain = $invalidChain || ($snapshot !== null
+                        ? ($holderKind !== 'driver' || $holdingAssignment !== $event->route_assignment_id || $expected !== $receiptClass
+                            || (($previous = $collectionSnapshot ?? $dispatchSnapshot) !== null && ! HandoverManufacturing::same($previous, $snapshot)))
+                        : ($collectedAt === null || $collectionClass !== 'legacy_completed'
+                            || ($event->recipient_role === UserRole::Admin->value && $event->receiving_admin_id === null)
+                            || ($event->recipient_role === UserRole::Manager->value && $event->receiving_manager_id === null)));
+                    $qualifiedReceipt = ! $invalidChain && in_array($receiptClass, ['completed_manufacturing', 'legacy_completed'], true)
+                        && ($snapshot === null || HandoverManufacturing::sameTime($snapshot['completed_at'], $item->completed_at));
+                    $receiptSnapshot = $snapshot;
+                    $holderKind = 'company';
+                    $holdingAssignment = null;
                     $returnedAt = $event->handover_date;
                 } elseif ($event->type === 'company_to_driver') {
-                    if ($dispatchedAt === null) {
-                        $dispatchedAt = $event->handover_date;
-                        $dispatchAssignment = $event->route_assignment_id;
+                    if ($snapshot !== null) {
+                        $newClass = $snapshot['classification'];
+                        $expected = match ($receiptClass) {
+                            'incomplete_manufacturing', 'undelivered_continuation' => 'incomplete_continuation',
+                            'unused_stock' => 'unused_redispatch',
+                            null => $holderKind === null ? 'initial_dispatch' : null,
+                            default => null,
+                        };
+                        if ($newClass !== $expected || ($receiptSnapshot !== null && ! HandoverManufacturing::same($receiptSnapshot, $snapshot))) {
+                            $workerState = 'needs_review';
+                            break;
+                        }
                     }
-                    if ($returnedAt !== null) {
-                        $collectedAt = $returnedAt = null;
-                    }
+                    $holderKind = 'driver';
+                    $holdingAssignment = $dispatchAssignment = $event->route_assignment_id;
+                    $dispatchedAt = $event->handover_date;
+                    $dispatchSnapshot = $snapshot;
+                    $dispatchClass = $snapshot['classification'] ?? 'initial_dispatch';
+                    $deliveredAt = $deliveryVisitStatus = $collectedAt = $returnedAt = null;
+                    $collectionClass = $receiptClass = $collectionSnapshot = $receiptSnapshot = null;
+                    $qualifiedReceipt = false;
                 }
                 $workerState = $holder === $workerId ? 'with_worker' : ($deliveredAt !== null ? 'transferred_away' : 'awaiting_delivery');
             }
@@ -129,6 +194,9 @@ final class WorkerItemCustody
                     $workerState = 'needs_review';
                 }
             }
+            if ($invalidChain && $workerState === 'with_worker') {
+                $workerState = 'needs_review';
+            }
             $state = match (true) {
                 $invalidChain || $workerState === 'needs_review' => 'needs_review',
                 $returnedAt !== null => 'returned_to_company',
@@ -136,7 +204,9 @@ final class WorkerItemCustody
                 $workerState === 'transferred_away' => 'awaiting_delivery',
                 default => $workerState,
             };
-            $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt', 'holder', 'dispatchAssignment', 'dispatchedAt', 'deliveryVisitStatus')
+            $qualifiedReceipt = $qualifiedReceipt && $state === 'returned_to_company';
+            $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt', 'holder', 'dispatchAssignment', 'dispatchedAt', 'deliveryVisitStatus',
+                'holderKind', 'holdingAssignment', 'dispatchClass', 'collectionClass', 'receiptClass', 'qualifiedReceipt', 'collectionSnapshot', 'receiptSnapshot', 'dispatchSnapshot', 'latestCollectionOutcome')
                 + ['worker_state' => $workerState, 'latestTransferAt' => $lastTransfer?->format('Y-m-d H:i:s.uP'), 'hasUnscopedTransfer' => $unscoped !== null];
         }
 
@@ -166,7 +236,35 @@ final class WorkerItemCustody
             'driver_to_worker' => $workerVisit && $fromDriver && $event->to_user_id === $workerId && $event->recipient_role === UserRole::Worker->value,
             'worker_to_driver' => $workerVisit && $toDriver && $event->from_user_id === $workerId && $event->sender_role === UserRole::Worker->value,
             'company_to_driver' => $toDriver && in_array($event->sender_role, [UserRole::Admin->value, UserRole::Manager->value, UserRole::Supervisor->value], true),
-            'driver_to_company' => $fromDriver && in_array($event->recipient_role, [UserRole::Admin->value, UserRole::Manager->value], true),
+            'driver_to_company' => $fromDriver && in_array($event->recipient_role, [UserRole::Admin->value, UserRole::Manager->value, UserRole::Supervisor->value], true),
+            default => false,
+        };
+    }
+
+    /** @param array<string, mixed> $facts */
+    private function validRecordedEvidence(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
+    {
+        $op = $facts['operation'];
+        $actor = in_array($op, ['collection', 'receipt'], true) ? $event->to_user_id : $event->from_user_id;
+        if ((int) $event->matches !== 1 || $event->actor !== $actor || ! HandoverManufacturing::sameTime($event->recorded, $event->handover_date)
+            || ($facts['type'] ?? null) !== $event->type || ($facts['stock'] ?? null) !== $event->stock_id
+            || ($facts['assignment'] ?? null) !== $event->route_assignment_id || ! array_key_exists('visit', $facts) || $facts['visit'] !== $event->route_stop_visit_id
+            || ($facts['worker'] ?? null) !== $worker || ($facts['recipient'] ?? null) !== $event->to_user_id
+            || ($facts['status'] ?? null) !== $event->status || ($facts['outcomes'][$event->stock_item_id] ?? null) !== $event->outcome
+            || ! HandoverManufacturing::valid($snapshot, $time)) {
+            return false;
+        }
+        $class = $snapshot['classification'];
+
+        return match ($op) {
+            'dispatch' => $event->type === 'company_to_driver' && $snapshot['status'] === 'planned' && in_array($class, ['initial_dispatch', 'unused_redispatch'], true),
+            'continuation' => $event->type === 'company_to_driver' && $snapshot['status'] !== 'completed' && $class === 'incomplete_continuation',
+            'delivery' => $event->type === 'driver_to_worker' && $snapshot['status'] !== 'completed' && $class === 'worker_delivery',
+            'collection' => $event->type === 'worker_to_driver'
+                && $class === ($snapshot['status'] === 'completed' ? 'completed_manufacturing' : 'incomplete_manufacturing'),
+            'receipt' => $event->type === 'driver_to_company' && $event->recipient_role === UserRole::Supervisor->value
+                && ($snapshot['status'] === 'completed' ? $class === 'completed_manufacturing' : in_array($class, ['incomplete_manufacturing', 'unused_stock', 'undelivered_continuation'], true))
+                && ($class !== 'unused_stock' || $snapshot['status'] === 'planned'),
             default => false,
         };
     }

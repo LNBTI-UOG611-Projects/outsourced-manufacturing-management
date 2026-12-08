@@ -12,18 +12,48 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import {
+    collect,
     deliver,
     index as driverIndex,
     visit,
 } from '@/routes/driver/stock-route';
 import { index as managerIndex } from '@/routes/manager/stock-dispatch';
 import {
+    authorizeCollection,
     index as supervisorIndex,
+    receive,
+    resume,
     store,
 } from '@/routes/supervisor/stock-dispatch';
 
 type VisitAction = 'arrive' | 'depart' | 'skip';
 type Outcome = 'transferred' | 'not_transferred';
+type TransferKind =
+    | 'dispatch'
+    | 'delivery'
+    | 'collection'
+    | 'receipt'
+    | 'continuation';
+const transferLabels: Record<TransferKind, string> = {
+    dispatch: 'Dispatch stock',
+    delivery: 'Deliver stock',
+    collection: 'Collect stock',
+    receipt: 'Receive stock',
+    continuation: 'Dispatch for continuation',
+};
+const handoverLabels: Record<string, string> = {
+    company_to_driver: 'Company dispatch',
+    driver_to_worker: 'Worker delivery',
+    worker_to_driver: 'Worker collection',
+    driver_to_company: 'Company receipt',
+};
+const windowLabels: Record<string, string> = {
+    upcoming: 'Collection opens after the production week',
+    due: 'Collection due today',
+    overdue: 'Overdue collection for any nets still with the Worker',
+    early: 'Early collection authorized for this assignment today',
+    extended: 'Manufacturing extension in effect',
+};
 type Assignment = {
     assign_id: string;
     route_name: string;
@@ -45,6 +75,11 @@ type Net = {
     type: string;
     custody: string;
     eligible: boolean;
+    status: string;
+    progress: number;
+    classification: string | null;
+    last_collection_outcome: string | null;
+    operations: Partial<Record<TransferKind, string>>;
 };
 type Page<T> = {
     data: T[];
@@ -56,6 +91,7 @@ export type DistributionWorkspaceProps = {
     assignment: Assignment | null;
     enabled: boolean;
     active?: boolean;
+    window?: string | null;
     next?: string | null;
     stops?: Stop[];
     batches?: Page<Batch>;
@@ -71,7 +107,12 @@ export type DistributionWorkspaceProps = {
     outstanding?: number;
     heldBatches?: Record<
         string,
-        { count: number; week: string; examples: string[] }
+        {
+            count: number;
+            week: string;
+            examples: string[];
+            categories?: Record<string, number>;
+        }
     >;
 };
 
@@ -98,10 +139,10 @@ const textareaStyle =
 
 function Alerts({
     errors,
-    network,
+    network = false,
 }: {
     errors: Record<string, string>;
-    network: boolean;
+    network?: boolean;
 }) {
     const messages = Object.values(errors);
     return (
@@ -223,13 +264,13 @@ function VisitDialog({
 }
 
 function Transfer({
-    dispatch,
+    kind,
     assignment,
     stock,
     items,
     visitId,
 }: {
-    dispatch: boolean;
+    kind: TransferKind | null;
     assignment: string;
     stock: string;
     items: Net[];
@@ -255,7 +296,20 @@ function Transfer({
     const successful = lines.filter(
         (line) => line.outcome === 'transferred',
     ).length;
-    const label = dispatch ? 'dispatch' : 'delivery';
+    const label = kind ?? 'transfer';
+    const reasonRequired =
+        successful !== attempted ||
+        kind === 'continuation' ||
+        (kind === 'receipt' &&
+            lines.some((line) => {
+                const classification = items.find(
+                    (item) => item.item_id === line.item_id,
+                )?.operations.receipt;
+                return (
+                    classification === 'unused_stock' ||
+                    classification === 'undelivered_continuation'
+                );
+            }));
 
     function confirm() {
         form.clearErrors();
@@ -269,10 +323,19 @@ function Transfer({
     }
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!dispatch && !visitId) return;
-        const href = dispatch
-            ? store.url(assignment)
-            : deliver.url({ assignmentId: assignment, visitId: visitId ?? '' });
+        if (
+            !kind ||
+            ((kind === 'delivery' || kind === 'collection') && !visitId)
+        )
+            return;
+        const visitArgs = { assignmentId: assignment, visitId: visitId ?? '' };
+        const href = {
+            dispatch: () => store.url(assignment),
+            delivery: () => deliver.url(visitArgs),
+            collection: () => collect.url(visitArgs),
+            receipt: () => receive.url(assignment),
+            continuation: () => resume.url(assignment),
+        }[kind]();
         form.post(href, {
             preserveScroll: true,
             onSuccess: () => {
@@ -301,7 +364,27 @@ function Transfer({
                             <p className="text-sm text-muted-foreground">
                                 {item.type} · {item.custody}
                             </p>
+                            <p className="text-sm capitalize">
+                                {item.status.replaceAll('_', ' ')} ·{' '}
+                                {item.progress}%
+                                {((kind && item.operations[kind]) ||
+                                    item.classification) &&
+                                    ' · ' +
+                                        (
+                                            (kind && item.operations[kind]) ||
+                                            item.classification
+                                        )?.replaceAll('_', ' ')}
+                            </p>
                         </div>
+                        {kind === 'collection' &&
+                            item.custody === 'With worker' && (
+                                <p className="text-sm text-muted-foreground sm:col-span-2">
+                                    {item.last_collection_outcome ===
+                                    'not_transferred'
+                                        ? 'Last collection attempt unsuccessful'
+                                        : 'Collection unattempted'}
+                                </p>
+                            )}
                         {item.eligible && (
                             <label className="grid gap-1 text-xs">
                                 <span className="sr-only">
@@ -355,18 +438,16 @@ function Transfer({
                         </DialogTitle>
                         <DialogDescription>
                             {successful} transferred · {attempted - successful}{' '}
-                            not transferred.{' '}
-                            {dispatch
-                                ? 'Confirm the Driver physically received each transferred net.'
-                                : 'Confirm the Worker physically received each transferred net.'}
+                            not transferred. Confirm the physical recipient
+                            received each transferred net.
                         </DialogDescription>
                     </DialogHeader>
                     <form className="space-y-3" onSubmit={submit}>
                         <Alerts errors={form.errors} network={network} />
-                        {successful !== attempted && (
+                        {reasonRequired && (
                             <div className="space-y-1">
                                 <Label htmlFor="handover-reason">
-                                    Reason for items not transferred
+                                    Operational reason
                                 </Label>
                                 <textarea
                                     className={textareaStyle}
@@ -408,6 +489,92 @@ function Transfer({
     );
 }
 
+function CollectionException({
+    assignment,
+    stock,
+}: {
+    assignment: string;
+    stock: string;
+}) {
+    const form = useForm({
+        stock_id: stock,
+        confirmed: true,
+        kind: 'early',
+        until: '',
+        reason: '',
+    });
+
+    return (
+        <details className="rounded-lg border bg-white p-3">
+            <summary className="cursor-pointer font-medium text-brand-blue">
+                Authorize a collection exception
+            </summary>
+            <form
+                className="mt-3 space-y-3"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.post(authorizeCollection.url(assignment), {
+                        preserveScroll: true,
+                        onSuccess: () => form.reset(),
+                    });
+                }}
+            >
+                <Alerts errors={form.errors} />
+                <label className="grid gap-1">
+                    Exception
+                    <select
+                        className="min-h-11 rounded-md border bg-white px-2"
+                        value={form.data.kind}
+                        onChange={(event) =>
+                            form.setData({
+                                ...form.data,
+                                kind: event.target.value,
+                                until: '',
+                            })
+                        }
+                    >
+                        <option value="early">
+                            Allow early collection on this assignment today
+                        </option>
+                        <option value="extension">
+                            Extend manufacturing through a review date
+                        </option>
+                    </select>
+                </label>
+                {form.data.kind === 'extension' && (
+                    <label className="grid gap-1">
+                        Review date
+                        <input
+                            type="date"
+                            required
+                            className="min-h-11 rounded-md border bg-white px-2"
+                            value={form.data.until}
+                            onChange={(event) =>
+                                form.setData('until', event.target.value)
+                            }
+                        />
+                    </label>
+                )}
+                <label className="grid gap-1">
+                    Operational reason
+                    <textarea
+                        required
+                        maxLength={2000}
+                        className={textareaStyle}
+                        value={form.data.reason}
+                        onChange={(event) =>
+                            form.setData('reason', event.target.value)
+                        }
+                    />
+                </label>
+                <Button type="submit" disabled={form.processing}>
+                    Authorize exception
+                </Button>
+            </form>
+        </details>
+    );
+}
+
 function Pager({ page, label }: { page: Page<unknown>; label: string }) {
     return (
         <nav className="flex flex-wrap gap-2" aria-label={label}>
@@ -435,6 +602,7 @@ export default function DistributionWorkspace({
     assignment,
     enabled,
     active,
+    window,
     next,
     stops = [],
     batches,
@@ -449,6 +617,17 @@ export default function DistributionWorkspace({
         stop: Stop;
         action: VisitAction;
     } | null>(null);
+    const kinds: TransferKind[] =
+        mode === 'supervisor'
+            ? ['dispatch', 'receipt', 'continuation']
+            : mode === 'driver'
+              ? ['delivery', 'collection']
+              : [];
+    const [selectedKind, setSelectedKind] = useState<TransferKind | null>(null);
+    const kind =
+        selectedKind && kinds.includes(selectedKind)
+            ? selectedKind
+            : (kinds[0] ?? null);
     const views = {
         manager: { index: managerIndex, title: 'Stock distribution' },
         supervisor: { index: supervisorIndex, title: 'Stock dispatch' },
@@ -517,7 +696,7 @@ export default function DistributionWorkspace({
                             </p>
                         )}
                         <p className="font-semibold">
-                            Outstanding driver-held nets · {outstanding}
+                            Outstanding custody · {outstanding}
                         </p>
                         {Object.entries(heldBatches).map(([stock, entry]) => (
                             <p key={stock} className="text-sm">
@@ -534,6 +713,14 @@ export default function DistributionWorkspace({
                                 </Link>
                                 {' · '}
                                 {entry.examples.join(', ')}
+                                {entry.categories &&
+                                    ' · ' +
+                                        Object.entries(entry.categories)
+                                            .map(
+                                                ([category, count]) =>
+                                                    category + ': ' + count,
+                                            )
+                                            .join(', ')}
                             </p>
                         ))}
                     </section>
@@ -675,22 +862,78 @@ export default function DistributionWorkspace({
                                     {selected.worker_name} ·{' '}
                                     {selected.week_start_date}
                                 </h3>
+                                {window && (
+                                    <p className="text-sm text-muted-foreground">
+                                        {windowLabels[window]}
+                                    </p>
+                                )}
+                                {enabled &&
+                                    mode === 'supervisor' &&
+                                    active &&
+                                    selectedStop &&
+                                    ['pending', 'arrived'].includes(
+                                        selectedStop.status,
+                                    ) && (
+                                        <CollectionException
+                                            key={
+                                                assignment.assign_id +
+                                                selected.stock_id
+                                            }
+                                            assignment={assignment.assign_id}
+                                            stock={selected.stock_id}
+                                        />
+                                    )}
+                                {enabled && kinds.length > 0 && (
+                                    <div
+                                        aria-label="Handover operations"
+                                        className="flex flex-wrap gap-2"
+                                    >
+                                        {kinds.map((entry) => (
+                                            <Button
+                                                key={entry}
+                                                size="sm"
+                                                variant={
+                                                    kind === entry
+                                                        ? 'default'
+                                                        : 'outline'
+                                                }
+                                                aria-pressed={kind === entry}
+                                                onClick={() =>
+                                                    setSelectedKind(entry)
+                                                }
+                                            >
+                                                {transferLabels[entry]}
+                                            </Button>
+                                        ))}
+                                    </div>
+                                )}
+                                {enabled && kind === 'receipt' && next && (
+                                    <p className="text-sm text-muted-foreground">
+                                        Complete or skip all journey stops
+                                        before receiving stock.
+                                    </p>
+                                )}
                                 <Transfer
                                     key={
                                         assignment.assign_id +
                                         ':' +
                                         selected.stock_id +
                                         ':' +
+                                        kind +
+                                        ':' +
                                         (items.data[0]?.item_id ?? '')
                                     }
-                                    dispatch={mode === 'supervisor'}
+                                    kind={kind}
                                     assignment={assignment.assign_id}
                                     stock={selected.stock_id}
-                                    items={items.data.map((item) =>
-                                        enabled && mode !== 'manager'
-                                            ? item
-                                            : { ...item, eligible: false },
-                                    )}
+                                    items={items.data.map((item) => ({
+                                        ...item,
+                                        eligible: Boolean(
+                                            enabled &&
+                                            kind &&
+                                            item.operations[kind],
+                                        ),
+                                    }))}
                                     visitId={selectedStop?.visit_id ?? null}
                                 />
                                 <Pager page={items} label="Net pages" />
@@ -718,10 +961,7 @@ export default function DistributionWorkspace({
                                     key={entry.handover_id}
                                     className="rounded-lg border bg-white p-3 text-sm"
                                 >
-                                    {entry.type === 'company_to_driver'
-                                        ? 'Company dispatch'
-                                        : 'Worker delivery'}{' '}
-                                    ·{' '}
+                                    {handoverLabels[entry.type]} ·{' '}
                                     <span className="capitalize">
                                         {entry.status}
                                     </span>{' '}

@@ -68,7 +68,7 @@ final class ManufacturingVerification
 
     /**
      * @param  array<string, mixed>  $item
-     * @param  array{state: string, returnedAt: ?string}  $evidence
+     * @param  array{state: string, returnedAt: ?string, qualifiedReceipt: bool}  $evidence
      */
     public function verificationBlock(array $item, array $evidence, bool $hasOpen, CarbonImmutable $now): ?string
     {
@@ -82,7 +82,7 @@ final class ManufacturingVerification
         if ($item['verified_at'] !== null || $item['verified_by'] !== null || $item['monthly_earning_id'] !== null) {
             return 'The existing verification or earnings record needs review.';
         }
-        if ($evidence['state'] !== 'returned_to_company' || $evidence['returnedAt'] === null
+        if (! $evidence['qualifiedReceipt'] || $evidence['returnedAt'] === null
             || CarbonImmutable::parse($evidence['returnedAt'])->greaterThan($now)) {
             return 'Verification requires valid item-level collection and current company receipt.';
         }

@@ -1,6 +1,8 @@
 <?php
 
 use App\Distribution\StockHandover;
+use App\Distribution\TransferOperation;
+use App\Manufacturing\ManufacturingVerification;
 use App\Manufacturing\RecordWorkerProgress;
 use App\Models\Stock;
 use Carbon\CarbonImmutable;
@@ -19,6 +21,10 @@ if (! $app->environment('testing') || DB::connection()->getDriverName() !== 'pgs
 }
 
 $data = json_decode(fgets(STDIN), true, flags: JSON_THROW_ON_ERROR);
+if ($data['operation'] === 'transfer') {
+    $operation = TransferOperation::from(array_pop($data['args']));
+    $data['args'][] = $operation;
+}
 CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:05:00', Stock::BUSINESS_TIMEZONE));
 DB::statement("SET statement_timeout = '15s'");
 echo 'pid:'.DB::scalar('SELECT pg_backend_pid()').PHP_EOL;
@@ -29,6 +35,7 @@ try {
         'visit' => app(StockHandover::class)->visit(...$data['args']),
         'transfer' => app(StockHandover::class)->transfer(...$data['args']),
         'progress' => ['saved' => app(RecordWorkerProgress::class)->record(...$data['args'])],
+        'verify' => ['saved' => app(ManufacturingVerification::class)->verify(...$data['args'])],
         'change_zone' => ['saved' => DB::transaction(function () use ($data): bool {
             [$supervisor, $zone, $assignment] = $data['args'];
             DB::table('iomdms.supervisors')->where('user_id', $supervisor)->lockForUpdate()->firstOrFail();

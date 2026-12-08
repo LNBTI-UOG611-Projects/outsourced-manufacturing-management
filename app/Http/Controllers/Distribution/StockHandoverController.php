@@ -2,8 +2,12 @@
 
 namespace App\Http\Controllers\Distribution;
 
+use App\Distribution\CollectionWindow;
+use App\Distribution\OutstandingCustody;
 use App\Distribution\RouteExecution;
 use App\Distribution\StockHandover;
+use App\Distribution\TransferEligibility;
+use App\Distribution\TransferOperation;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnableStockHandover;
 use App\Manufacturing\ProductionMonitoring;
@@ -28,6 +32,7 @@ final class StockHandoverController extends Controller
         private readonly RouteExecution $routes,
         private readonly StockHandover $handover,
         private readonly WorkerItemCustody $custody,
+        private readonly OutstandingCustody $outstanding,
         private readonly ProductionMonitoring $monitoring,
     ) {}
 
@@ -74,7 +79,7 @@ final class StockHandoverController extends Controller
             }
             $stops = $this->routes->stops($assignment->assign_id, $assignment->route_id)->get();
             $next = $this->routes->next($stops);
-            $workerIds = $stops->where('zone_id', $assignment->zone_id)->pluck('outside_worker_id');
+            $workerIds = $stops->where('zone_id', $assignment->zone_id)->map(fn ($stop) => (string) $stop->outside_worker_id);
             $active = $assignment->status === 'in_progress' && $assignment->schedule_date === $today
                 && $assignment->started_at !== null && $assignment->finished_at === null
                 && CarbonImmutable::parse($assignment->started_at)->lessThanOrEqualTo(CarbonImmutable::now())
@@ -86,7 +91,7 @@ final class StockHandoverController extends Controller
 
             $recent = DB::table('iomdms.stock_handovers as h')->where('route_assignment_id', $assignment->assign_id)
                 ->when($supervisor, fn ($query) => $query->whereIn('h.stock_id', DB::table('iomdms.stocks')->whereIn('outside_worker_id', $workerIds)->select('stock_id')))
-                ->whereIn('h.type', ['company_to_driver', 'driver_to_worker'])->orderByDesc('handover_date')->orderBy('h.handover_id')->limit(20)
+                ->orderByDesc('handover_date')->orderBy('h.handover_id')->limit(20)
                 ->get(['handover_id', 'stock_id', 'type', 'status', 'handover_date']);
             $batches = DB::table('iomdms.stocks as s')->join('iomdms.system_users as worker', 'worker.user_id', '=', 's.outside_worker_id')
                 ->where('s.status', '<>', 'cancelled')->whereIn('s.outside_worker_id', $workerIds)
@@ -102,62 +107,53 @@ final class StockHandoverController extends Controller
             $batchPage->appends(['assignment' => $assignment->assign_id]);
 
             $items = null;
+            $window = null;
             $stop = $selected ? $stops->firstWhere('outside_worker_id', $selected->outside_worker_id) : null;
             if ($selected) {
+                $now = CarbonImmutable::now();
+                $window = CollectionWindow::state($selected->stock_id, $selected->week_start_date, $assignment->assign_id, $now);
                 $items = DB::table('iomdms.stock_items as i')->join('iomdms.net_types as type', 'type.net_type_id', '=', 'i.net_type_id')
                     ->where('i.stock_id', $selected->stock_id)->orderBy('i.unique_net_no')->paginate(20, ['i.*', 'type.type_name']);
                 foreach ($items as $row) {
                     $row->outside_worker_id = $selected->outside_worker_id;
                 }
                 $evidence = $this->custody->evidence($items->items());
-                $items->through(function ($row) use ($assignment, $evidence, $active, $role, $stop): array {
+                $items->through(function ($row) use ($assignment, $evidence, $active, $role, $stop, $window, $next, $now): array {
                     $state = $evidence[$row->item_id];
-                    $held = $state['holder'] === $assignment->delivery_staff_id && $state['deliveredAt'] === null && $state['dispatchedAt'] !== null;
-                    $valid = $state['state'] !== 'needs_review' && ! $state['hasUnscopedTransfer'] && $row->status === 'planned'
-                        && (int) $row->progress_percent === 0 && $row->monthly_earning_id === null;
-                    $eligible = $active && $valid && match ($role) {
-                        UserRole::Supervisor => $state['holder'] === null && in_array($stop?->status, ['pending', 'arrived'], true),
-                        UserRole::Driver => $held && $state['dispatchAssignment'] === $assignment->assign_id && $stop?->status === 'arrived',
-                        default => false,
-                    };
+                    $operations = [];
+                    foreach (TransferOperation::cases() as $operation) {
+                        $open = match ($operation) {
+                            TransferOperation::Receive => $next === null,
+                            TransferOperation::Dispatch, TransferOperation::Continue => in_array($stop?->status, ['pending', 'arrived'], true),
+                            TransferOperation::Deliver => $stop?->status === 'arrived',
+                            TransferOperation::Collect => $stop?->status === 'arrived' && in_array($window, ['due', 'overdue', 'early'], true),
+                        };
+                        if ($active && $open && $role === $operation->role()) {
+                            $snapshot = TransferEligibility::snapshot($operation, $row, $state, $assignment->assign_id, $assignment->delivery_staff_id, $now);
+                            if ($snapshot !== null) {
+                                $operations[$operation->value] = $snapshot['classification'];
+                            }
+                        }
+                    }
 
-                    return ['item_id' => $row->item_id, 'net' => $row->unique_net_no, 'type' => $row->type_name, 'eligible' => $eligible,
+                    return ['item_id' => $row->item_id, 'net' => $row->unique_net_no, 'type' => $row->type_name,
+                        'eligible' => $operations !== [], 'operations' => (object) $operations, 'status' => $row->status, 'progress' => (int) $row->progress_percent,
+                        'classification' => $state['receiptClass'] ?? $state['collectionClass'] ?? $state['dispatchClass'],
+                        'last_collection_outcome' => $state['latestCollectionOutcome'],
                         'custody' => match (true) {
                             $state['state'] === 'needs_review', $state['hasUnscopedTransfer'] => 'Needs review',
-                            $state['deliveredAt'] !== null => 'Delivered',
-                            $held && $state['dispatchAssignment'] === $assignment->assign_id => 'Held by driver',
-                            $state['dispatchedAt'] !== null => 'Dispatched on another assignment',
+                            $state['holderKind'] === 'worker' => 'With worker',
+                            $state['holderKind'] === 'company' => 'With company',
+                            $state['holderKind'] === 'driver' => $state['holdingAssignment'] === $assignment->assign_id ? 'Held by driver' : 'With another assignment',
                             default => 'Awaiting dispatch',
                         }];
                 })->appends(['assignment' => $assignment->assign_id, 'stock' => $selected->stock_id]);
             }
 
-            // Outstanding custody is independent of the visit's terminal state.
-            $outstanding = [];
-            DB::table('iomdms.stock_items as i')->join('iomdms.stocks as s', 's.stock_id', '=', 'i.stock_id')
-                ->when($supervisor, fn ($query) => $query->whereIn('s.outside_worker_id', $workerIds))
-                ->whereExists(fn ($q) => $q->selectRaw('1')->from('iomdms.stock_handover_items as line')
-                    ->join('iomdms.stock_handovers as h', 'h.handover_id', '=', 'line.handover_id')
-                    ->whereColumn('line.stock_item_id', 'i.item_id')->where('h.route_assignment_id', $assignment->assign_id)
-                    ->where('h.type', 'company_to_driver')->where('line.outcome', 'transferred'))
-                ->select('i.item_id', 'i.unique_net_no', 'i.stock_id', 'i.completed_at', 's.outside_worker_id', 's.week_start_date')
-                ->chunkById(100, function ($rows) use (&$outstanding, $assignment): void {
-                    $states = $this->custody->evidence($rows);
-                    foreach ($rows as $row) {
-                        $state = $states[$row->item_id];
-                        if ($state['state'] !== 'needs_review' && $state['holder'] === $assignment->delivery_staff_id && $state['deliveredAt'] === null) {
-                            $entry = $outstanding[$row->stock_id] ?? ['count' => 0, 'week' => $row->week_start_date, 'examples' => []];
-                            $entry['count']++;
-                            if (count($entry['examples']) < 4) {
-                                $entry['examples'][] = $row->unique_net_no;
-                            }
-                            $outstanding[$row->stock_id] = $entry;
-                        }
-                    }
-                }, 'i.item_id', 'item_id');
+            $outstanding = $this->outstanding->forAssignment($assignment->assign_id, $supervisor ? array_values($workerIds->all()) : null);
 
             return ['assignments' => $options, 'assignment' => $assignment, 'stops' => $stops, 'next' => $next?->stop_id,
-                'batches' => $batchPage, 'selected' => $selected, 'items' => $items, 'selectedStop' => $stop, 'recent' => $recent,
+                'batches' => $batchPage, 'selected' => $selected, 'items' => $items?->toArray(), 'selectedStop' => $stop, 'recent' => $recent, 'window' => $window,
                 'outstanding' => array_sum(array_column($outstanding, 'count')), 'heldBatches' => array_slice($outstanding, 0, 20, true), 'active' => $active];
         });
 
@@ -183,15 +179,43 @@ final class StockHandoverController extends Controller
 
     public function dispatch(Request $request, string $assignmentId): JsonResponse|RedirectResponse
     {
-        return $this->transfer($request, $assignmentId, null);
+        return $this->transfer($request, $assignmentId, null, TransferOperation::Dispatch);
     }
 
     public function delivery(Request $request, string $assignmentId, string $visitId): JsonResponse|RedirectResponse
     {
-        return $this->transfer($request, $assignmentId, $visitId);
+        return $this->transfer($request, $assignmentId, $visitId, TransferOperation::Deliver);
     }
 
-    private function transfer(Request $request, string $assignmentId, ?string $visitId): JsonResponse|RedirectResponse
+    public function collection(Request $request, string $assignmentId, string $visitId): JsonResponse|RedirectResponse
+    {
+        return $this->transfer($request, $assignmentId, $visitId, TransferOperation::Collect);
+    }
+
+    public function receipt(Request $request, string $assignmentId): JsonResponse|RedirectResponse
+    {
+        return $this->transfer($request, $assignmentId, null, TransferOperation::Receive);
+    }
+
+    public function continuation(Request $request, string $assignmentId): JsonResponse|RedirectResponse
+    {
+        return $this->transfer($request, $assignmentId, null, TransferOperation::Continue);
+    }
+
+    public function collectionWindow(Request $request, string $assignmentId): JsonResponse|RedirectResponse
+    {
+        $data = $this->payload($request, [
+            'confirmed' => ['required', 'accepted'], 'stock_id' => ['required', 'uuid'],
+            'kind' => ['required', Rule::in(['early', 'extension'])], 'until' => ['nullable', 'date_format:Y-m-d'],
+            'reason' => ['required', 'string', 'max:2000', 'regex:/[^\s]/u'],
+        ]);
+        $result = $this->handover->authorizeCollection($this->user($request)->user_id, $assignmentId, strtolower($data['stock_id']),
+            $data['kind'], $data['until'] ?? null, $data['reason']);
+
+        return $this->respond($request, $result, $assignmentId, $data['stock_id']);
+    }
+
+    private function transfer(Request $request, string $assignmentId, ?string $visitId, TransferOperation $operation): JsonResponse|RedirectResponse
     {
         $data = $this->payload($request, [
             'confirmed' => ['required', 'accepted'], 'stock_id' => ['required', 'uuid'], 'submission_id' => ['required', 'uuid'],
@@ -205,7 +229,7 @@ final class StockHandoverController extends Controller
             $outcomes[strtolower($item['item_id'])] = $item['outcome'];
         }
         $result = $this->handover->transfer($this->user($request)->user_id, $assignmentId, $visitId, strtolower($data['stock_id']),
-            strtolower($data['submission_id']), $outcomes, $data['reason'] ?? null);
+            strtolower($data['submission_id']), $outcomes, $data['reason'] ?? null, $operation);
 
         return $this->respond($request, $result, $assignmentId, $data['stock_id']);
     }

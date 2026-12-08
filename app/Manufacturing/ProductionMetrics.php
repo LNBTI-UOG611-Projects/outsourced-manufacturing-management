@@ -44,7 +44,7 @@ final class ProductionMetrics
         }
     }
 
-    public function addItem(stdClass $item, string $custody): void
+    public function addItem(stdClass $item, string $custody, bool $qualifiedReceipt): void
     {
         $manufactured = in_array($item->status, ['completed', 'verified'], true);
         $this->allocated++;
@@ -54,7 +54,7 @@ final class ProductionMetrics
         $this->awaitingDelivery += (int) (! $manufactured && $custody === 'awaiting_delivery');
         $this->awaitingCollection += (int) ($manufactured && $custody === 'with_worker');
         $this->awaitingReturn += (int) ($custody === 'with_driver');
-        $this->awaitingVerification += (int) ($item->status === 'completed' && $custody === 'returned_to_company');
+        $this->awaitingVerification += (int) ($item->status === 'completed' && $qualifiedReceipt);
         $this->openDiscrepancies += $item->open_discrepancies;
         $this->affectedItems += (int) ($item->open_discrepancies > 0);
         $this->custodyIssues += (int) ($custody === 'needs_review' || ($manufactured && $custody === 'awaiting_delivery'));
