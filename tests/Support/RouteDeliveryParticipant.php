@@ -3,6 +3,7 @@
 use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
 use App\Manufacturing\ManufacturingVerification;
+use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\RecordWorkerProgress;
 use App\Models\Stock;
 use Carbon\CarbonImmutable;
@@ -36,6 +37,22 @@ try {
         'transfer' => app(StockHandover::class)->transfer(...$data['args']),
         'progress' => ['saved' => app(RecordWorkerProgress::class)->record(...$data['args'])],
         'verify' => ['saved' => app(ManufacturingVerification::class)->verify(...$data['args'])],
+        'read_history' => (function (string $item, int $boundary): array {
+            $monitoring = app(ProductionMonitoring::class);
+            $read = fn () => array_intersect_key($monitoring->detail($item, null), array_flip(['custody', 'transfers']));
+            $snapshot = $monitoring->snapshot(function () use ($read, $boundary): array {
+                $before = $read();
+                echo 'snapshot:'.$before['custody']['holderKind'].PHP_EOL;
+                flush();
+                DB::select('SELECT pg_advisory_xact_lock(?::bigint)', [$boundary]);
+
+                return [$before, $read()];
+            });
+            $latest = $monitoring->snapshot($read);
+
+            return ['before' => $snapshot[0]['custody']['holderKind'], 'same_snapshot' => $snapshot[0] === $snapshot[1],
+                'after' => $latest['custody']['holderKind'], 'new_line' => $latest['transfers']['total'] === $snapshot[0]['transfers']['total'] + 1];
+        })(...$data['args']),
         'change_zone' => ['saved' => DB::transaction(function () use ($data): bool {
             [$supervisor, $zone, $assignment] = $data['args'];
             DB::table('iomdms.supervisors')->where('user_id', $supervisor)->lockForUpdate()->firstOrFail();
@@ -45,7 +62,7 @@ try {
                 ->update(['status' => 'cancelled']) === 1;
         })],
     };
-    $result = ['saved' => $call['saved']];
+    $result = $data['operation'] === 'read_history' ? $call : ['saved' => $call['saved']];
 } catch (ValidationException $exception) {
     $result = ['errors' => array_keys($exception->errors())];
 } catch (HttpExceptionInterface $exception) {

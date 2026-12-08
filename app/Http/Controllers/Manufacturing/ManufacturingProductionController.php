@@ -7,6 +7,7 @@ use App\Http\Middleware\EnableManufacturingVerification;
 use App\Manufacturing\ManufacturingDiscrepancyCategory;
 use App\Manufacturing\ManufacturingVerification;
 use App\Manufacturing\ProductionMonitoring;
+use App\Manufacturing\StockHistory;
 use App\Models\Stock;
 use App\Models\User;
 use App\StockItemStatus;
@@ -28,7 +29,51 @@ final class ManufacturingProductionController extends Controller
     public function __construct(
         private readonly ProductionMonitoring $monitoring,
         private readonly ManufacturingVerification $verification,
+        private readonly StockHistory $history,
     ) {}
+
+    public function history(Request $request): Response
+    {
+        $user = $this->officeUser($request);
+        $role = $user->supportedRole();
+        $manager = $role === UserRole::Manager;
+        $rules = [
+            'net' => ['nullable', 'string', 'max:120'],
+            'worker' => ['nullable', 'string', 'max:160'],
+            'net_type' => ['nullable', 'string', 'max:150'],
+            'driver' => ['nullable', 'string', 'max:160'],
+            'zone' => [$manager ? 'nullable' : 'prohibited', 'uuid'],
+            'stock' => ['nullable', 'uuid'],
+            'assignment' => ['nullable', 'uuid'],
+            'status' => ['nullable', Rule::enum(StockItemStatus::class)],
+            'custody' => ['nullable', Rule::in(StockHistory::CUSTODY)],
+            'discrepancy' => ['nullable', Rule::in(['open', 'resolved', 'none'])],
+            'direction' => ['nullable', Rule::in(StockHistory::DIRECTIONS)],
+            'outcome' => ['nullable', Rule::in(['transferred', 'not_transferred'])],
+            'page' => ['nullable', 'integer', 'between:1,1000000'],
+        ];
+        foreach (['week', 'from', 'to'] as $key) {
+            $rules[$key] = ['nullable', 'date_format:Y-m-d', 'after_or_equal:0001-01-08', 'before_or_equal:9999-12-17'];
+        }
+        $validator = Validator::make($request->query(), $rules);
+        abort_if($validator->fails(), 404);
+        $filters = array_filter($validator->validated(), fn (mixed $value) => $value !== null && $value !== '');
+        abort_if(isset($filters['from'], $filters['to']) && $filters['from'] > $filters['to'], 404);
+        abort_if(isset($filters['week']) && ! CarbonImmutable::parse($filters['week'], Stock::BUSINESS_TIMEZONE)->isMonday(), 404);
+
+        $data = $this->monitoring->snapshot(function () use ($user, $role, $manager, $filters): array {
+            $scope = $this->monitoring->scope($user->user_id, $role);
+            abort_unless($scope['access'] && ($manager || $scope['zoneId'] !== null), 403);
+            abort_unless($this->monitoring->hasDiscrepancySchema(), 503);
+
+            return [
+                'results' => $this->history->search($manager ? ($filters['zone'] ?? null) : $scope['zoneId'], $filters),
+                'zones' => $manager ? DB::table('iomdms.zones')->orderBy('zone_name')->orderBy('zone_id')->get(['zone_id', 'zone_name']) : [],
+            ];
+        });
+
+        return Inertia::render($manager ? 'manager/stock-history' : 'supervisor/stock-history', $data + ['filters' => (object) $filters]);
+    }
 
     public function dashboard(Request $request): Response
     {
@@ -88,7 +133,11 @@ final class ManufacturingProductionController extends Controller
         $user = $this->officeUser($request);
         $role = $user->supportedRole();
         $manager = $role === UserRole::Manager;
-        $page = Validator::make($request->query(), ['history_page' => ['nullable', 'integer', 'between:1,1000000']]);
+        $page = Validator::make($request->query(), [
+            'history_page' => ['nullable', 'integer', 'between:1,1000000'],
+            'transfer_page' => ['nullable', 'integer', 'between:1,1000000'],
+            'history_query' => ['nullable', 'string', 'max:2400', 'regex:/\A[A-Za-z0-9%+_.=&*~-]+\z/'],
+        ]);
         abort_if($page->fails(), 404);
         $data = $this->monitoring->snapshot(function () use ($user, $role, $manager, $itemId): array {
             $scope = $this->monitoring->scope($user->user_id, $role);
@@ -100,6 +149,7 @@ final class ManufacturingProductionController extends Controller
 
         return Inertia::render($manager ? 'manager/production-item' : 'supervisor/production-item', $data + [
             'canMutate' => ! $manager && EnableManufacturingVerification::enabled(),
+            'historyQuery' => $page->validated()['history_query'] ?? null,
         ]);
     }
 
@@ -161,6 +211,9 @@ final class ManufacturingProductionController extends Controller
         }
         Inertia::flash('toast', ['type' => 'success', 'message' => $changed ? $message : 'This action has already been saved.']);
 
-        return to_route('supervisor.production-items.show', $itemId);
+        $query = $request->query('history_query');
+        $context = is_string($query) && strlen($query) <= 2400 && preg_match('/\A[A-Za-z0-9%+_.=&*~-]+\z/', $query) ? ['history_query' => $query] : [];
+
+        return to_route('supervisor.production-items.show', ['itemId' => $itemId] + $context);
     }
 }

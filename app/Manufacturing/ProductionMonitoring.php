@@ -152,11 +152,12 @@ final class ProductionMonitoring
             ->join('iomdms.system_users as reporter', 'reporter.user_id', '=', 'd.reported_by')
             ->leftJoin('iomdms.system_users as resolver', 'resolver.user_id', '=', 'd.resolved_by')
             ->where('d.stock_item_id', $itemId)->orderByDesc('d.reported_at')->orderBy('d.discrepancy_id')
-            ->paginate(self::PAGE_SIZE, ['d.*', 'reporter.name as reporter_name', 'resolver.name as resolver_name'], 'history_page');
+            ->paginate(self::PAGE_SIZE, ['d.*', 'reporter.name as reporter_name', 'resolver.name as resolver_name'], 'history_page')->withQueryString();
 
         return [
             'item' => array_diff_key((array) $row, array_flip(['monthly_earning_id'])),
             'custody' => $evidence, 'blockReason' => $reason, 'discrepancies' => $history,
+            'transfers' => $this->custody->timeline($row, $evidence['dispatchedAt']),
             'verifier' => $row->verified_by === null ? null : DB::table('iomdms.system_users')->where('user_id', $row->verified_by)->value('name'),
         ];
     }
@@ -168,7 +169,7 @@ final class ProductionMonitoring
             ->join('iomdms.zones as z', 'z.zone_id', '=', 'w.zone_id')->where('b.status', '<>', 'cancelled');
     }
 
-    private function items(): Builder
+    public function items(): Builder
     {
         $discrepancies = DB::table('iomdms.stock_item_discrepancies as d')->whereColumn('d.stock_item_id', 'i.item_id')
             ->selectRaw("count(*) FILTER (WHERE status = 'open') AS open_discrepancies, count(*) FILTER (WHERE status = 'resolved') AS resolved_discrepancies");

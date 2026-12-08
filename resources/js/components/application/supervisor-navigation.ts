@@ -4,6 +4,7 @@ import {
     CalendarDays,
     CalendarOff,
     ClipboardList,
+    History,
     LayoutDashboard,
     LockKeyhole,
     MapPinned,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { dashboard } from '@/routes/supervisor';
 import { index as stockDispatch } from '@/routes/supervisor/stock-dispatch';
+import { index as stockHistory } from '@/routes/supervisor/stock-history';
 import { index as weeklyStock } from '@/routes/supervisor/weekly-stock';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
@@ -52,6 +54,7 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
                 href: stockDispatch.url(),
                 icon: PackageCheck,
             },
+            { title: 'Stock History', href: stockHistory.url(), icon: History },
         ],
     },
     {

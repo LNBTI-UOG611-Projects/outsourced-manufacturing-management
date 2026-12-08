@@ -6,6 +6,11 @@ import {
     manufacturingLabels,
     type ProductionItem,
 } from '@/components/manufacturing/production-dashboard';
+import {
+    directions,
+    HistoryPages,
+    type HistoryPage,
+} from '@/components/manufacturing/stock-history';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -18,8 +23,10 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { dashboard as managerDashboard } from '@/routes/manager';
+import { index as managerHistory } from '@/routes/manager/stock-history';
 import { dashboard as supervisorDashboard } from '@/routes/supervisor';
 import { report, resolve, verify } from '@/routes/supervisor/production-items';
+import { index as supervisorHistory } from '@/routes/supervisor/stock-history';
 import { items as weeklyItems } from '@/routes/supervisor/weekly-stock';
 
 const categories = {
@@ -42,6 +49,41 @@ type Discrepancy = {
     resolver_name: string | null;
 };
 
+type TransferEvidence = {
+    id: string;
+    at: string;
+    direction: keyof typeof directions;
+    outcome: 'transferred' | 'not_transferred';
+    handover_status: string;
+    sender: string | null;
+    recipient: string | null;
+    actor: string | null;
+    route: string | null;
+    driver: string | null;
+    assignment: string | null;
+    visit: string | null;
+    snapshot: {
+        status: keyof typeof manufacturingLabels;
+        progress: number;
+        completed_at: string | null;
+        classification: string;
+    } | null;
+    reason: string | null;
+    evidence: 'recorded' | 'legacy' | 'needs_review';
+    current_cycle: boolean;
+};
+
+const classificationLabels: Record<string, string> = {
+    initial_dispatch: 'Initial dispatch',
+    unused_redispatch: 'Unused-stock redispatch',
+    incomplete_continuation: 'Continuation dispatch',
+    worker_delivery: 'Worker delivery',
+    completed_manufacturing: 'Completed manufacturing',
+    incomplete_manufacturing: 'Incomplete manufacturing',
+    unused_stock: 'Returned unused stock',
+    undelivered_continuation: 'Returned undelivered continuation',
+};
+
 export type ProductionItemDetailsProps = {
     item: ProductionItem & {
         completed_at: string | null;
@@ -56,10 +98,13 @@ export type ProductionItemDetailsProps = {
         deliveryVisitStatus: string | null;
         collectedAt: string | null;
         returnedAt: string | null;
+        hasUnscopedTransfer: boolean;
     };
     verifier: string | null;
     blockReason: string | null;
     canMutate: boolean;
+    historyQuery: string | null;
+    transfers: HistoryPage<TransferEvidence>;
     discrepancies: {
         data: Discrepancy[];
         total: number;
@@ -99,7 +144,13 @@ function Errors({ errors }: { errors: Record<string, string> }) {
     );
 }
 
-function VerifyDialog({ item }: { item: ProductionItem }) {
+function VerifyDialog({
+    item,
+    historyQuery,
+}: {
+    item: ProductionItem;
+    historyQuery: string | null;
+}) {
     const [open, setOpen] = useState(false);
     const form = useForm({ confirmed: true });
     return (
@@ -142,10 +193,15 @@ function VerifyDialog({ item }: { item: ProductionItem }) {
                     <Button
                         disabled={form.processing}
                         onClick={() =>
-                            form.post(verify.url(item.item_id), {
-                                preserveScroll: true,
-                                onSuccess: () => setOpen(false),
-                            })
+                            form.post(
+                                verify.url(item.item_id, {
+                                    query: { history_query: historyQuery },
+                                }),
+                                {
+                                    preserveScroll: true,
+                                    onSuccess: () => setOpen(false),
+                                },
+                            )
                         }
                     >
                         Confirm verification
@@ -159,9 +215,11 @@ function VerifyDialog({ item }: { item: ProductionItem }) {
 function DiscrepancyDialog({
     itemId,
     issue,
+    historyQuery,
 }: {
     itemId: string;
     issue?: Discrepancy;
+    historyQuery: string | null;
 }) {
     const [open, setOpen] = useState(false);
     const reportForm = useForm({
@@ -181,10 +239,17 @@ function DiscrepancyDialog({
         };
         if (issue)
             resolveForm.patch(
-                resolve.url({ itemId, discrepancyId: issue.discrepancy_id }),
+                resolve.url(
+                    { itemId, discrepancyId: issue.discrepancy_id },
+                    { query: { history_query: historyQuery } },
+                ),
                 options,
             );
-        else reportForm.post(report.url(itemId), options);
+        else
+            reportForm.post(
+                report.url(itemId, { query: { history_query: historyQuery } }),
+                options,
+            );
     }
 
     return (
@@ -319,6 +384,149 @@ function DiscrepancyDialog({
     );
 }
 
+function TransferTimeline({
+    transfers,
+    review,
+}: {
+    transfers: HistoryPage<TransferEvidence>;
+    review: boolean;
+}) {
+    return (
+        <section
+            id="custody-history"
+            aria-labelledby="custody-history-heading"
+            className="scroll-mt-24 space-y-3"
+        >
+            <h2
+                id="custody-history-heading"
+                className="font-semibold text-brand-blue"
+            >
+                Custody history
+            </h2>
+            <p className="text-sm text-muted-foreground">
+                Handover times use Asia/Colombo. An unsuccessful attempt is
+                evidence for investigation and does not establish fault.
+            </p>
+            {review && (
+                <p className={errorStyle}>
+                    The custody chain contains evidence that needs review.
+                </p>
+            )}
+            {transfers.total === 0 && (
+                <p className="rounded-lg border bg-white p-4 text-sm">
+                    No item-level transfer attempts recorded.
+                </p>
+            )}
+            <ol className="space-y-3">
+                {transfers.data.map((event) => (
+                    <li
+                        key={event.id}
+                        className="space-y-2 rounded-lg border bg-white p-4"
+                    >
+                        <div className="flex flex-wrap justify-between gap-2">
+                            <div>
+                                <h3 className="font-semibold text-brand-blue">
+                                    {directions[event.direction]}
+                                </h3>
+                                {event.snapshot && (
+                                    <p className="text-sm">
+                                        {
+                                            classificationLabels[
+                                                event.snapshot.classification
+                                            ]
+                                        }
+                                    </p>
+                                )}
+                            </div>
+                            <time className="text-sm text-muted-foreground">
+                                {time(event.at)}
+                            </time>
+                        </div>
+                        <p className="text-sm">
+                            <strong
+                                className={
+                                    event.outcome === 'not_transferred'
+                                        ? 'text-brand-red'
+                                        : 'text-brand-blue'
+                                }
+                            >
+                                {event.outcome === 'transferred'
+                                    ? 'Transferred'
+                                    : 'Not transferred'}
+                            </strong>
+                            {' · Overall handover: '}
+                            <span className="capitalize">
+                                {event.handover_status}
+                            </span>
+                            {review
+                                ? ''
+                                : event.current_cycle
+                                  ? ' · Current custody cycle'
+                                  : ' · Earlier custody cycle'}
+                        </p>
+                        {event.sender && (
+                            <p className="text-sm">
+                                {event.sender} → {event.recipient}
+                            </p>
+                        )}
+                        {event.route && (
+                            <p className="text-sm">
+                                {event.route} · Driver: {event.driver}
+                            </p>
+                        )}
+                        <p className="text-sm">
+                            Recorded by {event.actor ?? '—'}
+                        </p>
+                        {event.snapshot && (
+                            <p className="text-sm">
+                                At handover:{' '}
+                                {manufacturingLabels[event.snapshot.status]} ·{' '}
+                                {event.snapshot.progress}%
+                                {event.snapshot.completed_at &&
+                                    ' · Completed ' +
+                                        time(event.snapshot.completed_at)}
+                            </p>
+                        )}
+                        {event.evidence === 'legacy' && (
+                            <p className="text-sm text-muted-foreground">
+                                Legacy evidence · Historical manufacturing
+                                snapshot unavailable
+                            </p>
+                        )}
+                        {event.evidence === 'needs_review' && (
+                            <p className={errorStyle}>
+                                Recorded evidence needs review.
+                            </p>
+                        )}
+                        {event.reason && (
+                            <p className="text-sm break-words whitespace-pre-wrap">
+                                Reason: {event.reason}
+                            </p>
+                        )}
+                        <details className="text-sm text-muted-foreground">
+                            <summary className="cursor-pointer">
+                                References
+                            </summary>
+                            <p className="break-all">Handover: {event.id}</p>
+                            {event.assignment && (
+                                <p className="break-all">
+                                    Assignment: {event.assignment}
+                                </p>
+                            )}
+                            {event.visit && (
+                                <p className="break-all">
+                                    Visit: {event.visit}
+                                </p>
+                            )}
+                        </details>
+                    </li>
+                ))}
+            </ol>
+            <HistoryPages page={transfers} label="Custody history pages" />
+        </section>
+    );
+}
+
 export default function ProductionItemDetails({
     manager,
     item,
@@ -327,8 +535,11 @@ export default function ProductionItemDetails({
     blockReason,
     canMutate,
     discrepancies,
+    transfers,
+    historyQuery,
 }: ProductionItemDetailsProps & { manager: boolean }) {
     const dashboard = manager ? managerDashboard : supervisorDashboard;
+    const history = manager ? managerHistory : supervisorHistory;
     const facts = [
         [
             'Manufacturing status',
@@ -367,6 +578,19 @@ export default function ProductionItemDetails({
                     >
                         <ArrowLeft aria-hidden="true" /> Production dashboard
                     </Link>
+                </Button>
+                <Button asChild variant="outline">
+                    <Link
+                        href={
+                            history.url() +
+                            (historyQuery ? '?' + historyQuery : '')
+                        }
+                    >
+                        Stock history
+                    </Link>
+                </Button>
+                <Button asChild variant="outline">
+                    <a href="#custody-history">Custody evidence</a>
                 </Button>
                 {!manager && (
                     <Button asChild variant="outline">
@@ -421,7 +645,9 @@ export default function ProductionItemDetails({
                             : 'Verification and discrepancy changes are unavailable in this environment.'}
                     </p>
                 )}
-                {canMutate && !blockReason && <VerifyDialog item={item} />}
+                {canMutate && !blockReason && (
+                    <VerifyDialog item={item} historyQuery={historyQuery} />
+                )}
             </section>
             <section
                 aria-labelledby="discrepancy-heading"
@@ -435,7 +661,10 @@ export default function ProductionItemDetails({
                         Discrepancies
                     </h2>
                     {canMutate && item.status !== 'verified' && (
-                        <DiscrepancyDialog itemId={item.item_id} />
+                        <DiscrepancyDialog
+                            itemId={item.item_id}
+                            historyQuery={historyQuery}
+                        />
                     )}
                 </div>
                 {discrepancies.total === 0 && (
@@ -487,6 +716,7 @@ export default function ProductionItemDetails({
                                     <DiscrepancyDialog
                                         itemId={item.item_id}
                                         issue={issue}
+                                        historyQuery={historyQuery}
                                     />
                                 )}
                         </li>
@@ -515,6 +745,13 @@ export default function ProductionItemDetails({
                     )}
                 </nav>
             </section>
+            <TransferTimeline
+                transfers={transfers}
+                review={
+                    custody.state === 'needs_review' ||
+                    custody.hasUnscopedTransfer
+                }
+            />
         </div>
     );
 }

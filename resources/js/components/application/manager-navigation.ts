@@ -3,6 +3,7 @@ import {
     ChartNoAxesCombined,
     Factory,
     FileSignature,
+    History,
     LayoutDashboard,
     LockKeyhole,
     MapPinned,
@@ -17,6 +18,7 @@ import {
 import { dashboard } from '@/routes/manager';
 import { index as netTypes } from '@/routes/manager/net-types';
 import { index as stockDispatch } from '@/routes/manager/stock-dispatch';
+import { index as stockHistory } from '@/routes/manager/stock-history';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
@@ -42,6 +44,7 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
                 href: stockDispatch.url(),
                 icon: Truck,
             },
+            { title: 'Stock History', href: stockHistory.url(), icon: History },
             { title: 'Live Route Monitoring', icon: MapPinned },
         ],
     },

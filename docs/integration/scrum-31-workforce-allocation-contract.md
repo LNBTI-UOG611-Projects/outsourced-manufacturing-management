@@ -91,4 +91,10 @@ M04 must use `OutstandingCustody::forAssignment()` with the full assignment scop
 
 [SCRUM-46 and SCRUM-47 technical report](../testing/scrum-46-47-collection-return-test-report.md)
 
+### SCRUM-48 and SCRUM-49 traceability
+
+The Supervisor and Manager stock-history workspaces use the same current Worker-zone rule as production monitoring. This rule defines viewing access. A legacy handover does not necessarily record the historical zone, and a later staffing or zone change does not rewrite valid historical actors. History, current custody and discrepancy reads share a read-only Repeatable Read snapshot. Attempted lines and validated per-item audit snapshots are the sources of the timeline. Unsuccessful lines remain visible after a retry and have no custody or financial effect. Event filters apply to the same attempted line.
+
+Production details use the existing discrepancy reporting, resolution and separate verification workflows. A resolution records findings and removes only its own block. It cannot repair custody evidence or determine fault. Existing gates and Stock-first write ordering apply. [SCRUM-48 and SCRUM-49 technical report](../testing/scrum-48-49-traceability-discrepancy-test-report.md)
+
 [Confirmed SQL](../../database/sql/IOMDMS_confirmed_schema.sql) · [Writer](../../app/Manufacturing/GenerateStockItems.php) · [Validator](../../app/Manufacturing/StockAllocationValidator.php) · [Advisory service](../../app/Manufacturing/StockAllocationOptions.php) · [Phase 2 testing report](../testing/scrum-31-allocation-backend-phase-2-report.md)

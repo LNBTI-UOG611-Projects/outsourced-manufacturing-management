@@ -18,6 +18,10 @@ import {
     visit,
 } from '@/routes/driver/stock-route';
 import { index as managerIndex } from '@/routes/manager/stock-dispatch';
+import { index as managerHistory } from '@/routes/manager/stock-history';
+import { show as managerDetail } from '@/routes/manager/production-items';
+import { show as supervisorDetail } from '@/routes/supervisor/production-items';
+import { index as supervisorHistory } from '@/routes/supervisor/stock-history';
 import {
     authorizeCollection,
     index as supervisorIndex,
@@ -269,12 +273,14 @@ function Transfer({
     stock,
     items,
     visitId,
+    itemHistory,
 }: {
     kind: TransferKind | null;
     assignment: string;
     stock: string;
     items: Net[];
     visitId: string | null;
+    itemHistory?: (item: string) => string;
 }) {
     const [outcomes, setOutcomes] = useState<Record<string, Outcome | ''>>({});
     const [open, setOpen] = useState(false);
@@ -359,7 +365,20 @@ function Transfer({
                     >
                         <div>
                             <p className="font-semibold break-words text-brand-blue">
-                                {item.net}
+                                {itemHistory ? (
+                                    <Link
+                                        className="underline"
+                                        aria-label={
+                                            'View custody history for ' +
+                                            item.net
+                                        }
+                                        href={itemHistory(item.item_id)}
+                                    >
+                                        {item.net}
+                                    </Link>
+                                ) : (
+                                    item.net
+                                )}
                             </p>
                             <p className="text-sm text-muted-foreground">
                                 {item.type} · {item.custody}
@@ -634,6 +653,13 @@ export default function DistributionWorkspace({
         driver: { index: driverIndex, title: 'Route and handovers' },
     };
     const { index, title } = views[mode];
+    const history =
+        mode === 'driver'
+            ? null
+            : mode === 'manager'
+              ? managerHistory
+              : supervisorHistory;
+    const detail = mode === 'manager' ? managerDetail : supervisorDetail;
 
     return (
         <main className="mx-auto max-w-5xl space-y-5">
@@ -667,7 +693,8 @@ export default function DistributionWorkspace({
                                     query: { assignment: entry.assign_id },
                                 })}
                             >
-                                {entry.route_name} · {entry.schedule_date}
+                                {entry.route_name} · {entry.schedule_date} ·{' '}
+                                {entry.driver_name}
                             </Link>
                         </Button>
                     ))}
@@ -689,6 +716,16 @@ export default function DistributionWorkspace({
                             {assignment.schedule_date} ·{' '}
                             {assignment.driver_name}
                         </p>
+                        {history && (
+                            <Link
+                                className="text-sm text-brand-blue underline"
+                                href={history.url({
+                                    query: { assignment: assignment.assign_id },
+                                })}
+                            >
+                                View assignment history
+                            </Link>
+                        )}
                         {!active && (
                             <p className={alertStyle}>
                                 This assignment is historical or does not have a
@@ -721,6 +758,23 @@ export default function DistributionWorkspace({
                                                     category + ': ' + count,
                                             )
                                             .join(', ')}
+                                {history && (
+                                    <>
+                                        {' · '}
+                                        <Link
+                                            className="text-brand-blue underline"
+                                            href={history.url({
+                                                query: {
+                                                    stock,
+                                                    assignment:
+                                                        assignment.assign_id,
+                                                },
+                                            })}
+                                        >
+                                            Custody history
+                                        </Link>
+                                    </>
+                                )}
                             </p>
                         ))}
                     </section>
@@ -862,6 +916,16 @@ export default function DistributionWorkspace({
                                     {selected.worker_name} ·{' '}
                                     {selected.week_start_date}
                                 </h3>
+                                {history && (
+                                    <Link
+                                        className="text-sm text-brand-blue underline"
+                                        href={history.url({
+                                            query: { stock: selected.stock_id },
+                                        })}
+                                    >
+                                        View Stock history
+                                    </Link>
+                                )}
                                 {window && (
                                     <p className="text-sm text-muted-foreground">
                                         {windowLabels[window]}
@@ -935,6 +999,13 @@ export default function DistributionWorkspace({
                                         ),
                                     }))}
                                     visitId={selectedStop?.visit_id ?? null}
+                                    itemHistory={
+                                        history
+                                            ? (item) =>
+                                                  detail.url(item) +
+                                                  '#custody-history'
+                                            : undefined
+                                    }
                                 />
                                 <Pager page={items} label="Net pages" />
                             </div>

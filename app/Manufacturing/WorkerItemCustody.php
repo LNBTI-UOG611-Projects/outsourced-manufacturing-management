@@ -5,6 +5,7 @@ namespace App\Manufacturing;
 use App\Models\Stock;
 use App\UserRole;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -37,33 +38,7 @@ final class WorkerItemCustody
             return [];
         }
 
-        $events = DB::table('iomdms.stock_handover_items as line')
-            ->join('iomdms.stock_handovers as h', 'h.handover_id', '=', 'line.handover_id')
-            ->join('iomdms.route_assignments as a', 'a.assign_id', '=', 'h.route_assignment_id')
-            ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
-            ->join('iomdms.system_users as sender', 'sender.user_id', '=', 'h.from_user_id')
-            ->join('iomdms.system_users as recipient', 'recipient.user_id', '=', 'h.to_user_id')
-            ->leftJoin('iomdms.route_stop_visits as v', 'v.visit_id', '=', 'h.route_stop_visit_id')
-            ->leftJoin('iomdms.route_stops as s', 's.stop_id', '=', 'v.route_stop_id')
-            ->leftJoin('iomdms.managers as receiving_manager', 'receiving_manager.user_id', '=', 'h.to_user_id')
-            ->leftJoin('iomdms.admins as receiving_admin', 'receiving_admin.user_id', '=', 'h.to_user_id')
-            ->leftJoinLateral(DB::table('iomdms.audit_logs as evidence')->whereColumn('evidence.entity_id', 'h.handover_id')
-                ->where('evidence.entity_type', 'stock_handover')->whereRaw("evidence.action = 'stock_' || h.type")
-                ->selectRaw('evidence.new_values AS facts, evidence.actor_user_id AS actor, evidence.timestamp AS recorded, count(*) over () AS matches')
-                ->orderBy('evidence.audit_id')->limit(1), 'audit')
-            ->whereIn('line.stock_item_id', $items->pluck('item_id'))
-            ->orderBy('h.handover_date')->orderBy('h.handover_id')
-            ->get([
-                'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status', 'h.route_stop_visit_id',
-                'h.from_user_id', 'h.to_user_id', 'h.handover_date', 'h.route_assignment_id',
-                'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at',
-                'a.status as assignment_status', 'r.status as route_status',
-                'sender.role as sender_role', 'recipient.role as recipient_role',
-                'receiving_manager.user_id as receiving_manager_id', 'receiving_admin.user_id as receiving_admin_id',
-                'v.route_assignment_id as visit_assignment_id', 'v.status as visit_status',
-                'v.arrived_at', 'v.departed_at', 's.outside_worker_id as stop_worker_id',
-                'audit.facts', 'audit.actor', 'audit.recorded', 'audit.matches',
-            ])->groupBy('stock_item_id');
+        $events = $this->eventQuery()->whereIn('line.stock_item_id', $items->pluck('item_id'))->get()->groupBy('stock_item_id');
 
         $result = [];
         $now = CarbonImmutable::now();
@@ -92,12 +67,10 @@ final class WorkerItemCustody
                     $workerState = 'needs_review';
                     break;
                 }
-                $facts = $event->facts === null ? [] : json_decode($event->facts, true, flags: JSON_THROW_ON_ERROR);
+                $facts = $this->facts($event);
                 $operation = $facts['operation'] ?? null;
                 $snapshot = $facts['snapshots'][$id] ?? null;
-                if ((int) $event->matches > 1 || ($operation === null && array_key_exists('snapshots', $facts))
-                    || ($operation !== null && ! $this->validRecordedEvidence($event, $facts, $workerId, $time, $snapshot))
-                    || ($event->type === 'driver_to_company' && $event->recipient_role === UserRole::Supervisor->value && $operation !== 'receipt')) {
+                if ($this->recordNeedsReview($event, $facts, $workerId, $time, $snapshot)) {
                     $workerState = 'needs_review';
                     break;
                 }
@@ -213,6 +186,89 @@ final class WorkerItemCustody
         return $result;
     }
 
+    /** @return array<string, mixed> */
+    public function timeline(stdClass $item, ?string $dispatchedAt): array
+    {
+        return $this->eventQuery()->where('line.stock_item_id', $item->item_id)->where('h.stock_id', $item->stock_id)
+            ->paginate(20, pageName: 'transfer_page')->withQueryString()
+            ->through(function (stdClass $event) use ($item, $dispatchedAt): array {
+                $time = CarbonImmutable::parse($event->handover_date);
+                $valid = $this->consistent($event, $item->outside_worker_id) && $time->lessThanOrEqualTo(CarbonImmutable::now())
+                    && ! ($event->status === 'failed' && $event->outcome === 'transferred');
+                $facts = $this->facts($event);
+                $operation = $facts['operation'] ?? null;
+                $snapshot = $facts['snapshots'][$item->item_id] ?? null;
+                $review = ! $valid || $this->recordNeedsReview($event, $facts, $item->outside_worker_id, $time, $snapshot);
+                $structured = ! $review && $operation !== null;
+                $legacyAudit = ! $review && ! $structured && $this->validAuditContext($event, $facts, $item->outside_worker_id, $event->from_user_id);
+                $reason = $facts['reason'] ?? null;
+
+                return [
+                    'id' => $event->handover_id, 'at' => $event->handover_date, 'direction' => $event->type,
+                    'outcome' => $event->outcome, 'handover_status' => $event->status,
+                    'sender' => $valid ? $event->sender_name : null, 'recipient' => $valid ? $event->recipient_name : null,
+                    'actor' => $structured || $legacyAudit ? (in_array($operation, ['collection', 'receipt'], true) ? $event->recipient_name : $event->sender_name) : null,
+                    'route' => $valid ? $event->route_name : null, 'driver' => $valid ? $event->driver_name : null,
+                    'assignment' => $valid ? $event->route_assignment_id : null, 'visit' => $valid ? $event->route_stop_visit_id : null,
+                    'operation' => $structured ? $operation : null, 'snapshot' => $structured ? $snapshot : null,
+                    'reason' => ($structured || $legacyAudit) && is_string($reason) && mb_strlen($reason) <= 2000 ? $reason : null,
+                    'evidence' => $review ? 'needs_review' : ($structured ? 'recorded' : 'legacy'),
+                    'current_cycle' => $dispatchedAt === null || $time->greaterThanOrEqualTo(CarbonImmutable::parse($dispatchedAt)),
+                ];
+            })->toArray();
+    }
+
+    private function eventQuery(): Builder
+    {
+        return DB::table('iomdms.stock_handover_items as line')
+            ->join('iomdms.stock_handovers as h', 'h.handover_id', '=', 'line.handover_id')
+            ->join('iomdms.route_assignments as a', 'a.assign_id', '=', 'h.route_assignment_id')
+            ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
+            ->join('iomdms.system_users as sender', 'sender.user_id', '=', 'h.from_user_id')
+            ->join('iomdms.system_users as recipient', 'recipient.user_id', '=', 'h.to_user_id')
+            ->join('iomdms.system_users as driver', 'driver.user_id', '=', 'a.delivery_staff_id')
+            ->leftJoin('iomdms.route_stop_visits as v', 'v.visit_id', '=', 'h.route_stop_visit_id')
+            ->leftJoin('iomdms.route_stops as s', 's.stop_id', '=', 'v.route_stop_id')
+            ->leftJoin('iomdms.managers as receiving_manager', 'receiving_manager.user_id', '=', 'h.to_user_id')
+            ->leftJoin('iomdms.admins as receiving_admin', 'receiving_admin.user_id', '=', 'h.to_user_id')
+            ->leftJoinLateral(DB::table('iomdms.audit_logs as evidence')->whereColumn('evidence.entity_id', 'h.handover_id')
+                ->where('evidence.entity_type', 'stock_handover')->whereRaw("evidence.action = 'stock_' || h.type")
+                ->selectRaw('evidence.new_values AS facts, evidence.actor_user_id AS actor, evidence.timestamp AS recorded, count(*) over () AS matches')
+                ->orderBy('evidence.audit_id')->limit(1), 'audit')
+            ->orderBy('h.handover_date')->orderBy('h.handover_id')
+            ->select([
+                'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status', 'h.route_stop_visit_id',
+                'h.from_user_id', 'h.to_user_id', 'h.handover_date', 'h.route_assignment_id',
+                'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at',
+                'a.status as assignment_status', 'r.status as route_status',
+                'sender.role as sender_role', 'recipient.role as recipient_role',
+                'receiving_manager.user_id as receiving_manager_id', 'receiving_admin.user_id as receiving_admin_id',
+                'v.route_assignment_id as visit_assignment_id', 'v.status as visit_status',
+                'v.arrived_at', 'v.departed_at', 's.outside_worker_id as stop_worker_id',
+                'h.handover_id', 'r.route_name', 'driver.name as driver_name', 'sender.name as sender_name', 'recipient.name as recipient_name',
+                'audit.facts', 'audit.actor', 'audit.recorded', 'audit.matches',
+            ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function facts(stdClass $event): array
+    {
+        $decoded = $event->facts === null ? [] : json_decode($event->facts, true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /** @param array<string, mixed> $facts */
+    private function recordNeedsReview(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
+    {
+        $operation = $facts['operation'] ?? null;
+
+        return (int) $event->matches > 1 || ($event->facts !== null && $facts === [])
+            || ($operation === null && array_key_exists('snapshots', $facts))
+            || ($operation !== null && ! $this->validRecordedEvidence($event, $facts, $worker, $time, $snapshot))
+            || ($event->type === 'driver_to_company' && $event->recipient_role === UserRole::Supervisor->value && $operation !== 'receipt');
+    }
+
     private function consistent(stdClass $event, string $workerId): bool
     {
         $time = CarbonImmutable::parse($event->handover_date);
@@ -242,16 +298,21 @@ final class WorkerItemCustody
     }
 
     /** @param array<string, mixed> $facts */
+    private function validAuditContext(stdClass $event, array $facts, string $worker, string $actor): bool
+    {
+        return (int) $event->matches === 1 && $event->actor === $actor && HandoverManufacturing::sameTime($event->recorded, $event->handover_date)
+            && ($facts['type'] ?? null) === $event->type && ($facts['stock'] ?? null) === $event->stock_id
+            && ($facts['assignment'] ?? null) === $event->route_assignment_id && array_key_exists('visit', $facts) && $facts['visit'] === $event->route_stop_visit_id
+            && ($facts['worker'] ?? null) === $worker && ($facts['recipient'] ?? null) === $event->to_user_id
+            && ($facts['status'] ?? null) === $event->status && ($facts['outcomes'][$event->stock_item_id] ?? null) === $event->outcome;
+    }
+
+    /** @param array<string, mixed> $facts */
     private function validRecordedEvidence(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
     {
         $op = $facts['operation'];
         $actor = in_array($op, ['collection', 'receipt'], true) ? $event->to_user_id : $event->from_user_id;
-        if ((int) $event->matches !== 1 || $event->actor !== $actor || ! HandoverManufacturing::sameTime($event->recorded, $event->handover_date)
-            || ($facts['type'] ?? null) !== $event->type || ($facts['stock'] ?? null) !== $event->stock_id
-            || ($facts['assignment'] ?? null) !== $event->route_assignment_id || ! array_key_exists('visit', $facts) || $facts['visit'] !== $event->route_stop_visit_id
-            || ($facts['worker'] ?? null) !== $worker || ($facts['recipient'] ?? null) !== $event->to_user_id
-            || ($facts['status'] ?? null) !== $event->status || ($facts['outcomes'][$event->stock_item_id] ?? null) !== $event->outcome
-            || ! HandoverManufacturing::valid($snapshot, $time)) {
+        if (! $this->validAuditContext($event, $facts, $worker, $actor) || ! HandoverManufacturing::valid($snapshot, $time)) {
             return false;
         }
         $class = $snapshot['classification'];

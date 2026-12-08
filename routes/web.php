@@ -32,6 +32,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('role:'.UserRole::Manager->value)->prefix('manager')->name('manager.')->group(function () {
         Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
+        Route::get('stock-history', [ManufacturingProductionController::class, 'history'])->name('stock-history.index');
         Route::get('production/items/{itemId}', [ManufacturingProductionController::class, 'show'])
             ->whereUuid('itemId')->name('production-items.show');
     });
@@ -43,6 +44,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor')->name('supervisor.')->group(function () {
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
+        Route::get('stock-history', [ManufacturingProductionController::class, 'history'])->name('stock-history.index');
         Route::post('stock-dispatch/{assignmentId}', [StockHandoverController::class, 'dispatch'])->whereUuid('assignmentId')
             ->middleware(EnableStockHandover::class)->name('stock-dispatch.store');
         Route::middleware(EnableStockHandover::class)->prefix('stock-dispatch/{assignmentId}')->name('stock-dispatch.')->group(function () {

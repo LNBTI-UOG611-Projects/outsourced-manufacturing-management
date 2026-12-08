@@ -3,7 +3,9 @@
 use App\Distribution\CollectionWindow;
 use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
+use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\RecordWorkerProgress;
+use App\Manufacturing\StockHistory;
 use App\Models\Stock;
 use App\Models\User;
 use App\UserRole;
@@ -216,6 +218,13 @@ test('a different Driver collects and redelivers incomplete stock without reusin
     $service->visit($driver, $journey, $f['stop'], 'depart', null);
     collectionClock(15);
     $this->actingAs($f['supervisor'])->postJson(receiptEndpoint($newRun), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
+    $timeline = app(ProductionMonitoring::class)->detail($item, $f['zone'])['transfers']['data'];
+    $receipts = array_values(array_filter($timeline, fn (array $attempt) => $attempt['operation'] === 'receipt'));
+    expect($receipts)->toHaveCount(2)
+        ->and($receipts[0]['snapshot']['progress'])->toBe(20)
+        ->and($receipts[0]['current_cycle'])->toBeFalse()
+        ->and($receipts[1]['snapshot']['progress'])->toBe(100)
+        ->and($receipts[1]['current_cycle'])->toBeTrue();
     collectionClock(16);
     $this->postJson($verify, ['confirmed' => true])->assertSuccessful();
     $this->assertDatabaseCount('iomdms.stock_items', 5);
@@ -259,4 +268,92 @@ test('an undelivered continuation may be returned with its own reason and origin
     ]);
     $this->assertDatabaseHas('iomdms.stock_items', ['item_id' => $item, 'status' => 'in_progress', 'progress_percent' => 60, 'applied_unit_price' => '31.25']);
     $this->postJson(route('supervisor.production-items.verify', $item), ['confirmed' => true])->assertUnprocessable();
+});
+
+test('allocated nets remain traceable through recovery, two investigations and separate verification', function () {
+    $f = routeDeliveryFixture(2);
+    $stock = $f['stock']->getKey();
+    DB::table('iomdms.stock_items')->where('stock_id', $stock)->delete();
+    stockItemGenerate($f, [['net_type_id' => $f['net']->getKey(), 'quantity' => 2]]);
+    $f['items'] = DB::table('iomdms.stock_items')->where('stock_id', $stock)->orderBy('unique_net_no')->pluck('item_id')->all();
+    $f = collectionOrder($f, false);
+    [$finished, $unfinished] = $f['items'];
+    $service = app(StockHandover::class);
+    $supervisor = $f['supervisor']->user_id;
+    $worker = $f['worker']->user_id;
+    app(RecordWorkerProgress::class)->record($worker, $finished, 5, 0);
+    app(RecordWorkerProgress::class)->record($worker, $unfinished, 2, 0);
+    $report = route('supervisor.production-items.report', $finished);
+    $first = ['submission_id' => (string) Str::uuid(), 'category' => 'handover_inconsistency', 'description' => 'Manifest and package label differ.'];
+    $second = ['submission_id' => (string) Str::uuid(), 'category' => 'manufacturing_defect', 'description' => 'Inspect the outside cord before approval.'];
+    $this->actingAs($f['supervisor'])->postJson($report, $first)->assertOk();
+    $this->postJson($report, $second)->assertOk();
+    $service->authorizeCollection($supervisor, $f['journey'], $stock, 'early', null, 'Transport collection for inspection.');
+
+    collectionClock(4);
+    $reason = 'Only the finished package was initially available.';
+    $this->actingAs($f['driver'])->postJson(collectionEndpoint($f), routeTransferPayload($f, [$finished => 'transferred', $unfinished => 'not_transferred'], $reason))
+        ->assertOk()->assertJson(['status' => 'partial']);
+    collectionClock(5);
+    $this->postJson(collectionEndpoint($f), routeTransferPayload($f, [$unfinished => 'transferred']))->assertOk();
+    collectionClock(6);
+    $service->visit($f['driver']->user_id, $f['journey'], $f['stop'], 'depart', null);
+    collectionClock(7);
+    $this->actingAs($f['supervisor'])->postJson(receiptEndpoint($f), routeTransferPayload($f, [$finished => 'transferred', $unfinished => 'transferred']))->assertOk();
+    $verify = route('supervisor.production-items.verify', $finished);
+    $this->postJson($verify, ['confirmed' => true])->assertUnprocessable()->assertJsonValidationErrors('verification');
+    $resolve = fn (array $issue) => route('supervisor.production-items.resolve', [$finished, $issue['submission_id']]);
+    collectionClock(8);
+    $this->patchJson($resolve($first), ['resolution_note' => 'Reconciled identifier against the physical net and manifest.'])->assertOk();
+
+    // Both discrepancy filters match during the interval with one open and one resolved issue.
+    $history = app(StockHistory::class);
+    foreach (['open', 'resolved'] as $status) {
+        $result = $history->search($f['zone'], ['discrepancy' => $status]);
+        expect($result['total'])->toBe(1)->and($result['data'][0]['item_id'])->toBe($finished);
+    }
+    $this->postJson($verify, ['confirmed' => true])->assertUnprocessable();
+    $openFacts = app(ProductionMonitoring::class)->detail($unfinished, $f['zone']);
+    $attempts = $openFacts['transfers']['data'];
+    expect(array_column($attempts, 'outcome'))->toBe(['transferred', 'transferred', 'not_transferred', 'transferred', 'transferred'])
+        ->and($attempts[2]['reason'])->toBe($reason)
+        ->and($attempts[2]['snapshot']['progress'])->toBe(40)
+        ->and($attempts[2]['actor'])->toBe($f['driver']->name)
+        ->and($attempts[4]['snapshot']['classification'])->toBe('incomplete_manufacturing');
+
+    collectionClock(9);
+    $this->patchJson($resolve($second), ['resolution_note' => 'Inspection found the cord within the work order requirements.'])->assertOk();
+    expect(app(ProductionMonitoring::class)->detail($finished, null)['item']['status'])->toBe('completed');
+    $this->postJson($verify, ['confirmed' => true])->assertOk();
+    expect(app(ProductionMonitoring::class)->detail($unfinished, null)['transfers']['data'])->toBe($attempts);
+    $this->assertDatabaseCount('iomdms.monthly_earnings', 0);
+    $this->assertDatabaseCount('iomdms.payments', 0);
+});
+
+test('a discrepancy resolution cannot repair contradictory physical custody', function () {
+    $f = collectionOrder(routeDeliveryFixture(1));
+    $item = $f['items'][0];
+    app(RecordWorkerProgress::class)->record($f['worker']->user_id, $item, 5, 0);
+    collectionClock(4);
+    $this->actingAs($f['driver'])->postJson(collectionEndpoint($f), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
+    collectionClock(5);
+    app(StockHandover::class)->visit($f['driver']->user_id, $f['journey'], $f['stop'], 'depart', null);
+    collectionClock(6);
+    $receipt = routeTransferPayload($f, [$item => 'transferred']);
+    $this->actingAs($f['supervisor'])->postJson(receiptEndpoint($f), $receipt)->assertOk();
+    $audit = DB::table('iomdms.audit_logs')->where('entity_id', $receipt['submission_id']);
+    $audit->update(['new_values' => '"missing structured evidence"']);
+    collectionClock(7);
+    $issue = (string) Str::uuid();
+    $this->postJson(route('supervisor.production-items.report', $item), ['submission_id' => $issue,
+        'category' => 'handover_inconsistency', 'description' => 'Receipt record is missing expected evidence.'])->assertOk();
+    collectionClock(8);
+    $this->patchJson(route('supervisor.production-items.resolve', [$item, $issue]), [
+        'resolution_note' => 'Investigation is complete. The original receipt evidence is unavailable.',
+    ])->assertOk();
+    $this->postJson(route('supervisor.production-items.verify', $item), ['confirmed' => true])->assertUnprocessable()->assertJsonValidationErrors('verification');
+    $detail = app(ProductionMonitoring::class)->detail($item, $f['zone']);
+    expect($detail['custody']['state'])->toBe('needs_review')
+        ->and($detail['transfers']['data'][3]['evidence'])->toBe('needs_review')
+        ->and($audit->value('new_values'))->toBe('"missing structured evidence"');
 });

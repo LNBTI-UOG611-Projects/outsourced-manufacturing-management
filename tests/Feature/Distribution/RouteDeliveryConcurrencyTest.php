@@ -66,7 +66,7 @@ test('independent route operations serialize and recheck committed state', funct
         $visit = null;
         $collectionScenarios = ['duplicate collection', 'competing collection', 'collection before progress', 'completion before collection', 'collection before departure',
             'departure before collection', 'receipt before verification', 'duplicate receipt', 'revocation before receipt', 'collection before receipt',
-            'redelivery before progress', 'progress before redelivery'];
+            'redelivery before progress', 'progress before redelivery', 'receipt during stock history'];
         $collecting = in_array($scenario, $collectionScenarios, true);
         $continuing = in_array($scenario, ['redelivery before progress', 'progress before redelivery'], true);
         $unused = in_array($scenario, ['unused receipt before delivery', 'unused redispatch before repeated receipt'], true);
@@ -91,7 +91,7 @@ test('independent route operations serialize and recheck committed state', funct
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:02:00', Stock::BUSINESS_TIMEZONE));
             expect($service->transfer(...$delivery)['saved'])->toBeTrue();
         }
-        $terminal = in_array($scenario, ['receipt before verification', 'duplicate receipt', 'revocation before receipt'], true);
+        $terminal = in_array($scenario, ['receipt before verification', 'duplicate receipt', 'revocation before receipt', 'receipt during stock history'], true);
         if ($terminal) {
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:02:30', Stock::BUSINESS_TIMEZONE));
             app(RecordWorkerProgress::class)->record($worker, $item, 5, 0);
@@ -124,6 +124,7 @@ test('independent route operations serialize and recheck committed state', funct
         }
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:04:00', Stock::BUSINESS_TIMEZONE));
         $db->beginTransaction();
+        $readBarrier = (int) $db->scalar('SELECT pg_backend_pid()');
         [$operation, $args, $expected] = match ($scenario) {
             'same arrival' => ['visit', $arrival, ['saved' => false]],
             'different stops' => ['visit', [$driver, $journey, $next, 'arrive', null], ['errors' => ['operation']]],
@@ -150,6 +151,9 @@ test('independent route operations serialize and recheck committed state', funct
             'unused redispatch before repeated receipt' => ['transfer', $receipt, ['saved' => false]],
             'redelivery before progress' => ['progress', [$worker, $item, 2, 20], ['saved' => true]],
             'progress before redelivery' => ['transfer', $redelivery, ['saved' => true]],
+            'receipt during stock history' => ['read_history', [$item, $readBarrier], [
+                'before' => 'driver', 'same_snapshot' => true, 'after' => 'company', 'new_line' => true,
+            ]],
         };
         switch ($scenario) {
             case 'same arrival':
@@ -193,6 +197,10 @@ test('independent route operations serialize and recheck committed state', funct
             case 'unused receipt before delivery':
                 expect($service->transfer(...$receipt)['saved'])->toBeTrue();
                 break;
+            case 'receipt during stock history':
+                $db->select('SELECT pg_advisory_xact_lock(?::bigint)', [$readBarrier]);
+                expect($service->transfer(...$receipt)['saved'])->toBeTrue();
+                break;
             case 'unused redispatch before repeated receipt':
                 expect($service->transfer(...$redispatch)['saved'])->toBeTrue();
                 break;
@@ -217,6 +225,9 @@ test('independent route operations serialize and recheck committed state', funct
         $pid = (int) deliveryParticipantMarker($process, 'pid');
         $leader = (int) $db->scalar('SELECT pg_backend_pid()');
         expect($pid)->not->toBe($leader);
+        if ($operation === 'read_history') {
+            expect(deliveryParticipantMarker($process, 'snapshot'))->toBe('driver');
+        }
         $limit = microtime(true) + 8;
         do {
             $blocked = $db->scalar('SELECT ?::integer = ANY(pg_blocking_pids(?::integer))', [$leader, $pid]);
@@ -235,7 +246,7 @@ test('independent route operations serialize and recheck committed state', funct
             'unused receipt before delivery' => 2,
             'duplicate collection', 'competing collection', 'collection before progress', 'completion before collection', 'collection before departure',
             'collection before receipt', 'revocation before receipt', 'unused redispatch before repeated receipt' => 3,
-            'receipt before verification', 'duplicate receipt' => 4,
+            'receipt before verification', 'duplicate receipt', 'receipt during stock history' => 4,
             'redelivery before progress', 'progress before redelivery' => 6,
             default => 1,
         };
@@ -297,4 +308,4 @@ test('independent route operations serialize and recheck committed state', funct
 })->with(['same arrival', 'different stops', 'same dispatch', 'different drivers', 'same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery', 'zone change before dispatch', 'dispatch before zone change',
     'duplicate collection', 'competing collection', 'collection before progress', 'completion before collection', 'collection before departure', 'departure before collection',
     'receipt before verification', 'duplicate receipt', 'revocation before receipt', 'collection before receipt',
-    'unused receipt before delivery', 'unused redispatch before repeated receipt', 'redelivery before progress', 'progress before redelivery']);
+    'unused receipt before delivery', 'unused redispatch before repeated receipt', 'redelivery before progress', 'progress before redelivery', 'receipt during stock history']);
