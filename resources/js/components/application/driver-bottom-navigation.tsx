@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import { House, Menu, PackageCheck, Route, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { dashboard } from '@/routes/driver';
+import { index as stockRoute } from '@/routes/driver/stock-route';
 export default function DriverBottomNavigation({
     moreOpen,
     onMore,
@@ -33,24 +34,44 @@ export default function DriverBottomNavigation({
                     Home
                 </Link>
                 {[
-                    { title: 'Route', icon: Route },
-                    { title: 'Handovers', icon: PackageCheck },
-                    { title: 'Earnings', icon: Wallet },
-                ].map((item) => (
-                    <button
-                        key={item.title}
-                        type="button"
-                        aria-disabled="true"
-                        aria-label={`${item.title} ? Coming soon`}
-                        className={cn(
-                            itemClass,
-                            'cursor-default text-white/45',
-                        )}
-                    >
-                        <item.icon aria-hidden="true" className="size-5" />
-                        {item.title}
-                    </button>
-                ))}
+                    { title: 'Route', icon: Route, href: stockRoute.url() },
+                    {
+                        title: 'Handovers',
+                        icon: PackageCheck,
+                        href: stockRoute.url() + '#stock-batches',
+                    },
+                    { title: 'Earnings', icon: Wallet, href: null },
+                ].map((item) =>
+                    item.href ? (
+                        <Link
+                            key={item.title}
+                            href={item.href}
+                            className={cn(
+                                itemClass,
+                                url.split('?')[0] === item.href
+                                    ? 'bg-white/15 text-white'
+                                    : 'text-white/70',
+                            )}
+                        >
+                            <item.icon aria-hidden="true" className="size-5" />
+                            {item.title}
+                        </Link>
+                    ) : (
+                        <button
+                            key={item.title}
+                            type="button"
+                            aria-disabled="true"
+                            aria-label={`${item.title} ? Coming soon`}
+                            className={cn(
+                                itemClass,
+                                'cursor-default text-white/45',
+                            )}
+                        >
+                            <item.icon aria-hidden="true" className="size-5" />
+                            {item.title}
+                        </button>
+                    ),
+                )}
                 <button
                     type="button"
                     onClick={onMore}

@@ -63,7 +63,7 @@ final class RecordWorkerProgress
             $before = $item->status->value;
             $parentBefore = $stock->status->value;
             $status = $percent === 100 ? StockItemStatus::Completed : StockItemStatus::InProgress;
-            $now = CarbonImmutable::now()->toIso8601String();
+            $now = CarbonImmutable::now()->format('Y-m-d H:i:s.uP');
             $db->table('iomdms.stock_items')->where('item_id', $itemId)->update([
                 'status' => $status->value,
                 'progress_percent' => $percent,

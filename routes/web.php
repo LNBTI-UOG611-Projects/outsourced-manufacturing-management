@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Distribution\StockHandoverController;
 use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
 use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Middleware\EnableManufacturingVerification;
+use App\Http\Middleware\EnableStockHandover;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
@@ -29,6 +31,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::middleware('role:'.UserRole::Manager->value)->prefix('manager')->name('manager.')->group(function () {
         Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
+        Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
+        Route::post('stock-dispatch/{assignmentId}', [StockHandoverController::class, 'dispatch'])->whereUuid('assignmentId')
+            ->middleware(EnableStockHandover::class)->name('stock-dispatch.store');
         Route::get('production/items/{itemId}', [ManufacturingProductionController::class, 'show'])
             ->whereUuid('itemId')->name('production-items.show');
     });
@@ -64,6 +69,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('{stockId}/cancel', [WeeklyStockController::class, 'cancel'])->whereUuid('stockId')->name('cancel');
     });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
+    Route::middleware('role:'.UserRole::Driver->value)->prefix('driver/stock-route')->name('driver.stock-route.')->group(function () {
+        Route::get('/', [StockHandoverController::class, 'index'])->name('index');
+        Route::middleware(EnableStockHandover::class)->group(function () {
+            Route::post('{assignmentId}/stops/{stopId}/{action}', [StockHandoverController::class, 'visit'])
+                ->whereUuid(['assignmentId', 'stopId'])->whereIn('action', ['arrive', 'depart', 'skip'])->name('visit');
+            Route::post('{assignmentId}/visits/{visitId}/delivery', [StockHandoverController::class, 'delivery'])
+                ->whereUuid(['assignmentId', 'visitId'])->name('deliver');
+        });
+    });
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {
         Route::get('/', [WorkerWeeklyStockController::class, 'index'])->name('index');

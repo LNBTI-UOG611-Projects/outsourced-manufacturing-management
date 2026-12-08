@@ -28,7 +28,7 @@ final class WorkerItemCustody
 
     /**
      * @param  iterable<stdClass>  $items  Item id, parent id, worker id and completion timestamp.
-     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string}>
+     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string, holder: ?string, dispatchAssignment: ?string, dispatchedAt: ?string, latestTransferAt: ?string, deliveryVisitStatus: ?string, hasUnscopedTransfer: bool}>
      */
     public function evidence(iterable $items): array
     {
@@ -63,15 +63,17 @@ final class WorkerItemCustody
         $result = [];
         $now = CarbonImmutable::now();
         $unscopedOutbound = DB::table('iomdms.stock_handovers as h')->whereIn('h.stock_id', $items->pluck('stock_id')->unique())
-            ->whereIn('h.type', ['worker_to_driver', 'driver_to_company'])->whereIn('h.status', ['completed', 'partial'])
+            ->whereIn('h.status', ['completed', 'partial'])
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('iomdms.stock_handover_items as line')
                 ->whereColumn('line.handover_id', 'h.handover_id'))
-            ->groupBy('h.stock_id')->selectRaw('h.stock_id, max(h.handover_date) as latest')->pluck('latest', 'stock_id');
+            ->groupBy('h.stock_id')->selectRaw("h.stock_id, max(h.handover_date) FILTER (WHERE h.type IN ('worker_to_driver', 'driver_to_company')) as latest, count(*) as unscoped")
+            ->get()->keyBy('stock_id');
         foreach ($items as $item) {
             $id = $item->item_id;
             $workerId = $item->outside_worker_id;
             $holder = null;
             $lastTransfer = null;
+            $dispatchedAt = $dispatchAssignment = $deliveryVisitStatus = null;
             $workerState = 'awaiting_delivery';
             $invalidChain = false;
             $deliveredAt = $collectedAt = $returnedAt = null;
@@ -94,6 +96,7 @@ final class WorkerItemCustody
                 $holder = $event->to_user_id;
                 if ($event->type === 'driver_to_worker') {
                     $deliveredAt = $event->handover_date;
+                    $deliveryVisitStatus = $event->visit_status;
                     $collectedAt = $returnedAt = null;
                 } elseif ($event->type === 'worker_to_driver') {
                     $invalidChain = $invalidChain || $deliveredAt === null || $item->completed_at === null
@@ -105,12 +108,19 @@ final class WorkerItemCustody
                         || ($event->recipient_role === UserRole::Admin->value && $event->receiving_admin_id === null)
                         || ($event->recipient_role === UserRole::Manager->value && $event->receiving_manager_id === null);
                     $returnedAt = $event->handover_date;
-                } elseif ($returnedAt !== null) {
-                    $collectedAt = $returnedAt = null;
+                } elseif ($event->type === 'company_to_driver') {
+                    if ($dispatchedAt === null) {
+                        $dispatchedAt = $event->handover_date;
+                        $dispatchAssignment = $event->route_assignment_id;
+                    }
+                    if ($returnedAt !== null) {
+                        $collectedAt = $returnedAt = null;
+                    }
                 }
                 $workerState = $holder === $workerId ? 'with_worker' : ($deliveredAt !== null ? 'transferred_away' : 'awaiting_delivery');
             }
-            $latest = $unscopedOutbound->get($item->stock_id);
+            $unscoped = $unscopedOutbound->get($item->stock_id);
+            $latest = $unscoped?->latest;
             if ($latest !== null && ($deliveredAt === null || CarbonImmutable::parse($latest)->greaterThanOrEqualTo(CarbonImmutable::parse($deliveredAt)))) {
                 $invalidChain = true;
             }
@@ -126,7 +136,8 @@ final class WorkerItemCustody
                 $workerState === 'transferred_away' => 'awaiting_delivery',
                 default => $workerState,
             };
-            $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt') + ['worker_state' => $workerState];
+            $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt', 'holder', 'dispatchAssignment', 'dispatchedAt', 'deliveryVisitStatus')
+                + ['worker_state' => $workerState, 'latestTransferAt' => $lastTransfer?->format('Y-m-d H:i:s.uP'), 'hasUnscopedTransfer' => $unscoped !== null];
         }
 
         return $result;

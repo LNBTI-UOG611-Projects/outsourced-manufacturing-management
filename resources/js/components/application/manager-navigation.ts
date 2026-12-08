@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { dashboard } from '@/routes/manager';
 import { index as netTypes } from '@/routes/manager/net-types';
+import { index as stockDispatch } from '@/routes/manager/stock-dispatch';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
@@ -36,7 +37,7 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
             { title: 'Supervisors & Zones', icon: UsersRound },
             { title: 'Production Overview', icon: Factory },
             { title: 'Net Types', href: netTypes.url(), icon: Package },
-            { title: 'Distribution Overview', icon: Truck },
+            { title: 'Stock Dispatch', href: stockDispatch.url(), icon: Truck },
             { title: 'Live Route Monitoring', icon: MapPinned },
         ],
     },

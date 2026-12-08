@@ -52,6 +52,8 @@ export type ProductionItemDetailsProps = {
     custody: {
         state: keyof typeof custodyLabels;
         deliveredAt: string | null;
+        dispatchedAt: string | null;
+        deliveryVisitStatus: string | null;
         collectedAt: string | null;
         returnedAt: string | null;
     };
@@ -336,8 +338,15 @@ export default function ProductionItemDetails({
                 '%',
         ],
         ['Manufacturing completion', time(item.completed_at)],
-        ['Custody', custodyLabels[custody.state]],
+        [
+            'Custody',
+            custody.state === 'awaiting_delivery' && custody.dispatchedAt
+                ? 'Dispatched · With driver'
+                : custodyLabels[custody.state],
+        ],
+        ['Company dispatch', time(custody.dispatchedAt)],
         ['Delivery to worker', time(custody.deliveredAt)],
+        ['Delivery visit', custody.deliveryVisitStatus ?? '—'],
         ['Collection from worker', time(custody.collectedAt)],
         ['Company receipt', time(custody.returnedAt)],
         ['Verified at', time(item.verified_at)],
