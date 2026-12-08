@@ -16,7 +16,11 @@ import {
     index as driverIndex,
     visit,
 } from '@/routes/driver/stock-route';
-import { index as managerIndex, store } from '@/routes/manager/stock-dispatch';
+import { index as managerIndex } from '@/routes/manager/stock-dispatch';
+import {
+    index as supervisorIndex,
+    store,
+} from '@/routes/supervisor/stock-dispatch';
 
 type VisitAction = 'arrive' | 'depart' | 'skip';
 type Outcome = 'transferred' | 'not_transferred';
@@ -219,13 +223,13 @@ function VisitDialog({
 }
 
 function Transfer({
-    manager,
+    dispatch,
     assignment,
     stock,
     items,
     visitId,
 }: {
-    manager: boolean;
+    dispatch: boolean;
     assignment: string;
     stock: string;
     items: Net[];
@@ -251,7 +255,7 @@ function Transfer({
     const successful = lines.filter(
         (line) => line.outcome === 'transferred',
     ).length;
-    const label = manager ? 'dispatch' : 'delivery';
+    const label = dispatch ? 'dispatch' : 'delivery';
 
     function confirm() {
         form.clearErrors();
@@ -265,8 +269,8 @@ function Transfer({
     }
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (!manager && !visitId) return;
-        const href = manager
+        if (!dispatch && !visitId) return;
+        const href = dispatch
             ? store.url(assignment)
             : deliver.url({ assignmentId: assignment, visitId: visitId ?? '' });
         form.post(href, {
@@ -352,7 +356,7 @@ function Transfer({
                         <DialogDescription>
                             {successful} transferred · {attempted - successful}{' '}
                             not transferred.{' '}
-                            {manager
+                            {dispatch
                                 ? 'Confirm the Driver physically received each transferred net.'
                                 : 'Confirm the Worker physically received each transferred net.'}
                         </DialogDescription>
@@ -426,7 +430,7 @@ function Pager({ page, label }: { page: Page<unknown>; label: string }) {
 }
 
 export default function DistributionWorkspace({
-    manager,
+    mode,
     assignments,
     assignment,
     enabled,
@@ -440,13 +444,17 @@ export default function DistributionWorkspace({
     recent = [],
     outstanding = 0,
     heldBatches = {},
-}: DistributionWorkspaceProps & { manager: boolean }) {
+}: DistributionWorkspaceProps & { mode: 'manager' | 'supervisor' | 'driver' }) {
     const [operation, setOperation] = useState<{
         stop: Stop;
         action: VisitAction;
     } | null>(null);
-    const index = manager ? managerIndex : driverIndex;
-    const title = manager ? 'Stock dispatch' : 'Route and handovers';
+    const views = {
+        manager: { index: managerIndex, title: 'Stock distribution' },
+        supervisor: { index: supervisorIndex, title: 'Stock dispatch' },
+        driver: { index: driverIndex, title: 'Route and handovers' },
+    };
+    const { index, title } = views[mode];
 
     return (
         <main className="mx-auto max-w-5xl space-y-5">
@@ -454,8 +462,9 @@ export default function DistributionWorkspace({
             <h1 className="text-2xl font-bold text-brand-blue">{title}</h1>
             {!enabled && (
                 <p className={alertStyle}>
-                    This workspace is read-only. Handover changes are
-                    unavailable here.
+                    {mode === 'manager'
+                        ? 'Read-only distribution monitoring.'
+                        : 'This workspace is read-only. Handover changes are unavailable here.'}
                 </p>
             )}
             {assignments.length > 0 && (
@@ -487,7 +496,9 @@ export default function DistributionWorkspace({
             )}
             {!assignment ? (
                 <p className="rounded-lg border bg-white p-3">
-                    No active journey for the current Sri Lanka business date.
+                    {mode === 'supervisor'
+                        ? 'No dispatchable journey for your zone on the current Sri Lanka business date.'
+                        : 'No active journey for the current Sri Lanka business date.'}
                 </p>
             ) : (
                 <>
@@ -554,7 +565,7 @@ export default function DistributionWorkspace({
                                                 : ''}
                                         </p>
                                     </div>
-                                    {!manager &&
+                                    {mode === 'driver' &&
                                         enabled &&
                                         active &&
                                         stop.stop_id === next && (
@@ -672,11 +683,11 @@ export default function DistributionWorkspace({
                                         ':' +
                                         (items.data[0]?.item_id ?? '')
                                     }
-                                    manager={manager}
+                                    dispatch={mode === 'supervisor'}
                                     assignment={assignment.assign_id}
                                     stock={selected.stock_id}
                                     items={items.data.map((item) =>
-                                        enabled
+                                        enabled && mode !== 'manager'
                                             ? item
                                             : { ...item, eligible: false },
                                     )}

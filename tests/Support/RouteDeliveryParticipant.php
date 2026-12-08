@@ -29,6 +29,14 @@ try {
         'visit' => app(StockHandover::class)->visit(...$data['args']),
         'transfer' => app(StockHandover::class)->transfer(...$data['args']),
         'progress' => ['saved' => app(RecordWorkerProgress::class)->record(...$data['args'])],
+        'change_zone' => ['saved' => DB::transaction(function () use ($data): bool {
+            [$supervisor, $zone, $assignment] = $data['args'];
+            DB::table('iomdms.supervisors')->where('user_id', $supervisor)->lockForUpdate()->firstOrFail();
+            DB::table('iomdms.zones')->where('zone_id', $zone)->lockForUpdate()->firstOrFail();
+
+            return DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)
+                ->update(['status' => 'cancelled']) === 1;
+        })],
     };
     $result = ['saved' => $call['saved']];
 } catch (ValidationException $exception) {

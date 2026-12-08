@@ -34,7 +34,7 @@ final class RouteExecution
     }
 
     /** @return array{assignment: stdClass, stops: Collection<int, stdClass>} */
-    public function lockedJourney(string $assignmentId, ?string $driver, CarbonImmutable $now, bool $historical = false): array
+    public function lockedJourney(string $assignmentId, ?string $driver, CarbonImmutable $now, bool $historical = false, ?string $zone = null): array
     {
         $assignments = DB::table('iomdms.route_assignments')->where('assign_id', $assignmentId);
         $candidate = (clone $assignments)->firstOrFail();
@@ -44,9 +44,13 @@ final class RouteExecution
         $route = DB::table('iomdms.routes')->where('route_id', $candidate->route_id)->lockForUpdate()->firstOrFail();
         $assignment = $assignments->lockForUpdate()->firstOrFail();
         abort_unless($assignment->delivery_staff_id === $candidate->delivery_staff_id && $assignment->route_id === $candidate->route_id, 409);
+        abort_if($zone !== null && $route->zone_id !== $zone, 404);
         abort_unless($this->activeStaff($assignment->delivery_staff_id, UserRole::Driver, lock: true), 403);
         if ($historical) {
-            return ['assignment' => $assignment, 'stops' => collect()];
+            $stops = $zone === null ? collect() : $this->stops($assignmentId, $route->route_id)->get();
+            abort_if($zone !== null && $stops->contains(fn (stdClass $stop) => $stop->zone_id !== $zone), 404);
+
+            return compact('assignment', 'stops');
         }
         $vehicle = DB::table('iomdms.vehicles')->where('vehicle_id', $assignment->vehicle_id)->sharedLock()->firstOrFail();
         $other = DB::table('iomdms.route_assignments')->where('delivery_staff_id', $assignment->delivery_staff_id)
@@ -65,6 +69,7 @@ final class RouteExecution
         DB::table('iomdms.route_stops')->where('route_id', $route->route_id)->orderBy('stop_id')->lockForUpdate()->get(['stop_id']);
         DB::table('iomdms.route_stop_visits')->where('route_assignment_id', $assignmentId)->orderBy('visit_id')->lockForUpdate()->get(['visit_id']);
         $stops = $this->stops($assignmentId, $route->route_id)->get();
+        abort_if($zone !== null && $stops->contains(fn (stdClass $stop) => $stop->zone_id !== $zone), 404);
         if ($stops->isEmpty() || $stops->contains(fn (stdClass $stop) => $stop->stop_sequence === null || $stop->zone_id !== $route->zone_id)
             || $stops->pluck('stop_sequence')->unique()->count() !== $stops->count()
             || $stops->where('status', 'arrived')->count() > 1) {

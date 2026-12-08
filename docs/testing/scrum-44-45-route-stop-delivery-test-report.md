@@ -136,3 +136,73 @@ For check D03, Avishka confirmed that `NET-000046` was intentionally selected as
 The 12 new audit entries consist of two `stock_company_to_driver`, two `route_stop_arrived`, four `stock_driver_to_worker`, two `route_stop_completed`, one `route_stop_skipped` and one `worker_manufacturing_progress`. Each successful mutation had one event. Rejected blank-reason submissions added no successful audit event.
 
 A row-by-row comparison with the pre-SCRUM-44/45 custom backup matched **238 original rows across all 35 domain tables**. It preserved all 39 original StockItems, 51 original Stocks, 12 original audit records, six original handovers, 18 original handover lines and two original discrepancies. The final demo contains 53 Stocks and 49 StockItems. Earnings and payment tables remain empty. The sequence is still 48 and called, with `NET-000049` next and unissued. The inspection made no demo writes.
+
+## Supervisor dispatch authority — approved requirements refinement
+
+The original 20/20 acceptance above covered routine Manager dispatch. The approved refinement assigns new dispatch to the active, verified Supervisor with a current unambiguous zone. The Supervisor is the sender and audit actor. The Manager retains read-only company-wide distribution monitoring at `/manager/stock-dispatch` and has no dispatch mutation route. Drivers continue using the existing delivery workflow. Historical Manager and Admin dispatches retain their original sender, audit evidence and custody interpretation.
+
+Supervisor reads and writes use `/supervisor/stock-dispatch` and `POST /supervisor/stock-dispatch/{assignmentId}`. The assignment, route stops, Workers, Stocks and selected items must be in scope. Mixed-zone assignments are excluded from Supervisor reads. The write and its exact replay recheck current scope. The existing local/testing mutation gate and the confirmed SQL schema remain unchanged. [Shared locking and future collection and receipt contract](../integration/scrum-31-workforce-allocation-contract.md)
+
+The focused suite passed **159 tests and 1,109 assertions**. The final full regression on guarded PostgreSQL `iomdms_test` passed **525 tests and 3,800 assertions**, with zero failures or skips. The 12 Distribution contention cases include both orderings of Supervisor assignment revocation and dispatch. Separate PostgreSQL processes confirmed blocking with `pg_blocking_pids`. When revocation committed first, dispatch returned HTTP 403 and wrote no handover. When dispatch committed first, its handover and audit persisted before the test-only M02 participant cancelled access. Tests also verified delivery of historical Manager and Admin dispatches and custody following a Supervisor assignment change.
+
+The production build, Pint, PHPStan, TypeScript, Vite Plus formatting and lint, and Git whitespace validation passed. Edge emulation verified Supervisor desktop and tablet at 1440 and 820 px, Manager read-only monitoring and historical evidence, Driver delivery from a Supervisor dispatch, and the office phone restriction at 390 px. The browser checks produced no runtime errors. A scoped HTTP request from another zone returned 404. Physical Android and iOS device verification remains pending.
+
+| Authenticated local request     | Samples | HTTP |       P50 | P95 and maximum | Within 5 s |
+| ------------------------------- | ------: | ---: | --------: | --------------: | ---------: |
+| Supervisor dispatch             |       8 |  200 | 701.19 ms |       804.92 ms |        8/8 |
+| Out-of-zone Supervisor dispatch |       8 |  404 | 658.60 ms |       724.81 ms |        8/8 |
+
+The focused workload used four PHP processes, four overlapping requests and a dataset of five Stocks with 150 nets. Successful requests attempted one net each. The earlier 140-request benchmark above belongs to the original authority model. This focused measurement covers local execution.
+
+### Refinement demo and pending acceptance
+
+The demo on port 8019 uses `iomdms_weekly_stock_demo`. The PostgreSQL custom backup `iomdms_weekly_stock_demo-before-supervisor-dispatch-20261208-095237.dump` passed catalog inspection and full decoding. Fingerprints of all 308 pre-existing rows across 35 domain tables matched after excluding only the new fixtures. The accepted Manager dispatches, five outstanding nets, Worker progress, history and audit records were preserved. The new journey begins with no handovers or visit actions.
+
+Chaminda Perera's approved Dehiwala Workshop Delivery Route uses an active synthetic assignment for 8 December 2026. Ishani Fernando is the single Pending stop. Her Stock for the week starting 7 December contains `NET-000049` and `NET-000050`, issued by the existing allocation service at 125.50 each. The demo now has 54 Stocks and 51 StockItems. The existing handover count stays at 12. The sequence is 50, called, with `NET-000051` next.
+
+| Check | Action and expected result                                                                                                                                                       |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | As Colombo Supervisor Avishka, open the prepared assignment. The Stock has two eligible nets at 0%.                                                                              |
+| 2     | As Gampaha Supervisor Vismal, open the same direct link. The request returns 404 and the Colombo assignment is absent from his options.                                          |
+| 3     | As Manager, inspect the new assignment. It displays the stock in read-only mode. The prior Nuwan route still shows both historical Manager dispatches and five outstanding nets. |
+| 4     | As Ishani, open the week of 7 December. Both nets show Awaiting delivery and have no progress controls.                                                                          |
+| 5     | As Avishka, dispatch both nets and reload. One Completed dispatch persists, with Avishka as sender and Chaminda as recipient. Two nets are held by Chaminda.                     |
+| 6     | Reopen Ishani's Worker Stock before Driver delivery. Both nets still have no progress controls.                                                                                  |
+| 7     | As Chaminda, record arrival and deliver only `NET-000049`. One net remains with Chaminda and both items still show Planned at 0%.                                                |
+| 8     | As Ishani, report one section on `NET-000049`. It advances to 20%, the parent becomes In Progress and `NET-000050` remains Planned and blocked.                                  |
+| 9     | Inspect the prior Nuwan route again. Its three delivered, five held and two undispatched nets and original handovers remain intact.                                              |
+
+Recovery checkpoint. Implementation, technical verification, isolated demo preparation and all nine developer manual checks are complete. The final read-only inspection matched the expected dispatch, arrival, delivery, Worker progress and historical preservation. Real M04 integration, SCRUM-46 collection, SCRUM-47 company receipt and unused-stock reconciliation remain pending.
+
+### Confirmed refinement acceptance
+
+Avishka Sanduni confirmed **9/9 passed, zero failures and zero pending**. The A–B identifiers record the developer's actual procedures. The numbered reference checklist above remains the setup and repeat procedure. These results are separate from the original 20/20 Manager-dispatch acceptance in commit `04fa68416806d09985474a0b71660df54a86044c`.
+
+| Check | Developer-confirmed result                                                                    |
+| ----- | --------------------------------------------------------------------------------------------- |
+| A01   | PASS · Supervisor dispatch shows assignments in the authorized zone.                          |
+| A02   | PASS · Avishka dispatched both of Ishani's nets.                                              |
+| A03   | PASS · Dispatch persisted and duplicate transfer was prevented.                               |
+| A04   | PASS · A Supervisor from another zone was denied access.                                      |
+| A05   | PASS · Manager monitoring remained read-only and displayed historical Manager dispatches.     |
+| B01   | PASS · Dispatch alone left Worker progress blocked.                                           |
+| B02   | PASS · The Driver recognized the Supervisor dispatch and recorded arrival.                    |
+| B03   | PASS · Delivery of one net preserved the other net in Driver custody.                         |
+| B04   | PASS · The delivered net accepted Worker progress while the undelivered net remained blocked. |
+
+### Final read-only demo inspection
+
+The live application at port 8019 and the read-only PostgreSQL inspection used `iomdms_weekly_stock_demo`. The Dehiwala Workshop Delivery Route for 8 December 2026 remained In Progress under Chaminda Perera. Ishani Fernando's visit remained Arrived at 10:05:04.250301 Sri Lanka time, with no departure. Its stored arrival matched the audit timestamp.
+
+| Time in Sri Lanka | Event and actor                          | Stored result                                                                                                                                      |
+| ----------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 09:59:25.699616   | `stock_company_to_driver` · Avishka      | Completed dispatch from Avishka to Chaminda for `NET-000049` and `NET-000050`. The Stock and assignment matched, and the dispatch had no visit ID. |
+| 10:05:04.250301   | `route_stop_arrived` · Chaminda          | Ishani's visit changed from Pending to Arrived. The arrival timestamp was preserved.                                                               |
+| 10:05:31.690011   | `stock_driver_to_worker` · Chaminda      | Completed delivery to Ishani of `NET-000049` during the Arrived visit. `NET-000050` has no delivery outcome line.                                  |
+| 10:07:02.787044   | `worker_manufacturing_progress` · Ishani | `NET-000049` advanced from Planned at 0% to In Progress at 20%, and the parent Stock advanced to In Progress.                                      |
+
+Exactly four audit rows, two handover headers and three item lines were added. All three lines were transferred. Stored auditable actors, recipients, outcomes and timestamps matched the associated records. The shared custody interpreter confirmed that Ishani holds `NET-000049` and Chaminda retains `NET-000050`, Planned at 0%. Progress is blocked on the undelivered net. The parent has two allocated, zero manufactured, two remaining, zero Verified and 10% average progress. Both items retain the week of 7 December, original Worker, identifiers, Standard Fishing Net type and applied rate of 125.50. Completion, verification and earnings fields remain empty.
+
+The final demo has 35 domain tables, 54 Stocks, 51 StockItems, 14 handovers, 34 handover lines, 28 audit rows and two discrepancies. All 308 pre-refinement rows across 35 tables matched the verified backup, including 49 historical StockItems, 12 handovers, 31 handover lines and 24 audit rows. Nuwan still holds `NET-000042` through `NET-000046`. Earnings and payment tables remain empty. The sequence remains at 50 and called, with `NET-000051` next and unissued. The inspection made no database changes.
+
+The Supervisor dispatch refinement passed independent acceptance. Real M04 integration, collection, company receipt and unused-stock reconciliation remain pending. Future authorized collection must retain actual progress and distinguish completed manufactured stock, incomplete Worker-held stock and unused Driver-held stock. Receipt and collection must preserve valid historical Manager and Admin evidence.

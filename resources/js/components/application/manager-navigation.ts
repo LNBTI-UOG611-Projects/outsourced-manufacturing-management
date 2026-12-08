@@ -37,7 +37,11 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
             { title: 'Supervisors & Zones', icon: UsersRound },
             { title: 'Production Overview', icon: Factory },
             { title: 'Net Types', href: netTypes.url(), icon: Package },
-            { title: 'Stock Dispatch', href: stockDispatch.url(), icon: Truck },
+            {
+                title: 'Stock Distribution',
+                href: stockDispatch.url(),
+                icon: Truck,
+            },
             { title: 'Live Route Monitoring', icon: MapPinned },
         ],
     },

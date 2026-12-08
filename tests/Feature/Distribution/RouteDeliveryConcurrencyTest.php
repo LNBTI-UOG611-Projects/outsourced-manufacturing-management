@@ -42,12 +42,12 @@ test('independent route operations serialize and recheck committed state', funct
         $f = $db->transaction(fn () => routeDeliveryFixture(1));
         $service = app(StockHandover::class);
         $driver = $f['driver']->user_id;
-        $manager = $f['manager']->user_id;
+        $supervisor = $f['supervisor']->user_id;
         $worker = $f['worker']->user_id;
         $item = $f['items'][0];
         $stock = $f['stock']->getKey();
         $journey = $f['journey'];
-        $dispatchArgs = [$manager, $journey, null, $stock, (string) Str::uuid(), [$item => 'transferred'], null];
+        $dispatchArgs = [$supervisor, $journey, null, $stock, (string) Str::uuid(), [$item => 'transferred'], null];
         $arrival = [$driver, $journey, $f['stop'], 'arrive', null];
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:01:00', Stock::BUSINESS_TIMEZONE));
         if (in_array($scenario, ['different stops'], true)) {
@@ -79,6 +79,8 @@ test('independent route operations serialize and recheck committed state', funct
             'departure before delivery', 'assignment before delivery' => ['transfer', $delivery, ['errors' => ['operation']]],
             'delivery before progress' => ['progress', [$worker, $item, 1, 0], ['saved' => true]],
             'progress before delivery' => ['progress', [$worker, $item, 1, 0], ['errors' => ['delivery']]],
+            'zone change before dispatch' => ['transfer', $dispatchArgs, ['http' => 403]],
+            'dispatch before zone change' => ['change_zone', [$supervisor, $f['zone'], $f['assignment']], ['saved' => true]],
         };
         switch ($scenario) {
             case 'same arrival':
@@ -87,6 +89,7 @@ test('independent route operations serialize and recheck committed state', funct
                 break;
             case 'same dispatch':
             case 'different drivers':
+            case 'dispatch before zone change':
                 expect($service->transfer(...$dispatchArgs)['saved'])->toBeTrue();
                 break;
             case 'departure before delivery':
@@ -95,6 +98,12 @@ test('independent route operations serialize and recheck committed state', funct
             case 'assignment before delivery':
                 app(RouteExecution::class)->lockDriver($driver);
                 $db->table('iomdms.route_assignments')->where('assign_id', $journey)->update(['status' => 'cancelled']);
+                break;
+            case 'zone change before dispatch':
+                // Test-only M02 writer takes the same endpoint locks before changing an assignment.
+                $db->table('iomdms.supervisors')->where('user_id', $supervisor)->lockForUpdate()->firstOrFail();
+                $db->table('iomdms.zones')->where('zone_id', $f['zone'])->lockForUpdate()->firstOrFail();
+                $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']);
                 break;
             case 'progress before delivery':
                 $db->table('iomdms.stocks')->where('stock_id', $stock)->lockForUpdate()->first();
@@ -122,12 +131,16 @@ test('independent route operations serialize and recheck committed state', funct
         expect(json_decode(deliveryParticipantMarker($process, 'result'), true, flags: JSON_THROW_ON_ERROR))->toBe($expected);
         expect($process->wait())->toBe(0);
         $handoverCount = match ($scenario) {
-            'same arrival', 'different stops' => 0,
+            'same arrival', 'different stops', 'zone change before dispatch' => 0,
             'same delivery', 'delivery before departure', 'delivery before progress' => 2,
             default => 1,
         };
         expect($db->table('iomdms.stock_handovers')->where('stock_id', $stock)->count())->toBe($handoverCount);
         expect($db->table('iomdms.stock_items')->where('item_id', $item)->value('progress_percent'))->toBe($scenario === 'delivery before progress' ? 20 : 0);
+        if (str_contains($scenario, 'zone change')) {
+            expect($db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->value('status'))->toBe('cancelled');
+            expect($db->table('iomdms.audit_logs')->where('entity_id', $dispatchArgs[4])->count())->toBe($handoverCount);
+        }
         if ($scenario === 'progress before delivery') {
             expect($service->transfer(...$delivery)['saved'])->toBeTrue();
         }
@@ -167,4 +180,4 @@ test('independent route operations serialize and recheck committed state', funct
         DB::purge($db->getName());
         CarbonImmutable::setTestNow();
     }
-})->with(['same arrival', 'different stops', 'same dispatch', 'different drivers', 'same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery']);
+})->with(['same arrival', 'different stops', 'same dispatch', 'different drivers', 'same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery', 'zone change before dispatch', 'dispatch before zone change']);

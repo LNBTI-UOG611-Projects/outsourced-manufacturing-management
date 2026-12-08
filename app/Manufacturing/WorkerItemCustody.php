@@ -165,7 +165,7 @@ final class WorkerItemCustody
         return match ($event->type) {
             'driver_to_worker' => $workerVisit && $fromDriver && $event->to_user_id === $workerId && $event->recipient_role === UserRole::Worker->value,
             'worker_to_driver' => $workerVisit && $toDriver && $event->from_user_id === $workerId && $event->sender_role === UserRole::Worker->value,
-            'company_to_driver' => $toDriver && in_array($event->sender_role, [UserRole::Admin->value, UserRole::Manager->value], true),
+            'company_to_driver' => $toDriver && in_array($event->sender_role, [UserRole::Admin->value, UserRole::Manager->value, UserRole::Supervisor->value], true),
             'driver_to_company' => $fromDriver && in_array($event->recipient_role, [UserRole::Admin->value, UserRole::Manager->value], true),
             default => false,
         };

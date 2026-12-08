@@ -95,7 +95,7 @@ final class StockHandover
     {
         ksort($outcomes);
         $dispatch = $visitId === null;
-        $role = $dispatch ? UserRole::Manager : UserRole::Driver;
+        $role = $dispatch ? UserRole::Supervisor : UserRole::Driver;
         abort_unless($this->routes->activeStaff($actor, $role), 403);
         if ($outcomes === [] || count($outcomes) > Stock::MAX_PLANNED_QUANTITY || array_diff($outcomes, ['transferred', 'not_transferred']) !== []) {
             $this->routes->invalid('Select valid individual item outcomes.');
@@ -111,10 +111,17 @@ final class StockHandover
             $this->assertReadCommitted($db);
             $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
+            $zone = $dispatch ? $this->workforce->lockCurrentZoneId($actor, $now->setTimezone(Stock::BUSINESS_TIMEZONE)) : null;
+            abort_if($dispatch && $zone === null, 403);
             $prior = DB::table('iomdms.stock_handovers')->where('handover_id', $submission)->first();
-            ['assignment' => $assignment, 'stops' => $stops] = $this->routes->lockedJourney($assignmentId, $dispatch ? null : $actor, $now, historical: $prior !== null);
-            abort_unless($this->routes->activeStaff($actor, $role, lock: true), 403);
+            ['assignment' => $assignment, 'stops' => $stops] = $this->routes->lockedJourney($assignmentId, $dispatch ? null : $actor, $now, historical: $prior !== null, zone: $zone);
             $worker = $stock->outside_worker_id;
+            $stop = $stops->firstWhere('outside_worker_id', $worker);
+            if ($dispatch) {
+                abort_unless($stop !== null && $this->workforce->lockAllocationWorker($worker) === $zone, 404);
+                abort_unless($this->workforce->currentZone($actor, CarbonImmutable::today(Stock::BUSINESS_TIMEZONE))['zoneId'] === $zone, 403);
+            }
+            abort_unless($this->routes->activeStaff($actor, $role, lock: true), 403);
             $recipient = $dispatch ? $assignment->delivery_staff_id : $worker;
             $payload = [
                 'assignment' => $assignmentId, 'visit' => $visitId, 'stock' => $stockId,
@@ -124,12 +131,11 @@ final class StockHandover
                 return $this->replay($prior, $actor, $payload);
             }
 
-            $stop = $stops->firstWhere('outside_worker_id', $worker);
             abort_unless($stop !== null && ($dispatch || $stop->visit_id === $visitId), 404);
             if (! in_array($stop->status, $dispatch ? ['pending', 'arrived'] : ['arrived'], true)) {
                 $this->routes->invalid('The Worker stop is not open for this transfer.');
             }
-            abort_unless($this->workforce->lockAllocationWorker($worker) === $stop->zone_id
+            abort_unless(($dispatch || $this->workforce->lockAllocationWorker($worker) === $stop->zone_id)
                 && $this->workforce->activeVerifiedWorker($worker, lock: true), 403);
 
             $rows = DB::table('iomdms.stock_items')->where('stock_id', $stockId);
@@ -152,6 +158,7 @@ final class StockHandover
             if (! $scheduledToday) {
                 $this->routes->invalid('The current business day no longer matches this journey.');
             }
+            abort_if($dispatch && $this->workforce->currentZone($actor, $now->setTimezone(Stock::BUSINESS_TIMEZONE))['zoneId'] !== $zone, 403);
             foreach ($items as $item) {
                 $state = $evidence[$item->item_id];
                 $eligible = $dispatch ? $state['holder'] === null && $state['dispatchedAt'] === null

@@ -27,7 +27,7 @@ function visitAction(array $f, string $action, ?string $stop = null): string
 
 function dispatchTo(array $f): string
 {
-    return route('manager.stock-dispatch.store', $f['journey']);
+    return route('supervisor.stock-dispatch.store', $f['journey']);
 }
 
 function deliverAt(array $f, string $visit): string
@@ -113,7 +113,9 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
     $this->postJson($delivery, routeTransferPayload($f, [$one => 'transferred']))->assertUnprocessable();
     $payload = routeTransferPayload($f, array_fill_keys($f['items'], 'transferred'));
     routeTestClock('12:01:00');
-    $this->actingAs($f['manager'])->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['status' => 'completed', 'saved' => true]);
+    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['status' => 'completed', 'saved' => true]);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $payload['submission_id'], 'from_user_id' => $f['supervisor']->user_id]);
+    $this->assertDatabaseHas('iomdms.audit_logs', ['entity_id' => $payload['submission_id'], 'actor_user_id' => $f['supervisor']->user_id, 'action' => 'stock_company_to_driver']);
     $this->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['saved' => false]);
     $this->postJson(dispatchTo($f), array_replace($payload, ['reason' => 'Different evidence']))->assertUnprocessable();
     $this->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'transferred']))->assertUnprocessable();
@@ -143,7 +145,7 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
 test('partial and failed company dispatch require reasons and preserve initial eligibility of unsuccessful lines', function () {
     $f = routeDeliveryFixture();
     [$one, $two] = $f['items'];
-    $this->actingAs($f['manager'])->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'not_transferred']))->assertUnprocessable();
+    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'not_transferred']))->assertUnprocessable();
     $this->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'transferred', $two => 'not_transferred'], 'One net was not in the dispatch crate.'))
         ->assertOk()->assertJson(['status' => 'partial']);
     $this->postJson(dispatchTo($f), routeTransferPayload($f, [$two => 'not_transferred'], 'Net was still in the company workshop.'))->assertOk()->assertJson(['status' => 'failed']);
@@ -177,7 +179,7 @@ test('invalid dispatch payload and manufacturing relationships leave no handover
         case 'progress': DB::table('iomdms.stock_items')->where('item_id', $id)->update(['status' => 'in_progress', 'progress_percent' => 60]);
             break;
     }
-    $this->actingAs($f['manager'])->postJson(dispatchTo($f), $body)->assertStatus($status);
+    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), $body)->assertStatus($status);
     $this->assertDatabaseCount('iomdms.stock_handovers', 0);
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 })->with(['empty', 'duplicate', 'tampered', 'cross stock', 'worker not on route', 'cancelled', 'count mismatch', 'progress']);
@@ -187,14 +189,16 @@ test('write routes check roles, verification, ownership and production exposure'
     $other = routeDeliveryFixture();
     $body = routeTransferPayload($f, [$f['items'][0] => 'transferred']);
     $this->postJson(dispatchTo($f), $body)->assertUnauthorized();
-    foreach ([$f['driver'], $f['worker'], $f['supervisor'], User::factory()->create(['role' => UserRole::Admin])] as $user) {
+    foreach ([$f['driver'], $f['worker'], $f['manager'], User::factory()->create(['role' => UserRole::Admin])] as $user) {
         $this->actingAs($user)->postJson(dispatchTo($f), $body)->assertForbidden();
     }
+    $former = $this->actingAs($f['manager'])->postJson('/manager/stock-dispatch/'.$f['journey'], $body);
+    expect($former->status())->toBeIn([404, 405]);
     $this->actingAs($other['driver'])->postJson(visitAction($f, 'arrive'), ['confirmed' => true])->assertNotFound();
-    $unverified = User::factory()->unverified()->create(['role' => UserRole::Manager]);
+    $unverified = User::factory()->unverified()->create(['role' => UserRole::Supervisor]);
     $this->actingAs($unverified)->postJson(dispatchTo($f), $body)->assertForbidden();
-    $this->actingAs(User::factory()->create(['role' => UserRole::Manager]))->postJson(dispatchTo($f), $body)->assertForbidden();
-    $this->actingAs($f['manager']);
+    $this->actingAs(User::factory()->create(['role' => UserRole::Supervisor]))->postJson(dispatchTo($f), $body)->assertForbidden();
+    $this->actingAs($f['supervisor']);
     config(['manufacturing.stock_handover' => false]);
     $this->postJson(dispatchTo($f), $body)->assertNotFound();
     config(['manufacturing.stock_handover' => true]);
@@ -211,11 +215,81 @@ test('Driver workspace limits history by owner and Manager workspace displays th
     DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $f = routeDeliveryFixture();
     $other = routeDeliveryFixture();
+    $previous = DB::table('iomdms.stock_handovers')->insertGetId([
+        'stock_id' => $other['stock']->getKey(), 'route_assignment_id' => $other['journey'], 'from_user_id' => $other['manager']->user_id,
+        'to_user_id' => $other['driver']->user_id, 'type' => 'company_to_driver', 'status' => 'completed',
+        'handover_date' => '2026-12-07T08:00:00+05:30',
+    ], 'handover_id');
+    DB::table('iomdms.stock_handover_items')->insert(['handover_id' => $previous, 'stock_item_id' => $other['items'][0], 'outcome' => 'transferred']);
     $this->actingAs($other['driver'])->get(route('driver.stock-route.index', ['assignment' => $f['journey']]))->assertNotFound();
     $this->actingAs($f['manager'])->get(route('manager.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $f['stock']->getKey()]))
         ->assertInertia(fn (Assert $p) => $p->component('manager/stock-dispatch')->where('assignment.assign_id', $f['journey'])
-            ->where('active', true)->where('enabled', true)->has('items.data', 3)->where('items.data.0.eligible', true));
+            ->where('active', true)->where('enabled', false)->has('items.data', 3)->where('items.data.0.eligible', false));
+    $this->get(route('manager.stock-dispatch.index', ['assignment' => $other['journey']]))
+        ->assertInertia(fn (Assert $p) => $p->has('assignments', 2)->where('recent.0.handover_id', $previous)
+            ->where('outstanding', 1)->where('enabled', false));
+    $this->actingAs($f['supervisor'])->get(route('supervisor.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $f['stock']->getKey()]))
+        ->assertInertia(fn (Assert $p) => $p->component('supervisor/stock-dispatch')->has('assignments', 1)
+            ->where('active', true)->where('enabled', true)->where('items.data.0.eligible', true));
+    $this->get(route('supervisor.stock-dispatch.index', ['assignment' => $other['journey']]))->assertNotFound();
+    $this->get(route('supervisor.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $other['stock']->getKey()]))->assertNotFound();
     config(['manufacturing.stock_handover' => false]);
     $this->actingAs($f['driver'])->get(route('driver.stock-route.index'))
         ->assertInertia(fn (Assert $p) => $p->component('driver/stock-route')->where('enabled', false)->where('next', $f['stop']));
 });
+
+test('zone scope and eligibility are rechecked for direct dispatch and for authorized replay', function (string $fault) {
+    $f = routeDeliveryFixture();
+    $elsewhere = routeDeliveryFixture();
+    $assignment = DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment']);
+    $staff = DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id);
+    $payload = routeTransferPayload($f, [$f['items'][0] => 'transferred']);
+    $this->actingAs($f['supervisor']);
+    $status = 403;
+    $url = dispatchTo($f);
+    switch ($fault) {
+        case 'inactive staff': $staff->update(['status' => 'inactive']);
+            break;
+        case 'inactive account': $f['supervisor']->forceFill(['account_status' => 'deactivated'])->save();
+            break;
+        case 'missing zone': $assignment->update(['status' => 'cancelled']);
+            break;
+        case 'expired zone': $assignment->update(['effective_to' => '2026-12-06']);
+            break;
+        case 'conflict': DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $elsewhere['assignment'])->update(['zone_id' => $f['zone']]);
+            break;
+        case 'cross-zone route': $url = dispatchTo($elsewhere);
+            $status = 404;
+            break;
+        case 'mixed zone':
+            DB::table('iomdms.route_stops')->insert(['route_id' => $f['route'], 'outside_worker_id' => $elsewhere['worker']->user_id, 'stop_sequence' => 2]);
+            $status = 404;
+            break;
+        case 'replay after expiry':
+            $this->postJson($url, $payload)->assertOk();
+            $assignment->update(['status' => 'cancelled']);
+            break;
+    }
+    $this->postJson($url, $payload)->assertStatus($status);
+    $this->assertDatabaseCount('iomdms.stock_handovers', $fault === 'replay after expiry' ? 1 : 0);
+})->with(['inactive staff', 'inactive account', 'missing zone', 'expired zone', 'conflict', 'cross-zone route', 'mixed zone', 'replay after expiry']);
+
+test('Driver delivers valid dispatch evidence recorded by previous company roles or a former zone Supervisor', function (UserRole $role) {
+    $f = routeDeliveryFixture();
+    $sender = match ($role) {
+        UserRole::Manager => $f['manager']->user_id,
+        UserRole::Supervisor => $f['supervisor']->user_id,
+        default => User::factory()->create(['role' => UserRole::Admin])->user_id,
+    };
+    $item = $f['items'][0];
+    $header = DB::table('iomdms.stock_handovers')->insertGetId([
+        'stock_id' => $f['stock']->getKey(), 'route_assignment_id' => $f['journey'], 'from_user_id' => $sender,
+        'to_user_id' => $f['driver']->user_id, 'type' => 'company_to_driver', 'status' => 'completed',
+        'handover_date' => '2026-12-07T08:00:00+05:30',
+    ], 'handover_id');
+    DB::table('iomdms.stock_handover_items')->insert(['handover_id' => $header, 'stock_item_id' => $item, 'outcome' => 'transferred']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']);
+    $visit = $this->actingAs($f['driver'])->postJson(visitAction($f, 'arrive'), ['confirmed' => true])->assertOk()->json('id');
+    $this->postJson(deliverAt($f, $visit), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $header, 'from_user_id' => $sender]);
+})->with([UserRole::Manager, UserRole::Admin, UserRole::Supervisor]);

@@ -3,5 +3,5 @@ import DistributionWorkspace, {
 } from '@/components/manufacturing/distribution-workspace';
 
 export default function Workspace(props: DistributionWorkspaceProps) {
-    return <DistributionWorkspace {...props} manager={false} />;
+    return <DistributionWorkspace {...props} mode="driver" />;
 }

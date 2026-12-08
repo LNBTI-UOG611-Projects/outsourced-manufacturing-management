@@ -35,7 +35,7 @@ final class StockHandoverController extends Controller
     {
         $user = $this->user($request);
         $role = $user->supportedRole();
-        $manager = $role === UserRole::Manager;
+        $supervisor = $role === UserRole::Supervisor;
         $validator = Validator::make($request->query(), [
             'assignment' => ['nullable', 'uuid'],
             'stock' => ['nullable', 'uuid'],
@@ -44,8 +44,9 @@ final class StockHandoverController extends Controller
         ]);
         abort_if($validator->fails(), 404);
         $selection = $validator->validated();
-        $data = $this->monitoring->snapshot(function () use ($user, $role, $manager, $selection): array {
-            abort_unless($this->routes->activeStaff($user->user_id, $role), 403);
+        $data = $this->monitoring->snapshot(function () use ($user, $role, $supervisor, $selection): array {
+            $scope = $supervisor ? $this->monitoring->scope($user->user_id, $role) : null;
+            abort_unless($supervisor ? $scope['access'] && $scope['zoneId'] !== null : $this->routes->activeStaff($user->user_id, $role), 403);
             $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE)->toDateString();
             $base = DB::table('iomdms.route_assignments as a')
                 ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
@@ -54,8 +55,14 @@ final class StockHandoverController extends Controller
                 ->where('r.status', 'approved')
                 ->select('a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at', 'a.status',
                     'r.route_name', 'r.zone_id', 'driver.name as driver_name', 'vehicle.owner_delivery_staff_id');
-            if (! $manager) {
+            if ($role === UserRole::Driver) {
                 $base->where('a.delivery_staff_id', $user->user_id);
+            }
+            if ($supervisor) {
+                $base->where('r.zone_id', $scope['zoneId'])
+                    ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('iomdms.route_stops as stop')
+                        ->join('iomdms.outside_workers as worker', 'worker.user_id', '=', 'stop.outside_worker_id')
+                        ->whereColumn('stop.route_id', 'r.route_id')->whereColumn('worker.zone_id', '<>', 'r.zone_id'));
             }
             $options = (clone $base)->orderByRaw("CASE WHEN a.status = 'in_progress' AND a.schedule_date = ? THEN 0 ELSE 1 END", [$today])
                 ->orderByDesc('a.schedule_date')->orderBy('a.assign_id')->limit(30)->get();
@@ -78,6 +85,7 @@ final class StockHandoverController extends Controller
                     ->where('status', 'in_progress')->where('assign_id', '<>', $assignment->assign_id)->exists();
 
             $recent = DB::table('iomdms.stock_handovers as h')->where('route_assignment_id', $assignment->assign_id)
+                ->when($supervisor, fn ($query) => $query->whereIn('h.stock_id', DB::table('iomdms.stocks')->whereIn('outside_worker_id', $workerIds)->select('stock_id')))
                 ->whereIn('h.type', ['company_to_driver', 'driver_to_worker'])->orderByDesc('handover_date')->orderBy('h.handover_id')->limit(20)
                 ->get(['handover_id', 'stock_id', 'type', 'status', 'handover_date']);
             $batches = DB::table('iomdms.stocks as s')->join('iomdms.system_users as worker', 'worker.user_id', '=', 's.outside_worker_id')
@@ -102,14 +110,16 @@ final class StockHandoverController extends Controller
                     $row->outside_worker_id = $selected->outside_worker_id;
                 }
                 $evidence = $this->custody->evidence($items->items());
-                $items->through(function ($row) use ($assignment, $evidence, $active, $manager, $stop): array {
+                $items->through(function ($row) use ($assignment, $evidence, $active, $role, $stop): array {
                     $state = $evidence[$row->item_id];
                     $held = $state['holder'] === $assignment->delivery_staff_id && $state['deliveredAt'] === null && $state['dispatchedAt'] !== null;
                     $valid = $state['state'] !== 'needs_review' && ! $state['hasUnscopedTransfer'] && $row->status === 'planned'
                         && (int) $row->progress_percent === 0 && $row->monthly_earning_id === null;
-                    $eligible = $active && $valid && ($manager
-                        ? $state['holder'] === null && in_array($stop?->status, ['pending', 'arrived'], true)
-                        : $held && $state['dispatchAssignment'] === $assignment->assign_id && $stop?->status === 'arrived');
+                    $eligible = $active && $valid && match ($role) {
+                        UserRole::Supervisor => $state['holder'] === null && in_array($stop?->status, ['pending', 'arrived'], true),
+                        UserRole::Driver => $held && $state['dispatchAssignment'] === $assignment->assign_id && $stop?->status === 'arrived',
+                        default => false,
+                    };
 
                     return ['item_id' => $row->item_id, 'net' => $row->unique_net_no, 'type' => $row->type_name, 'eligible' => $eligible,
                         'custody' => match (true) {
@@ -125,6 +135,7 @@ final class StockHandoverController extends Controller
             // Outstanding custody is independent of the visit's terminal state.
             $outstanding = [];
             DB::table('iomdms.stock_items as i')->join('iomdms.stocks as s', 's.stock_id', '=', 'i.stock_id')
+                ->when($supervisor, fn ($query) => $query->whereIn('s.outside_worker_id', $workerIds))
                 ->whereExists(fn ($q) => $q->selectRaw('1')->from('iomdms.stock_handover_items as line')
                     ->join('iomdms.stock_handovers as h', 'h.handover_id', '=', 'line.handover_id')
                     ->whereColumn('line.stock_item_id', 'i.item_id')->where('h.route_assignment_id', $assignment->assign_id)
@@ -150,7 +161,13 @@ final class StockHandoverController extends Controller
                 'outstanding' => array_sum(array_column($outstanding, 'count')), 'heldBatches' => array_slice($outstanding, 0, 20, true), 'active' => $active];
         });
 
-        return Inertia::render($manager ? 'manager/stock-dispatch' : 'driver/stock-route', $data + ['enabled' => EnableStockHandover::enabled()]);
+        $page = match ($role) {
+            UserRole::Manager => 'manager/stock-dispatch',
+            UserRole::Supervisor => 'supervisor/stock-dispatch',
+            default => 'driver/stock-route',
+        };
+
+        return Inertia::render($page, $data + ['enabled' => $role !== UserRole::Manager && EnableStockHandover::enabled()]);
     }
 
     public function visit(Request $request, string $assignmentId, string $stopId, string $action): JsonResponse|RedirectResponse
@@ -210,7 +227,7 @@ final class StockHandoverController extends Controller
     private function user(Request $request): User
     {
         $user = $request->user();
-        abort_unless($user instanceof User && in_array($user->supportedRole(), [UserRole::Driver, UserRole::Manager], true), 403);
+        abort_unless($user instanceof User && in_array($user->supportedRole(), [UserRole::Driver, UserRole::Supervisor, UserRole::Manager], true), 403);
 
         return $user;
     }
@@ -223,7 +240,7 @@ final class StockHandoverController extends Controller
         }
         Inertia::flash('toast', ['type' => 'success', 'message' => $result['saved'] ? 'Operation recorded.' : 'This operation was already recorded.']);
 
-        return to_route($this->user($request)->supportedRole() === UserRole::Manager ? 'manager.stock-dispatch.index' : 'driver.stock-route.index',
+        return to_route($this->user($request)->supportedRole() === UserRole::Supervisor ? 'supervisor.stock-dispatch.index' : 'driver.stock-route.index',
             array_filter(['assignment' => $assignmentId, 'stock' => $stock]));
     }
 }
