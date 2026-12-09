@@ -16,8 +16,10 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import { formatValue, rateInMinorUnits } from '@/lib/weekly-stock-allocation';
 import { index, store, update } from '@/routes/manager/net-types';
 import { netTypeStatuses, type NetTypeStatus } from './net-type-statuses';
+import RateHistoryDialog from './rate-history-dialog';
 
 type NetType = {
     net_type_id: string;
@@ -45,6 +47,8 @@ const editorFieldClass =
 export default function NetTypes({ search, status, netTypes }: Props) {
     const [editor, setEditor] = useState<NetType | 'create' | null>(null);
     const [draftStatus, setDraftStatus] = useState<NetTypeStatus>('active');
+    const [draftRate, setDraftRate] = useState('');
+    const [history, setHistory] = useState<NetType | null>(null);
     const [statusOpen, setStatusOpen] = useState(false);
     const statusTrigger = useRef<HTMLButtonElement>(null);
     const opener = useRef<HTMLButtonElement>(null);
@@ -70,6 +74,12 @@ export default function NetTypes({ search, status, netTypes }: Props) {
 
     const selected = editor === 'create' ? null : editor;
     const statusChanged = selected !== null && draftStatus !== selected.status;
+    const [whole, fraction = ''] = draftRate.trim().split('.');
+    const priceChanged =
+        selected !== null &&
+        /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(draftRate.trim()) &&
+        BigInt(whole || '0') * 100n + BigInt(fraction.padEnd(2, '0')) !==
+            rateInMinorUnits(selected.unit_mfg_price);
 
     return (
         <div className="mx-auto max-w-5xl space-y-6">
@@ -84,6 +94,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                     type="button"
                     onClick={(event) => {
                         opener.current = event.currentTarget;
+                        setDraftRate('');
                         setEditor('create');
                     }}
                 >
@@ -176,7 +187,11 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                                     {netType.type_name}
                                 </td>
                                 <td className="px-4 py-3 tabular-nums">
-                                    {netType.unit_mfg_price}
+                                    {formatValue(
+                                        rateInMinorUnits(
+                                            netType.unit_mfg_price,
+                                        ),
+                                    )}
                                 </td>
                                 <td className="px-4 py-3">
                                     <Badge
@@ -190,23 +205,37 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                                     </Badge>
                                 </td>
                                 <td className="px-4 py-3">
-                                    <Button
-                                        type="button"
-                                        variant="destructive"
-                                        size="sm"
-                                        className="bg-brand-red text-white hover:bg-brand-red-hover dark:bg-brand-red dark:hover:bg-brand-red-hover"
-                                        aria-label={`Edit ${netType.type_name}`}
-                                        aria-haspopup="dialog"
-                                        onClick={(event) => {
-                                            opener.current =
-                                                event.currentTarget;
-                                            setDraftStatus(netType.status);
-                                            setStatusOpen(false);
-                                            setEditor(netType);
-                                        }}
-                                    >
-                                        Edit
-                                    </Button>
+                                    <div className="flex flex-wrap justify-center gap-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            aria-haspopup="dialog"
+                                            onClick={() => setHistory(netType)}
+                                        >
+                                            Rate history
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            variant="destructive"
+                                            size="sm"
+                                            className="bg-brand-red text-white hover:bg-brand-red-hover dark:bg-brand-red dark:hover:bg-brand-red-hover"
+                                            aria-label={`Edit ${netType.type_name}`}
+                                            aria-haspopup="dialog"
+                                            onClick={(event) => {
+                                                opener.current =
+                                                    event.currentTarget;
+                                                setDraftStatus(netType.status);
+                                                setDraftRate(
+                                                    netType.unit_mfg_price,
+                                                );
+                                                setStatusOpen(false);
+                                                setEditor(netType);
+                                            }}
+                                        >
+                                            Edit
+                                        </Button>
+                                    </div>
                                 </td>
                             </tr>
                         ))}
@@ -325,15 +354,16 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                                             htmlFor="net-type-price"
                                             className="text-ash-700"
                                         >
-                                            Unit price
+                                            Unit price (LKR)
                                         </Label>
                                         <Input
                                             id="net-type-price"
                                             name="unit_mfg_price"
                                             className={editorFieldClass}
                                             inputMode="decimal"
-                                            defaultValue={
-                                                selected?.unit_mfg_price
+                                            value={draftRate}
+                                            onChange={(event) =>
+                                                setDraftRate(event.target.value)
                                             }
                                             required
                                             aria-invalid={
@@ -351,6 +381,37 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                                             className="text-brand-red dark:text-brand-red"
                                             message={errors.unit_mfg_price}
                                         />
+                                        {selected && (
+                                            <input
+                                                type="hidden"
+                                                name="expected_unit_mfg_price"
+                                                value={selected.unit_mfg_price}
+                                            />
+                                        )}
+                                        <InputError
+                                            role="alert"
+                                            className="text-brand-red"
+                                            message={
+                                                errors.expected_unit_mfg_price
+                                            }
+                                        />
+                                        {priceChanged && (
+                                            <label
+                                                key={draftRate}
+                                                className="flex items-start gap-2 rounded-lg bg-brand-blue-light p-3 text-sm text-brand-blue"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    required
+                                                    className="mt-0.5 size-4 shrink-0 accent-brand-blue"
+                                                />
+                                                Changing this manufacturing rate
+                                                affects new StockItem
+                                                allocations only. Previously
+                                                allocated nets retain their
+                                                original applied rates.
+                                            </label>
+                                        )}
                                     </div>
                                     {selected && (
                                         <div className="grid gap-2">
@@ -516,6 +577,14 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                     </DialogContent>
                 )}
             </Dialog>
+            {history && (
+                <RateHistoryDialog
+                    key={history.net_type_id}
+                    id={history.net_type_id}
+                    name={history.type_name}
+                    onClose={() => setHistory(null)}
+                />
+            )}
         </div>
     );
 }

@@ -16,6 +16,7 @@ export type AllocationResponse = {
         | 'allocated'
         | 'already_allocated'
         | 'stale_stock'
+        | 'stale_rates'
         | 'generation_failed';
     errors?: AllocationErrors;
     itemsUrl?: string;
@@ -41,7 +42,7 @@ export function rateInMinorUnits(rate: string): bigint {
 }
 
 export function formatValue(minorUnits: bigint): string {
-    return `${amount.format(minorUnits / 100n)}.${String(minorUnits % 100n).padStart(2, '0')}`;
+    return `LKR ${amount.format(minorUnits / 100n)}.${String(minorUnits % 100n).padStart(2, '0')}`;
 }
 
 export async function postAllocation<T>(

@@ -25,13 +25,19 @@ Use a short PostgreSQL **Read Committed** transaction. For an operation that nee
 3. Assignment rows touching either endpoint in assignment UUID order, `FOR SHARE`. Resolve current authorization again and check the selected week under the locks.
 4. The exact `iomdms.outside_workers` row, `FOR NO KEY UPDATE`, before any shared lock on that row. Check its zone.
 5. Supervisor staff and account, followed by worker staff and account, `FOR SHARE OF staff, account`. Recheck verification, roles and active account/staff state as appropriate. The worker row is already protected by step 4.
-6. Selected Net Type rows in UUID order, `FOR SHARE`. Recheck status and use the locked rate.
+6. Selected Net Type rows in UUID order, `FOR SHARE`. Recheck status and compare each locked rate against the displayed decimal estimate submitted in `expected_rates`. Reject stale estimates before issuing numbers, then use the locked rates.
 7. The worker's qualification rows in Net Type UUID order, then approved availability rows for the week in request UUID order, `FOR SHARE`.
 8. Query committed item usage, validate qualification and both limits, then issue sequence numbers and insert items. Keep the locks through commit.
 
 Use the same worker lock for qualification inserts, removals and capacity changes, and for availability inserts and approval changes that can alter effective allocation. Acquire it **before** reading commitments or changing dependent rows. Use deterministic order for multiple workers or Net Types. A stable worker row protects the missing-child case among participating writers. A foreign key or a lock on the currently matching qualification/availability rows does not provide that protocol by itself. Account, staff and assignment writers that touch multiple shared resources must follow the compatible order. If a future operation needs an existing Stock lock, taking it after the worker lock can deadlock with allocation.
 
 Read effective data after waiting for the lock. Allocation sets Read Committed for root writes and rejects a nested transaction with a different isolation level. Advisory options and suggestions use a separate read-only Repeatable Read snapshot. Transaction retries repeat validation. Keep emailable notifications, labels, and other external effects outside the allocation transaction.
+
+### SCRUM-56 rate revisions
+
+The existing Manager catalog writer locks the Net Type row for update, checks the submitted previous rate and records each genuine change in the same transaction as the catalog update. It does not acquire Stock or Worker locks. Initial allocation sets the applied rate on each item. An empty Stock has no reserved rate. Audit records describe recorded changes and do not establish a complete effective-dated catalog.
+
+Future SCRUM-57 earnings must use each eligible Verified StockItem’s stored `applied_unit_price`. The current catalog rate is used for new allocations. Ordinary custody, progress, discrepancy and verification operations leave the applied rate intact. The existing schema does not impose database-level immutability on privileged SQL updates.
 
 ## D3 mutations and existing commitments
 

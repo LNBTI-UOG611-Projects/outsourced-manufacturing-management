@@ -17,9 +17,12 @@ require_once __DIR__.'/../../Support/StockItemFixtures.php';
 
 function allocationBody(array $fixture, ?array $lines = null): array
 {
+    $lines ??= [['net_type_id' => $fixture['net']->getKey(), 'quantity' => $fixture['stock']->getRawOriginal('planned_quantity')]];
+
     return [
         'expected' => stockItemExpected($fixture['stock']),
-        'lines' => $lines ?? [['net_type_id' => $fixture['net']->getKey(), 'quantity' => $fixture['stock']->getRawOriginal('planned_quantity')]],
+        'lines' => $lines,
+        'expected_rates' => stockItemExpectedRates($lines),
     ];
 }
 

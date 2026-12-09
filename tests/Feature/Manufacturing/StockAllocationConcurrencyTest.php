@@ -7,7 +7,7 @@ use Symfony\Component\Process\Process;
 
 require_once __DIR__.'/../../Support/StockItemFixtures.php';
 
-function allocationParticipant(array $fixture, string $operation, bool $hold): array
+function allocationParticipant(array $fixture, string $operation, bool $hold, string $estimate = '120.50'): array
 {
     $input = new InputStream;
     $input->write(json_encode([
@@ -15,6 +15,7 @@ function allocationParticipant(array $fixture, string $operation, bool $hold): a
         'expected' => stockItemExpected($fixture['stock']), 'net' => $fixture['net']->getKey(),
         'net_name' => $fixture['net']->type_name, 'supervisor' => $fixture['supervisor']->user_id,
         'manager' => $fixture['manager']->user_id,
+        'estimate' => $estimate,
     ], JSON_THROW_ON_ERROR).PHP_EOL);
     if (! $hold) {
         $input->close();
@@ -87,6 +88,7 @@ function cleanAllocationConcurrencyFixtures(Connection $db, array $fixture): voi
         $db->table('iomdms.availability_requests')->where('outside_worker_id', $worker)->delete();
         $db->table('iomdms.worker_qualifications')->where('outside_worker_id', $worker)->delete();
         $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->delete();
+        $db->table('iomdms.audit_logs')->where('entity_type', 'net_type')->where('entity_id', $fixture['net']->getKey())->delete();
         $db->table('iomdms.net_types')->where('net_type_id', $fixture['net']->getKey())->delete();
         $db->table('iomdms.system_users')->whereIn('user_id', [$worker, $fixture['supervisor']->user_id, $fixture['manager']->user_id])->delete();
         $db->table('iomdms.zones')->where('zone_id', $fixture['zone'])->delete();
@@ -126,6 +128,17 @@ test('a second application or workforce participant sees the committed operation
         expect($stored)->toHaveCount($items)
             ->and($stored->pluck('unique_net_no')->unique())->toHaveCount($items)
             ->and($stored->pluck('applied_unit_price')->all())->toBe(array_fill(0, $items, $rate));
+        if (in_array('price', [$first, $second], true)) {
+            $revision = $coordinator->table('iomdms.audit_logs')->where('action', 'piece_rate_revised')->where('entity_id', $fixture['net']->getKey())->sole();
+            expect(json_decode($revision->old_values, true)['unit_mfg_price'])->toBe('120.50')
+                ->and(json_decode($revision->new_values, true)['unit_mfg_price'])->toBe('99.95');
+        }
+        if ($first === 'price' && $second === 'allocate') {
+            [$retry] = allocationParticipant($fixture, 'allocate', false, '99.95');
+            expect(json_decode(allocationParticipantOutput($retry, 'outcome'), true)['status'])->toBe(201)
+                ->and($retry->wait())->toBe(0)
+                ->and($coordinator->table('iomdms.stock_items')->where('stock_id', $fixture['stock']->getKey())->pluck('applied_unit_price')->all())->toBe(['99.95', '99.95', '99.95']);
+        }
     } finally {
         $contender?->stop(0);
         $leader?->stop(0);
@@ -151,7 +164,8 @@ test('a second application or workforce participant sees the committed operation
     'pending approval first' => ['approve', 'allocate', 200, 422, 'availability', 0, ''],
     'price update waits' => ['allocate', 'price', 201, 302, null, 3, '120.50'],
     'deactivation waits' => ['allocate', 'deactivation', 201, 302, null, 3, '120.50'],
-    'price update first' => ['price', 'allocate', 302, 201, null, 3, '99.95'],
+    'price update first' => ['price', 'allocate', 302, 422, 'stale_rates', 0, ''],
+    'competing Manager edit' => ['price', 'price_other', 302, 422, 'expected_unit_mfg_price', 0, ''],
     'deactivation first' => ['deactivation', 'allocate', 302, 422, 'lines', 0, ''],
 ]);
 

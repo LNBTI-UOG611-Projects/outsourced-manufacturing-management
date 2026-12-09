@@ -4,15 +4,16 @@ namespace App\Http\Controllers\Manufacturing;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Manufacturing\SaveNetTypeRequest;
+use App\Manufacturing\NetTypeRates;
 use App\Models\NetType;
+use App\Models\User;
 use App\NetTypeStatus;
-use Closure;
-use Illuminate\Database\UniqueConstraintViolationException;
+use App\UserRole;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -46,45 +47,47 @@ class NetTypeController extends Controller
         ]);
     }
 
-    public function store(SaveNetTypeRequest $request): RedirectResponse
+    public function history(Request $request, NetType $netType): JsonResponse
     {
-        $this->saveWithUniqueName(function () use ($request): void {
-            NetType::query()->create($request->validated());
-        });
+        $actor = $this->actor($request);
+        abort_unless(
+            $actor->supportedRole() === UserRole::Manager && $actor->account_status === 'active' && $actor->hasVerifiedEmail(),
+            403,
+        );
+        $request->validate(['page' => ['sometimes', 'integer', 'between:1,1000000']]);
+        $history = DB::table('iomdms.audit_logs as audit')
+            ->leftJoin('iomdms.system_users as actor', 'actor.user_id', '=', 'audit.actor_user_id')
+            ->where('audit.entity_type', 'net_type')->where('audit.entity_id', $netType->net_type_id)
+            ->whereIn('audit.action', ['piece_rate_established', 'piece_rate_revised'])
+            ->select('audit.action', 'audit.timestamp', 'actor.name as manager')
+            ->selectRaw("audit.old_values->>'unit_mfg_price' as previous, audit.new_values->>'unit_mfg_price' as rate")
+            ->orderByDesc('audit.timestamp')->orderByDesc('audit.audit_id')->simplePaginate(20);
 
+        return response()->json($history);
+    }
+
+    public function store(SaveNetTypeRequest $request, NetTypeRates $rates): RedirectResponse
+    {
+        $rates->save($this->actor($request), null, $request->validated());
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Net type created.']);
 
         return to_route('manager.net-types.index');
     }
 
-    public function update(SaveNetTypeRequest $request, NetType $netType): RedirectResponse
+    public function update(SaveNetTypeRequest $request, NetType $netType, NetTypeRates $rates): RedirectResponse
     {
-        $changes = $request->validated();
-
-        $this->saveWithUniqueName(function () use ($netType, $changes): void {
-            if (isset($changes['status'])) {
-                $status = NetTypeStatus::from($changes['status']);
-                $this->applyStatusChange($netType, $status, $changes, allowSame: true);
-            } else {
-                $netType->update($changes);
-            }
-        });
-
+        $rates->save($this->actor($request), $netType->net_type_id, $request->validated());
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Net type updated.']);
 
         return to_route('manager.net-types.index');
     }
 
-    public function updateStatus(Request $request, NetType $netType): RedirectResponse
+    public function updateStatus(Request $request, NetType $netType, NetTypeRates $rates): RedirectResponse
     {
-        $validated = $request->validate([
-            'status' => ['required', 'string', Rule::enum(NetTypeStatus::class)],
-        ]);
-        $status = NetTypeStatus::from($validated['status']);
+        $validated = $request->validate(['status' => ['required', 'string', Rule::enum(NetTypeStatus::class)]]);
+        $rates->save($this->actor($request), $netType->net_type_id, $validated, allowSameStatus: false);
 
-        $this->applyStatusChange($netType, $status);
-
-        $message = match ($status) {
+        $message = match (NetTypeStatus::from($validated['status'])) {
             NetTypeStatus::Active => 'Net type reactivated.',
             NetTypeStatus::Inactive => 'Net type deactivated.',
             NetTypeStatus::Discontinued => 'Net type discontinued.',
@@ -94,45 +97,11 @@ class NetTypeController extends Controller
         return back(fallback: route('manager.net-types.index'));
     }
 
-    /**
-     * @param  Closure(): void  $write
-     */
-    private function saveWithUniqueName(Closure $write): void
+    private function actor(Request $request): User
     {
-        try {
-            DB::transaction($write);
-        } catch (UniqueConstraintViolationException $exception) {
-            if ($exception->index !== 'uq_net_types_name_ci') {
-                throw $exception;
-            }
+        $actor = $request->user();
+        abort_unless($actor instanceof User, 403);
 
-            throw ValidationException::withMessages([
-                'type_name' => 'A net type with this name already exists.',
-            ]);
-        }
-    }
-
-    /**
-     * @param  array<string, mixed>  $changes
-     */
-    private function applyStatusChange(NetType $netType, NetTypeStatus $status, array $changes = [], bool $allowSame = false): void
-    {
-        $allowedSources = $status->allowedSources();
-
-        if ($allowSame) {
-            $allowedSources[] = $status->value;
-        }
-
-        // Keep the lifecycle check and all submitted fields in the same write.
-        $updated = NetType::query()
-            ->whereKey($netType->net_type_id)
-            ->whereIn('status', $allowedSources)
-            ->update([...$changes, 'status' => $status->value]);
-
-        if ($updated === 0) {
-            throw ValidationException::withMessages([
-                'status' => 'This status change is unavailable. Close this dialog and refresh the catalog to see the current status.',
-            ]);
-        }
+        return $actor;
     }
 }

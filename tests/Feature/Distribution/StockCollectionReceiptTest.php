@@ -3,6 +3,7 @@
 use App\Distribution\CollectionWindow;
 use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
+use App\Manufacturing\NetTypeRates;
 use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\RecordWorkerProgress;
 use App\Manufacturing\StockHistory;
@@ -189,6 +190,9 @@ test('a different Driver collects and redelivers incomplete stock without reusin
     $supervisor->postJson(receiptEndpoint($f), routeTransferPayload($f, [$item => 'transferred']))->assertUnprocessable();
     $supervisor->postJson(receiptEndpoint($f), routeTransferPayload($f, [$unused => 'transferred'], 'Net was not delivered.'))->assertOk();
     $supervisor->postJson(receiptEndpoint($alternateJourney), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
+    app(NetTypeRates::class)->save($f['manager'], $f['net']->getKey(), [
+        'unit_mfg_price' => '150.00', 'expected_unit_mfg_price' => '120.50',
+    ]);
     $blocked();
     DB::table('iomdms.route_assignments')->whereIn('assign_id', [$f['journey'], $alternate['journey']])->update([
         'status' => 'completed', 'finished_at' => '2026-12-07T12:08:00+05:30',
@@ -229,6 +233,7 @@ test('a different Driver collects and redelivers incomplete stock without reusin
     $this->postJson($verify, ['confirmed' => true])->assertSuccessful();
     $this->assertDatabaseCount('iomdms.stock_items', 5);
     $this->assertDatabaseHas('iomdms.stock_items', ['item_id' => $item, 'status' => 'verified', 'applied_unit_price' => '31.25', 'monthly_earning_id' => null]);
+    $this->assertDatabaseHas('iomdms.stock_items', ['item_id' => $unused, 'applied_unit_price' => '31.25']);
 });
 
 test('new collection and Supervisor receipt actions are gated even with an otherwise valid journey', function () {

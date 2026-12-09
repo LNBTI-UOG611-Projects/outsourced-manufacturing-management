@@ -139,7 +139,7 @@ export default function WeeklyStockItems({
                                     {[
                                         'Net number',
                                         'Net Type',
-                                        'Applied rate',
+                                        'Applied rate (LKR)',
                                         'Status',
                                         'Progress',
                                     ].map((heading) => (

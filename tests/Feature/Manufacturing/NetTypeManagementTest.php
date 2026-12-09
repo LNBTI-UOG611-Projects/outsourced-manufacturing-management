@@ -106,6 +106,7 @@ test('managers can update their selected net type without a false duplicate matc
         ->patch(route('manager.net-types.update', $this->netType), [
             'type_name' => 'STANDARD Cargo Net',
             'unit_mfg_price' => '126.25',
+            'expected_unit_mfg_price' => '125.50',
         ])
         ->assertSessionHasNoErrors()
         ->assertRedirect(route('manager.net-types.index'));
@@ -118,7 +119,7 @@ test('managers can update their selected net type without a false duplicate matc
 test('name and price can be edited independently without overwriting the other field', function () {
     $endpoint = route('manager.net-types.update', $this->netType);
     $this->actingAs($this->manager)
-        ->patch($endpoint, ['unit_mfg_price' => '152.75'])
+        ->patch($endpoint, ['unit_mfg_price' => '152.75', 'expected_unit_mfg_price' => '125.50'])
         ->assertSessionHasNoErrors();
 
     expect($this->netType->refresh()->type_name)->toBe('Standard cargo net')
@@ -153,7 +154,7 @@ test('case-insensitive duplicates are rejected on creation and when renaming ano
         ->post(route('manager.net-types.store'), $duplicate)
         ->assertSessionHasErrors('type_name');
 
-    $this->patch(route('manager.net-types.update', $other), $duplicate)
+    $this->patch(route('manager.net-types.update', $other), $duplicate + ['expected_unit_mfg_price' => '200.00'])
         ->assertSessionHasErrors('type_name');
 
     expect(NetType::query()->count())->toBe(2)
@@ -169,7 +170,7 @@ test('create and update reject invalid fields without persisting changes', funct
         ->post(route('manager.net-types.store'), $input)
         ->assertSessionHasErrors($field);
 
-    $this->patch(route('manager.net-types.update', $this->netType), $input)
+    $this->patch(route('manager.net-types.update', $this->netType), $input + ['expected_unit_mfg_price' => '125.50'])
         ->assertSessionHasErrors($field);
 
     expect(NetType::query()->count())->toBe(1)
@@ -232,6 +233,7 @@ test('price and status changes leave allocations, stock item prices and qualific
         ->patch(route('manager.net-types.update', $this->netType), [
             'type_name' => 'Standard cargo net',
             'unit_mfg_price' => '150.00',
+            'expected_unit_mfg_price' => '125.50',
             'applied_unit_price' => '150.00',
         ])
         ->assertSessionHasNoErrors()
@@ -368,6 +370,7 @@ test('one edit can save the name, price and status together', function () {
             'type_name' => 'Revised cargo net',
             'unit_mfg_price' => '210.00',
             'status' => 'inactive',
+            'expected_unit_mfg_price' => '125.50',
         ])
         ->assertSessionHasNoErrors();
 
@@ -385,6 +388,7 @@ test('normal editing cannot bypass lifecycle transitions and permanent deletion 
             'type_name' => 'Historical cargo net',
             'unit_mfg_price' => '130.00',
             'status' => 'active',
+            'expected_unit_mfg_price' => '125.50',
         ])
         ->assertUnprocessable()
         ->assertJsonValidationErrors('status');

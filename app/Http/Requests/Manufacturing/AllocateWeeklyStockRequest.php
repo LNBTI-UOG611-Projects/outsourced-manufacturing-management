@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Manufacturing;
 
+use App\Manufacturing\PieceRate;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Models\Stock;
 use App\Models\User;
@@ -26,6 +27,8 @@ final class AllocateWeeklyStockRequest extends FormRequest
             'expected.week_start_date' => ['required', 'date_format:Y-m-d'],
             // The expected value may describe a pre-existing oversized Stock.
             'expected.planned_quantity' => ['required', 'integer:strict', 'min:1', 'max:2147483647'],
+            'expected_rates' => ['required', 'array', 'min:1', 'max:'.Stock::MAX_PLANNED_QUANTITY],
+            'expected_rates.*' => ['required', 'string', 'regex:'.PieceRate::PATTERN],
             ...self::lineRules(),
         ];
     }
@@ -46,8 +49,8 @@ final class AllocateWeeklyStockRequest extends FormRequest
     {
         return [function (Validator $validator): void {
             $body = $this->isJson() ? $this->json()->all() : $this->request->all();
-            if (array_diff(array_keys($body), ['expected', 'lines']) !== []) {
-                $validator->errors()->add('payload', 'Submit only the expected Stock header and allocation lines.');
+            if (array_diff(array_keys($body), ['expected', 'lines', 'expected_rates']) !== []) {
+                $validator->errors()->add('payload', 'Submit only the expected Stock header, allocation lines and displayed rates.');
             }
         }];
     }

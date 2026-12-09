@@ -58,10 +58,24 @@ function stockItemRow(array $fixture, string $number): array
 
 function stockItemGenerate(array $fixture, ?array $lines = null, ?array $expected = null): void
 {
+    $lines ??= [['net_type_id' => $fixture['net']->getKey(), 'quantity' => 3]];
     app(GenerateStockItems::class)->generate(
         $fixture['supervisor'], $fixture['stock']->getKey(), $expected ?? stockItemExpected($fixture['stock']),
-        $lines ?? [['net_type_id' => $fixture['net']->getKey(), 'quantity' => 3]],
+        $lines, stockItemExpectedRates($lines),
     );
+}
+
+function stockItemExpectedRates(array $lines): array
+{
+    $rates = [];
+    foreach ($lines as $line) {
+        $id = $line['net_type_id'] ?? null;
+        if (is_string($id) && Str::isUuid($id)) {
+            $rates[strtolower($id)] = NetType::query()->find(strtolower($id))?->unit_mfg_price ?? '0.00';
+        }
+    }
+
+    return $rates;
 }
 
 function stockItemQualify(string $workerId, string $netTypeId, int $capacity = Stock::MAX_PLANNED_QUANTITY): void

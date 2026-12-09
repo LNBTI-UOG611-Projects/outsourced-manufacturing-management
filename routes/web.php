@@ -39,6 +39,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('role:'.UserRole::Manager->value)->prefix('manager/net-types')->name('manager.net-types.')->group(function () {
         Route::get('/', [NetTypeController::class, 'index'])->name('index');
         Route::post('/', [NetTypeController::class, 'store'])->name('store');
+        Route::get('{netType}/rate-history', [NetTypeController::class, 'history'])->whereUuid('netType')->name('rate-history');
         Route::patch('{netType}', [NetTypeController::class, 'update'])->whereUuid('netType')->name('update');
         Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
     });

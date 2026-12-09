@@ -34,7 +34,7 @@ try {
     }
     $outcome = match ($payload['operation']) {
         'allocate' => allocateWithApplication($payload),
-        'edit', 'cancel', 'price', 'deactivation' => sendApplicationRequest($app->make(HttpKernel::class), $payload),
+        'edit', 'cancel', 'price', 'price_other', 'deactivation' => sendApplicationRequest($app->make(HttpKernel::class), $payload),
         'remove', 'reduce', 'unavailable', 'approve' => mutateAsWorkforceParticipant($payload),
     };
     echo 'outcome:'.json_encode($outcome, JSON_THROW_ON_ERROR).PHP_EOL;
@@ -57,6 +57,7 @@ function allocateWithApplication(array $payload): array
         app(GenerateStockItems::class)->generate(
             User::findOrFail($payload['supervisor']), $payload['stock'], $payload['expected'],
             [['net_type_id' => $payload['net'], 'quantity' => 3]],
+            [$payload['net'] => $payload['estimate']],
         );
 
         return ['status' => 201, 'errors' => []];
@@ -73,7 +74,7 @@ function sendApplicationRequest(HttpKernel $kernel, array $payload): array
     [$method, $url, $input, $userId] = match ($operation) {
         'edit' => ['PATCH', $header, [...$payload['expected'], 'planned_quantity' => 4], $payload['supervisor']],
         'cancel' => ['POST', $header.'/cancel', [], $payload['supervisor']],
-        'price' => ['PATCH', $catalog, ['type_name' => $payload['net_name'], 'unit_mfg_price' => '99.95'], $payload['manager']],
+        'price', 'price_other' => ['PATCH', $catalog, ['unit_mfg_price' => $operation === 'price' ? '99.95' : '110.00', 'expected_unit_mfg_price' => $payload['estimate']], $payload['manager']],
         'deactivation' => ['PATCH', $catalog.'/status', ['status' => 'inactive'], $payload['manager']],
     };
     Auth::guard('web')->setUser(User::findOrFail($userId));

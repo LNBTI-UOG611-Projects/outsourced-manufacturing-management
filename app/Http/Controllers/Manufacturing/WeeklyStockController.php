@@ -85,7 +85,7 @@ class WeeklyStockController extends Controller
         $itemsUrl = route('supervisor.weekly-stock.items', ['stockId' => $stockId, ...$return]);
 
         try {
-            $writer->generate($supervisor, $stockId, $data['expected'], $data['lines']);
+            $writer->generate($supervisor, $stockId, $data['expected'], $data['lines'], $data['expected_rates']);
         } catch (ValidationException $exception) {
             $errors = $exception->errors();
             if (isset($errors['already_allocated'])) {
@@ -93,6 +93,9 @@ class WeeklyStockController extends Controller
             }
             if (isset($errors['stale_stock'])) {
                 return response()->json(['status' => 'stale_stock', 'errors' => $errors], 409);
+            }
+            if (isset($errors['stale_rates'])) {
+                return response()->json(['status' => 'stale_rates', 'errors' => $errors], 409);
             }
             throw $exception;
         } catch (StockItemNumberUnavailable|QueryException $exception) {

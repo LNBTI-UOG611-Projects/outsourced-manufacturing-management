@@ -49,7 +49,8 @@ test('a name taken after validation returns a name error and rolls back the fail
         : route('manager.net-types.update', $original);
 
     $this->actingAs($manager)
-        ->json($method, $endpoint, ['type_name' => 'Taken Net', 'unit_mfg_price' => '250.00', ...$changes])
+        ->json($method, $endpoint, ['type_name' => 'Taken Net', 'unit_mfg_price' => '250.00', ...$changes]
+            + ($method === 'PATCH' ? ['expected_unit_mfg_price' => '125.50'] : []))
         ->assertUnprocessable()
         ->assertJsonPath('errors.type_name.0', 'A net type with this name already exists.');
 

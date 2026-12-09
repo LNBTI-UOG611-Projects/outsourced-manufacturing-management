@@ -198,6 +198,12 @@ export default function AllocateStockItems({
                         planned_quantity: stock.planned_quantity,
                     },
                     lines: fullLines,
+                    expected_rates: Object.fromEntries(
+                        fullLines.map(({ net_type_id }) => [
+                            net_type_id,
+                            typeById.get(net_type_id)?.unit_mfg_price,
+                        ]),
+                    ),
                 },
             );
             if (
@@ -229,6 +235,16 @@ export default function AllocateStockItems({
                 setFeedback({
                     message:
                         'The Weekly Stock header changed. Refresh to use its current worker, week and planned quantity.',
+                    refresh: true,
+                });
+            } else if (
+                response.status === 409 &&
+                data?.status === 'stale_rates'
+            ) {
+                setFeedback({
+                    message:
+                        data.errors?.stale_rates?.[0] ??
+                        'Manufacturing rates changed. Refresh and review the updated estimate.',
                     refresh: true,
                 });
             } else if (response.status === 422 && data?.errors) {
@@ -438,6 +454,9 @@ export default function AllocateStockItems({
                                         ] ?? []),
                                         ...(errors[`lines.${index}.quantity`] ??
                                             []),
+                                        ...(errors[
+                                            `expected_rates.${line.netTypeId}`
+                                        ] ?? []),
                                         ...(errors[
                                             `qualification.${line.netTypeId}`
                                         ] ?? []),

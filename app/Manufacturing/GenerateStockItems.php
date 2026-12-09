@@ -12,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 
@@ -27,17 +28,29 @@ final class GenerateStockItems
     /**
      * @param  array{outside_worker_id: string, week_start_date: string, planned_quantity: int}  $expected
      * @param  array<array-key, mixed>  $lines  Submitted line values to validate.
+     * @param  array<array-key, mixed>  $expectedRates  Displayed decimal rates keyed by Net Type UUID.
      */
-    public function generate(User $supervisor, string $stockId, array $expected, array $lines): void
+    public function generate(User $supervisor, string $stockId, array $expected, array $lines, array $expectedRates): void
     {
         abort_unless($this->workforce->activeAllocationSupervisor($supervisor->user_id), 403);
 
         $quantities = $this->validator->quantities($lines);
+        $rates = [];
+        foreach ($expectedRates as $id => $value) {
+            $rate = is_string($value) ? PieceRate::normalize($value) : null;
+            if (! is_string($id) || ! Str::isUuid($id) || $rate === null || isset($rates[strtolower($id)])) {
+                throw ValidationException::withMessages(['expected_rates' => 'Each selected Net Type requires its displayed rate.']);
+            }
+            $rates[strtolower($id)] = $rate;
+        }
+        if (array_diff_key($quantities, $rates) !== [] || array_diff_key($rates, $quantities) !== []) {
+            throw ValidationException::withMessages(['expected_rates' => 'Each selected Net Type requires its displayed rate.']);
+        }
         $total = array_sum($quantities);
         $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
 
         try {
-            DB::transaction(function (Connection $connection) use ($supervisor, $stockId, $expected, $quantities, $total, $today): void {
+            DB::transaction(function (Connection $connection) use ($supervisor, $stockId, $expected, $quantities, $rates, $total, $today): void {
                 if ($connection->transactionLevel() === 1) {
                     $connection->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                 } elseif ($connection->scalar('SHOW transaction_isolation') !== 'read committed') {
@@ -77,6 +90,11 @@ final class GenerateStockItems
                     ->orderBy('net_type_id')->sharedLock()->get()->keyBy('net_type_id');
                 if ($netTypes->count() !== count($quantities) || $netTypes->contains(fn (NetType $type): bool => $type->status !== NetTypeStatus::Active)) {
                     throw ValidationException::withMessages(['lines' => 'All selected Net Types must exist and be Active.']);
+                }
+                if ($netTypes->contains(fn (NetType $type): bool => $type->unit_mfg_price !== $rates[$type->net_type_id])) {
+                    throw ValidationException::withMessages([
+                        'stale_rates' => 'One or more manufacturing rates have changed since you opened this allocation. Refresh and review the updated estimate before confirming.',
+                    ]);
                 }
 
                 $this->validator->enforce($stock, $quantities);

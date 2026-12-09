@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Manufacturing;
 
+use App\Manufacturing\PieceRate;
 use App\Models\NetType;
 use App\NetTypeStatus;
 use Closure;
@@ -49,9 +50,12 @@ class SaveNetTypeRequest extends FormRequest
                         $fail('Price cannot be negative.');
                     }
                 },
-                'regex:/\A(?:0*[0-9]{1,10}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})\z/',
+                'regex:'.PieceRate::PATTERN,
             ],
-            ...($updating ? ['status' => ['sometimes', 'required', 'string', Rule::enum(NetTypeStatus::class)]] : []),
+            ...($updating ? [
+                'status' => ['sometimes', 'required', 'string', Rule::enum(NetTypeStatus::class)],
+                'expected_unit_mfg_price' => ['required_with:unit_mfg_price', 'filled', 'regex:'.PieceRate::PATTERN],
+            ] : []),
         ];
     }
 

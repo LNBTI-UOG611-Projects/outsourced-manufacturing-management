@@ -18,6 +18,7 @@ function routeAllocationBody(array $fixture, int $quantity = 3): array
     return [
         'expected' => stockItemExpected($fixture['stock']),
         'lines' => [['net_type_id' => $fixture['net']->getKey(), 'quantity' => $quantity]],
+        'expected_rates' => [$fixture['net']->getKey() => $fixture['net']->unit_mfg_price],
     ];
 }
 
@@ -91,6 +92,7 @@ test('the registered action creates single or multiple types and returns the ori
     $data = routeAllocationBody($fixture, $multi ? 2 : 3);
     if ($multi) {
         $data['lines'][] = ['net_type_id' => $other->getKey(), 'quantity' => 1];
+        $data['expected_rates'][$other->getKey()] = $other->unit_mfg_price;
     }
     $context = ['outside_worker_id' => $fixture['worker']->user_id, 'week_start_date' => '2026-12-07', 'return_page' => 2];
     $url = route('supervisor.weekly-stock.allocation.store', ['stockId' => $stock->getKey(), ...$context]);
