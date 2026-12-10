@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DistributionSpikeController;
+use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Controllers\VehicleRegistryController;
 use App\Http\Middleware\AllowDistributionSpike;
@@ -55,6 +56,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/vehicles')->name('supervisor.vehicles.')->group(function () {
         Route::get('/', [VehicleRegistryController::class, 'index'])->name('index');
         Route::patch('{vehicle}/availability', [VehicleRegistryController::class, 'updateAvailability'])->whereUuid('vehicle')->name('availability.update');
+    });
+    Route::get('manager/routes', [RouteRegistryController::class, 'index'])
+        ->middleware('role:'.UserRole::Manager->value)->name('manager.routes.index');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/routes')->name('supervisor.routes.')->group(function () {
+        Route::get('/', [RouteRegistryController::class, 'index'])->name('index');
+        Route::post('/', [RouteRegistryController::class, 'store'])->name('store');
+        Route::patch('{route}', [RouteRegistryController::class, 'update'])->whereUuid('route')->name('update');
     });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');

@@ -16,6 +16,7 @@ import {
     Wrench,
 } from 'lucide-react';
 import { dashboard } from '@/routes/supervisor';
+import { index as routes } from '@/routes/supervisor/routes';
 import { index as vehicles } from '@/routes/supervisor/vehicles';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
@@ -42,7 +43,7 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
     {
         label: 'Distribution',
         items: [
-            { title: 'Routes & Stops', icon: Route },
+            { title: 'Routes & Stops', href: routes.url(), icon: Route },
             { title: 'Vehicles & Drivers', href: vehicles.url(), icon: Truck },
             { title: 'Route Assignments', icon: CalendarDays },
             { title: 'Live GPS Tracking', icon: MapPinned },
