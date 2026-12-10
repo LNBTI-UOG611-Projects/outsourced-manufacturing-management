@@ -13,9 +13,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { index as managerIndex } from '@/routes/manager/routes';
+import {
+    index as managerIndex,
+    stops as managerStops,
+} from '@/routes/manager/routes';
 import {
     index as supervisorIndex,
+    stops as supervisorStops,
     store,
     update,
 } from '@/routes/supervisor/routes';
@@ -24,6 +28,7 @@ type Status = 'proposed' | 'approved' | 'rejected';
 type Zone = { zone_id: string; zone_name: string };
 type RouteRow = Zone & {
     route_id: string;
+    has_journey: boolean;
     route_name: string;
     status: Status;
     version?: string;
@@ -258,11 +263,9 @@ export default function RouteRegistry({
                             <th scope="col" className="px-4 py-3">
                                 Status
                             </th>
-                            {supervisor && (
-                                <th scope="col" className="px-4 py-3">
-                                    Actions
-                                </th>
-                            )}
+                            <th scope="col" className="px-4 py-3">
+                                Actions
+                            </th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-ash-200">
@@ -284,27 +287,50 @@ export default function RouteRegistry({
                                         {statuses[route.status]}
                                     </span>
                                 </td>
-                                {supervisor && (
-                                    <td className="px-4 py-3">
-                                        {route.status === 'proposed' && (
-                                            <Button
-                                                variant="outline"
-                                                className={outline}
-                                                size="sm"
-                                                aria-label={`Rename ${route.route_name}`}
-                                                onClick={() => setDialog(route)}
+                                <td className="px-4 py-3">
+                                    <div className="flex flex-wrap justify-center gap-2">
+                                        <Button
+                                            variant="outline"
+                                            className={outline}
+                                            size="sm"
+                                            asChild
+                                        >
+                                            <Link
+                                                href={(supervisor
+                                                    ? supervisorStops
+                                                    : managerStops)(
+                                                    route.route_id,
+                                                )}
                                             >
-                                                Rename
-                                            </Button>
-                                        )}
-                                    </td>
-                                )}
+                                                {supervisor &&
+                                                route.status === 'proposed' &&
+                                                !route.has_journey
+                                                    ? 'Manage stops'
+                                                    : 'View stops'}
+                                            </Link>
+                                        </Button>
+                                        {supervisor &&
+                                            route.status === 'proposed' && (
+                                                <Button
+                                                    variant="outline"
+                                                    className={outline}
+                                                    size="sm"
+                                                    aria-label={`Rename ${route.route_name}`}
+                                                    onClick={() =>
+                                                        setDialog(route)
+                                                    }
+                                                >
+                                                    Rename
+                                                </Button>
+                                            )}
+                                    </div>
+                                </td>
                             </tr>
                         ))}
                         {!routes.data.length && (
                             <tr>
                                 <td
-                                    colSpan={supervisor ? 4 : 3}
+                                    colSpan={4}
                                     className="px-4 py-10 text-ash-500"
                                 >
                                     {supervisor && !zones.length

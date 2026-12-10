@@ -59,10 +59,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     });
     Route::get('manager/routes', [RouteRegistryController::class, 'index'])
         ->middleware('role:'.UserRole::Manager->value)->name('manager.routes.index');
+    Route::get('manager/routes/{route}/stops', [RouteRegistryController::class, 'stops'])
+        ->middleware('role:'.UserRole::Manager->value)->whereUuid('route')->name('manager.routes.stops');
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/routes')->name('supervisor.routes.')->group(function () {
         Route::get('/', [RouteRegistryController::class, 'index'])->name('index');
         Route::post('/', [RouteRegistryController::class, 'store'])->name('store');
         Route::patch('{route}', [RouteRegistryController::class, 'update'])->whereUuid('route')->name('update');
+        Route::get('{route}/stops', [RouteRegistryController::class, 'stops'])->whereUuid('route')->name('stops');
+        Route::put('{route}/stops', [RouteRegistryController::class, 'updateStops'])->whereUuid('route')->name('update-stops');
     });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');

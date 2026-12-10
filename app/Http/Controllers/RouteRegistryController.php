@@ -32,6 +32,7 @@ class RouteRegistryController extends Controller
         $routes = DB::table('iomdms.routes as r')
             ->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
             ->select('r.route_id', 'r.route_name', 'r.zone_id', 'z.zone_name', 'r.status')
+            ->selectRaw('exists (select 1 from iomdms.route_assignments a where a.route_id = r.route_id) as has_journey')
             ->when($supervisor, fn (Builder $query) => $query->selectRaw('r.xmin::text as version'))
             ->when($scope !== null, fn (Builder $query) => $query->whereIn('r.zone_id', $scope))
             ->when($filters['zone_id'] !== '', fn (Builder $query) => $query->where('r.zone_id', $filters['zone_id']))
@@ -107,13 +108,140 @@ class RouteRegistryController extends Controller
         return back();
     }
 
+    public function stops(Request $request, string $route): Response
+    {
+        $actor = $request->user();
+        $supervisor = $actor->supportedRole() === UserRole::Supervisor;
+        $current = DB::table('iomdms.routes as r')->join('iomdms.zones as z', 'r.zone_id', '=', 'z.zone_id')
+            ->where('r.route_id', $route)
+            ->when($supervisor, fn (Builder $query) => $query->whereIn('r.zone_id', $this->assignments($actor)->select('zone_id')))
+            ->select('r.route_id', 'r.route_name', 'r.zone_id', 'r.status', 'z.zone_name')
+            ->selectRaw('r.xmin::text as version')->first();
+        abort_if($current === null, 404);
+
+        $reason = match (true) {
+            ! $supervisor => 'Manager access is read-only.',
+            $current->status !== 'proposed' => 'Only proposed routes can be edited.',
+            $this->hasJourney($route) => 'This route has a journey assignment. Its stop list is read-only.',
+            default => null,
+        };
+        $stops = $this->workerRecords()->join('iomdms.route_stops as stop', 'stop.outside_worker_id', '=', 'w.user_id')
+            ->where('stop.route_id', $route)->orderBy('stop.stop_sequence')->orderBy('stop.stop_id')
+            ->select('w.user_id', 'u.name', 'w.address', 'w.latitude', 'w.longitude', 'stop.stop_sequence')
+            ->selectRaw("(w.zone_id = ? and u.role = ? and u.account_status = 'active' and s.status = 'active') as eligible", [$current->zone_id, UserRole::Worker->value])
+            ->get();
+        $workers = $reason === null ? $this->eligibleWorkers($current->zone_id)
+            ->whereNotIn('w.user_id', $stops->pluck('user_id'))
+            ->orderBy('u.name')->orderBy('w.user_id')->get(['w.user_id', 'u.name', 'w.address', 'w.latitude', 'w.longitude']) : [];
+
+        return Inertia::render($supervisor ? 'supervisor/route-stops' : 'manager/route-stops', [
+            'route' => $current, 'stops' => $stops, 'workers' => $workers, 'readOnlyReason' => $reason,
+        ]);
+    }
+
+    public function updateStops(Request $request, string $route): RedirectResponse
+    {
+        $input = $request->input('workers');
+        if (is_array($input)) {
+            $request->merge(['workers' => array_map(fn ($id) => is_string($id) ? strtolower($id) : $id, $input)]);
+        }
+        $data = $this->validateFields($request, [
+            'workers' => ['present', 'array', 'list'],
+            'workers.*' => ['required', 'uuid', 'distinct:strict'],
+            'version' => ['required', 'string', 'regex:/^[0-9]+$/D', 'max:10'],
+        ]);
+
+        $changed = $this->write($request, function (User $actor) use ($route, $data): bool {
+            $zone = DB::table('iomdms.routes')->where('route_id', $route)->value('zone_id');
+            abort_unless(is_string($zone) && $this->lockAssignment($actor, $zone), 404);
+            $current = DB::table('iomdms.routes')->where('route_id', $route)->where('zone_id', $zone)
+                ->select('status', 'generated_at', 'optimization_status', 'estimated_duration_min')
+                ->selectRaw('xmin::text as version')->lockForUpdate()->first();
+            abort_if($current === null, 404);
+            if ($current->status !== 'proposed' || $this->hasJourney($route)) {
+                throw ValidationException::withMessages(['workers' => 'Only proposed routes without a journey assignment can be edited.']);
+            }
+            if ($current->version !== $data['version']) {
+                throw ValidationException::withMessages(['version' => 'This route changed. Reload the stop list before saving again.']);
+            }
+            $query = DB::table('iomdms.route_stops')->where('route_id', $route);
+            $before = (clone $query)->orderBy('stop_sequence')->orderBy('stop_id')
+                ->get(['stop_id', 'outside_worker_id', 'stop_sequence']);
+            if ($before->pluck('outside_worker_id')->all() === $data['workers']) {
+                return false;
+            }
+            $existing = $before->keyBy('outside_worker_id');
+            $additions = array_diff($data['workers'], $existing->keys()->all());
+            sort($additions, SORT_STRING);
+            foreach ($additions as $worker) {
+                $subtype = DB::table('iomdms.outside_workers')->where('user_id', $worker)
+                    ->lock('FOR NO KEY UPDATE')->first(['zone_id']);
+                if ($subtype?->zone_id !== $zone || $this->eligibleWorkers($zone)->where('w.user_id', $worker)
+                    ->lock('FOR SHARE OF s, u')->first(['w.user_id']) === null) {
+                    throw ValidationException::withMessages(['workers' => 'New stops require an active Outside Worker in this zone. Reload the available workers and try again.']);
+                }
+            }
+            (clone $query)->whereNotIn('outside_worker_id', $data['workers'])->delete();
+            (clone $query)->update(['stop_sequence' => null]);
+            $after = [];
+            foreach ($data['workers'] as $index => $worker) {
+                $id = $existing->get($worker)?->stop_id;
+                if ($id === null) {
+                    $id = (string) Str::uuid();
+                    DB::table('iomdms.route_stops')->insert([
+                        'route_id' => $route, 'stop_id' => $id, 'outside_worker_id' => $worker, 'stop_sequence' => $index + 1,
+                    ]);
+                } else {
+                    (clone $query)->where('stop_id', $id)->update(['stop_sequence' => $index + 1]);
+                }
+                $after[] = ['stop_id' => $id, 'outside_worker_id' => $worker, 'stop_sequence' => $index + 1];
+            }
+            $metadata = ['generated_at' => null, 'optimization_status' => null, 'estimated_duration_min' => null];
+            DB::table('iomdms.routes')->where('route_id', $route)->update($metadata);
+            $this->audit($actor, $route, 'route.stops_updated', [
+                'zone_id' => $zone, 'stops' => $before->all(), 'optimization' => array_intersect_key((array) $current, $metadata),
+            ], ['zone_id' => $zone, 'stops' => $after, 'optimization' => $metadata]);
+
+            return true;
+        });
+        Inertia::flash('toast', ['type' => 'success', 'message' => $changed ? 'Stops saved.' : 'No stop changes.']);
+
+        return back();
+    }
+
+    private function hasJourney(string $route): bool
+    {
+        return DB::table('iomdms.route_assignments')->where('route_id', $route)->exists();
+    }
+
+    private function workerRecords(): Builder
+    {
+        return DB::table('iomdms.outside_workers as w')
+            ->join('iomdms.company_staff as s', 's.user_id', '=', 'w.user_id')
+            ->join('iomdms.system_users as u', 'u.user_id', '=', 'w.user_id');
+    }
+
+    private function eligibleWorkers(string $zone): Builder
+    {
+        return $this->workerRecords()->where('w.zone_id', $zone)->where('u.role', UserRole::Worker->value)
+            ->where('u.account_status', 'active')->where('s.status', 'active');
+    }
+
     /**
      * @param  array<string, list<string>>  $fields
      * @return array<string, mixed>
      */
     private function validated(Request $request, array $fields): array
     {
-        $rules = ['route_name' => ['required', 'string', 'max:180'], ...$fields];
+        return $this->validateFields($request, ['route_name' => ['required', 'string', 'max:180'], ...$fields]);
+    }
+
+    /**
+     * @param  array<string, list<string>>  $rules
+     * @return array<string, mixed>
+     */
+    private function validateFields(Request $request, array $rules): array
+    {
         $unsupported = array_diff_key($request->except('_method', '_token'), $rules);
         if ($unsupported !== []) {
             throw ValidationException::withMessages(array_fill_keys(array_keys($unsupported), 'This field is not accepted for this action.'));
@@ -157,8 +285,8 @@ class RouteRegistryController extends Controller
     }
 
     /**
-     * @param  array<string, string>|null  $before
-     * @param  array<string, string>  $after
+     * @param  array<string, mixed>|null  $before
+     * @param  array<string, mixed>  $after
      */
     private function audit(User $actor, string $route, string $action, ?array $before, array $after): void
     {
