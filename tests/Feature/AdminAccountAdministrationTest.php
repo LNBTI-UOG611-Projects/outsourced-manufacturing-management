@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -167,7 +168,7 @@ test('email conflict on edit and audit failure cannot persist an account', funct
     ])->assertSessionHasErrors('email');
     expect($account->fresh()->email)->toBe('first@example.test');
 
-    DB::statement('ALTER TABLE iomdms.audit_logs RENAME TO audit_logs_unavailable');
+    DB::statement("ALTER TABLE iomdms.audit_logs ADD CHECK (action <> 'account.created') NOT VALID");
     $this->withoutExceptionHandling();
     $failed = false;
     try {
@@ -181,4 +182,36 @@ test('email conflict on edit and audit failure cannot persist an account', funct
     }
     expect($failed)->toBeTrue()
         ->and(User::query()->where('email', 'rollback@example.test')->exists())->toBeFalse();
+});
+
+test('locked Admin identity edit rejects an admitted session revoked before the write', function (string $event) {
+    $actor = User::factory()->create(['role' => 'admin']);
+    $target = User::factory()->create();
+    $this->actingAs($actor)->withoutMiddleware(EnforceActiveAccountSession::class);
+
+    if ($event === 'reactivation') {
+        DB::table('iomdms.audit_logs')->insert([
+            'action' => 'account.deactivated', 'entity_type' => 'system_users', 'entity_id' => $actor->getKey(),
+        ]);
+    } else {
+        $actor->forceFill(['password_hash' => 'changed-test-password'])->saveOrFail();
+    }
+
+    $this->putJson(route('admin.accounts.update', $target), ['name' => 'Blocked edit', 'email' => $target->email])
+        ->assertForbidden();
+    expect($target->fresh()->name)->toBe($target->name);
+    $this->assertDatabaseMissing('iomdms.audit_logs', ['action' => 'account.updated', 'entity_id' => $target->getKey()]);
+})->with(['reactivation', 'password change']);
+
+test('setup resend from an admitted but revoked Admin session cannot issue credentials', function () {
+    Notification::fake();
+    $actor = User::factory()->create(['role' => 'admin']);
+    $target = User::factory()->unverified()->create();
+    $this->actingAs($actor)->withoutMiddleware(EnforceActiveAccountSession::class);
+
+    $actor->forceFill(['password_hash' => 'replacement-test-password'])->saveOrFail();
+
+    $this->postJson(route('admin.accounts.setup-link', $target))->assertForbidden();
+    $this->assertDatabaseMissing('password_reset_tokens', ['email' => $target->email]);
+    Notification::assertNothingSent();
 });

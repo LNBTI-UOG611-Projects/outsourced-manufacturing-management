@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\LockAdministratorForAccountWrite;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\UserRole;
@@ -9,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -36,11 +38,8 @@ class AccountLifecycleController extends Controller
             throw ValidationException::withMessages(['reason' => 'Provide a meaningful reason of at least 10 characters.']);
         }
 
-        DB::transaction(function () use ($actor, $account, $validated, $reason): void {
-            // Serialize Admin status changes before checking the last active Admin.
-            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
-            $currentActor = User::query()->whereKey($actor->getKey())->lockForUpdate()->first();
-            abort_unless($currentActor instanceof User && $currentActor->supportedRole() === UserRole::Admin && $currentActor->account_status === 'active' && $currentActor->hasVerifiedEmail(), 403);
+        DB::transaction(function () use ($request, $actor, $account, $validated, $reason): void {
+            LockAdministratorForAccountWrite::authorize($request, $actor);
             $target = User::query()->whereKey($account->getKey())->lockForUpdate()->firstOrFail();
             if ($target->account_status !== $validated['expected_status'] || $target->account_status === $validated['target_status']) {
                 throw ValidationException::withMessages(['target_status' => 'Account status changed. Refresh the list and try again.']);
@@ -58,6 +57,7 @@ class AccountLifecycleController extends Controller
             $oldStatus = $target->account_status;
             $target->account_status = $validated['target_status'];
             if ($target->account_status === 'deactivated') {
+                Password::broker()->deleteToken($target);
                 $target->remember_token = Str::random(60);
             }
             $target->saveOrFail();

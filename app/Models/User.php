@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 
 /**
@@ -53,12 +54,28 @@ class User extends Authenticatable implements MustVerifyEmail
 
     public function sessionFingerprint(): string
     {
-        return hash('sha256', $this->user_id.':'.($this->remember_token ?? ''));
+        $deactivations = DB::table('iomdms.audit_logs')
+            ->where('entity_type', 'system_users')
+            ->where('entity_id', $this->user_id)
+            ->where('action', 'account.deactivated')
+            ->count();
+
+        return hash('sha256', $this->user_id.':'.$this->password_hash.':'.$deactivations);
     }
 
     public function getAuthPasswordName(): string
     {
         return 'password_hash';
+    }
+
+    public function twoFactorChallengeFingerprint(): string
+    {
+        return hash('sha256', json_encode([
+            $this->sessionFingerprint(),
+            $this->two_factor_secret,
+            $this->two_factor_confirmed_at?->format('c'),
+            $this->two_factor_recovery_codes,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /**

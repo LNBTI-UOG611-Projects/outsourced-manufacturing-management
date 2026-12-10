@@ -61,6 +61,18 @@ test('email can be verified', function () {
     $response->assertRedirect(route('dashboard', absolute: false).'?verified=1');
 });
 
+test('verification uses the current address instead of a previously loaded identity', function () {
+    $user = User::factory()->unverified()->create();
+    $url = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
+        'id' => $user->getKey(), 'hash' => sha1($user->email),
+    ]);
+    $this->actingAs($user);
+    User::query()->whereKey($user->getKey())->update(['email' => 'changed-verification@example.test']);
+
+    $this->get($url)->assertForbidden();
+    expect($user->fresh()->hasVerifiedEmail())->toBeFalse();
+});
+
 test('email is not verified with invalid hash', function () {
     $user = User::factory()->unverified()->create();
 

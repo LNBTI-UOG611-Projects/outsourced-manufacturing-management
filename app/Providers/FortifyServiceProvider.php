@@ -3,9 +3,11 @@
 namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -50,19 +52,28 @@ class FortifyServiceProvider extends ServiceProvider
     private function configureAuthentication(): void
     {
         Fortify::authenticateUsing(function (Request $request): ?User {
+            $request->session()->forget(EnforceActiveAccountSession::FIRST_FACTOR_KEY);
             $email = trim((string) $request->input(Fortify::username()));
             $password = (string) $request->input('password');
 
-            $user = User::query()
-                ->whereRaw('LOWER(email) = LOWER(?)', [$email])
-                ->where('account_status', 'active')
-                ->first();
+            return DB::transaction(function () use ($request, $email, $password): ?User {
+                $user = User::query()
+                    ->whereRaw('LOWER(email) = LOWER(?)', [$email])
+                    ->where('account_status', 'active')
+                    ->lockForUpdate()
+                    ->first();
 
-            if ($user === null || ! Hash::check($password, $user->getAuthPassword())) {
-                return null;
-            }
+                if ($user === null || ! Hash::check($password, $user->getAuthPassword())) {
+                    return null;
+                }
 
-            return $user;
+                if (filled($user->two_factor_secret)) {
+                    $request->session()->put(EnforceActiveAccountSession::CHALLENGE_KEY, $user->twoFactorChallengeFingerprint());
+                }
+                $request->session()->put(EnforceActiveAccountSession::FIRST_FACTOR_KEY, $user->sessionFingerprint());
+
+                return $user;
+            });
         });
     }
 

@@ -6,6 +6,7 @@ use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -29,9 +30,25 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         Event::listen(Login::class, function (Login $event): void {
-            if ($event->user instanceof User) {
-                session()->put(EnforceActiveAccountSession::FINGERPRINT_KEY, $event->user->sessionFingerprint());
+            $user = $event->user;
+            if (! $user instanceof User || $event->guard !== 'web') {
+                return;
             }
+
+            $fingerprint = session()->pull(EnforceActiveAccountSession::FIRST_FACTOR_KEY);
+            if (Auth::guard('web')->viaRemember()) {
+                $fingerprint = DB::transaction(function () use ($user): ?string {
+                    $current = User::query()->whereKey($user->getKey())->lockForUpdate()->first();
+                    if ($current === null || $current->account_status !== 'active'
+                        || $current->getRememberToken() !== $user->getRememberToken()) {
+                        return null;
+                    }
+
+                    return $current->sessionFingerprint();
+                });
+            }
+
+            session()->put(EnforceActiveAccountSession::FINGERPRINT_KEY, $fingerprint);
         });
     }
 

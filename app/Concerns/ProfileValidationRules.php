@@ -4,15 +4,13 @@ namespace App\Concerns;
 
 use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Unique;
 
 trait ProfileValidationRules
 {
     /**
      * Get the validation rules used to validate user profiles.
      *
-     * @return array<string, array<int, Unique|ValidationRule|array<mixed>|string>>
+     * @return array<string, array<int, callable|ValidationRule|string>>
      */
     protected function profileRules(?User $user = null): array
     {
@@ -25,17 +23,17 @@ trait ProfileValidationRules
     /**
      * Get the validation rules used to validate user names.
      *
-     * @return array<int, Unique|ValidationRule|array<mixed>|string>
+     * @return array<int, ValidationRule|string>
      */
     protected function nameRules(): array
     {
-        return ['required', 'string', 'max:255'];
+        return ['required', 'string', 'max:160'];
     }
 
     /**
      * Get the validation rules used to validate user emails.
      *
-     * @return array<int, Unique|ValidationRule|array<mixed>|string>
+     * @return array<int, callable|ValidationRule|string>
      */
     protected function emailRules(?User $user = null): array
     {
@@ -43,10 +41,19 @@ trait ProfileValidationRules
             'required',
             'string',
             'email',
-            'max:255',
-            $user === null
-                ? Rule::unique(User::class)
-                : Rule::unique(User::class)->ignore($user),
+            'max:254',
+            function (string $attribute, mixed $value, \Closure $fail) use ($user): void {
+                if (! is_string($value)) {
+                    return;
+                }
+
+                $exists = User::query()->whereRaw('LOWER(email) = LOWER(?)', [$value])
+                    ->when($user, fn ($query) => $query->whereKeyNot($user->getKey()))
+                    ->exists();
+                if ($exists) {
+                    $fail('This email address is already in use.');
+                }
+            },
         ];
     }
 }

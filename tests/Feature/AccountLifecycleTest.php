@@ -4,6 +4,7 @@ use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Password;
 
 function lifecyclePayload(string $expected = 'active', string $target = 'deactivated'): array
 {
@@ -65,6 +66,18 @@ test('self-deactivation and stale repeated requests are rejected', function () {
     $this->put(route('admin.accounts.status', $otherAdmin), lifecyclePayload())->assertSessionHasNoErrors();
     $this->put(route('admin.accounts.status', $otherAdmin), lifecyclePayload())->assertSessionHasErrors('target_status');
     expect(DB::table('iomdms.audit_logs')->where('action', 'account.deactivated')->where('entity_id', $otherAdmin->user_id)->count())->toBe(1);
+});
+
+test('deactivation removes reset tokens even if the account is later reactivated', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $target = User::factory()->create();
+    $broker = Password::broker();
+    $token = $broker->createToken($target);
+
+    $this->actingAs($admin)->put(route('admin.accounts.status', $target), lifecyclePayload())->assertSessionHasNoErrors();
+    $this->put(route('admin.accounts.status', $target), lifecyclePayload('deactivated', 'active'))->assertSessionHasNoErrors();
+
+    expect($broker->tokenExists($target, $token))->toBeFalse();
 });
 
 test('opposing admin deactivations leave at least one active admin', function () {
@@ -158,7 +171,7 @@ test('audit failure rolls back the status change', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     $target = User::factory()->create(['role' => 'manager']);
     $this->actingAs($admin)->get(route('admin.accounts'))->assertOk();
-    DB::statement('ALTER TABLE iomdms.audit_logs RENAME TO audit_logs_unavailable');
+    DB::statement("ALTER TABLE iomdms.audit_logs ADD CHECK (action <> 'account.deactivated') NOT VALID");
     $this->withoutExceptionHandling();
     try {
         $this->put(route('admin.accounts.status', $target), lifecyclePayload());

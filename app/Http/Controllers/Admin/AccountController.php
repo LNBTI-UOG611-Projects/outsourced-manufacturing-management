@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\LockAdministratorForAccountWrite;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\UserRole;
@@ -90,7 +91,8 @@ class AccountController extends Controller
         $this->ensureUniqueEmail($email);
 
         try {
-            $account = DB::transaction(function () use ($actor, $validated, $email): User {
+            $account = DB::transaction(function () use ($request, $actor, $validated, $email): User {
+                $currentActor = LockAdministratorForAccountWrite::authorize($request, $actor);
                 $account = new User([
                     'name' => trim($validated['name']),
                     'email' => $email,
@@ -101,7 +103,7 @@ class AccountController extends Controller
                     'account_status' => 'active',
                     'email_verified_at' => null,
                 ])->saveOrFail();
-                $this->audit($actor, $account, 'account.created', null, [
+                $this->audit($currentActor, $account, 'account.created', null, [
                     'name' => $account->name,
                     'email' => $account->email,
                     'role' => $account->supportedRole()?->value,
@@ -115,7 +117,7 @@ class AccountController extends Controller
             throw $exception;
         }
 
-        return $this->sendSetupNotifications($account);
+        return $this->resendSetup($request, $account);
     }
 
     public function update(Request $request, User $account): RedirectResponse
@@ -129,17 +131,21 @@ class AccountController extends Controller
         $this->ensureUniqueEmail($email, $account);
 
         try {
-            $emailChanged = DB::transaction(function () use ($actor, $account, $validated, $email): bool {
-                $account->refresh();
+            $emailChanged = DB::transaction(function () use ($request, $actor, $account, $validated, $email): bool {
+                $currentActor = LockAdministratorForAccountWrite::authorize($request, $actor);
+                $account = User::query()->whereKey($account->getKey())->lockForUpdate()->firstOrFail();
                 $old = ['name' => $account->name, 'email' => $account->email];
                 $emailChanged = Str::lower($account->email) !== Str::lower($email);
-                $account->fill(['name' => trim($validated['name']), 'email' => $email]);
+                if ($account->email !== $email) {
+                    Password::broker()->deleteToken($account);
+                }
                 if ($emailChanged) {
                     $account->email_verified_at = null;
                 }
+                $account->fill(['name' => trim($validated['name']), 'email' => $email]);
                 if ($account->isDirty()) {
                     $account->saveOrFail();
-                    $this->audit($actor, $account, 'account.updated', $old, [
+                    $this->audit($currentActor, $account, 'account.updated', $old, [
                         'name' => $account->name,
                         'email' => $account->email,
                     ]);
@@ -153,6 +159,7 @@ class AccountController extends Controller
         }
 
         if ($emailChanged) {
+            $account->refresh();
             try {
                 $account->sendEmailVerificationNotification();
             } catch (Throwable $exception) {
@@ -167,10 +174,15 @@ class AccountController extends Controller
 
     public function resendSetup(Request $request, User $account): RedirectResponse
     {
-        $this->authorizeAdministrator($request);
-        abort_unless($account->account_status === 'active' && $account->email_verified_at === null, 422);
+        $actor = $this->authorizeAdministrator($request);
 
-        return $this->sendSetupNotifications($account);
+        return DB::transaction(function () use ($request, $actor, $account): RedirectResponse {
+            LockAdministratorForAccountWrite::authorize($request, $actor);
+            $current = User::query()->whereKey($account->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($current->account_status === 'active' && ! $current->hasVerifiedEmail(), 422);
+
+            return $this->sendSetupNotifications($current);
+        });
     }
 
     private function authorizeAdministrator(Request $request): User

@@ -91,3 +91,12 @@ test('correct password must be provided to update password', function () {
         ->assertSessionHasErrors('current_password')
         ->assertRedirect(route('security.edit'));
 });
+
+test('deactivated account cannot change two factor settings', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user);
+    $user->forceFill(['account_status' => 'deactivated'])->saveOrFail();
+
+    $this->postJson(route('two-factor.enable'))->assertUnauthorized();
+    expect($user->fresh()->two_factor_secret)->toBeNull();
+});
