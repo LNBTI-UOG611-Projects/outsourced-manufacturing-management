@@ -10,7 +10,9 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d iomdms_schema_test -v ON_ERROR_STOP=1 -
 psql -h 127.0.0.1 -p 5432 -U postgres -d iomdms_schema_test -c "SELECT COUNT(*) AS table_count FROM information_schema.tables WHERE table_schema = 'iomdms' AND table_type = 'BASE TABLE';"
 ```
 
-## Verification result
+The synchronized baseline produces 35 domain tables. After import, run the seven explicit migration paths in the [root setup guide](../../README.md).
+
+## Historical verification of the original baseline
 
 Avishka created a fresh local PostgreSQL test database named
 `iomdms_schema_test_avishka` and ran the IOMDMS schema script. The script

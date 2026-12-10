@@ -44,8 +44,13 @@ CREATE TABLE net_types (
     type_name VARCHAR(150) NOT NULL,
     unit_mfg_price NUMERIC(12,2) NOT NULL,
 
-    CONSTRAINT ck_net_types_unit_mfg_price CHECK (unit_mfg_price >= 0)
+    status VARCHAR(20) NOT NULL DEFAULT 'active',
+
+    CONSTRAINT ck_net_types_unit_mfg_price CHECK (unit_mfg_price >= 0),
+    CONSTRAINT ck_net_types_status CHECK (status IN ('active', 'inactive', 'discontinued'))
 );
+
+CREATE UNIQUE INDEX uq_net_types_name_ci ON net_types (lower(type_name));
 
 -- SUPPORT :: equipment
 CREATE TABLE equipment (
@@ -422,6 +427,8 @@ CREATE TABLE route_assignments (
 );
 
 -- MANUFACTURING :: stock_items
+CREATE SEQUENCE stock_item_net_no_seq AS BIGINT INCREMENT BY 1 MINVALUE 1 NO CYCLE CACHE 1;
+
 CREATE TABLE stock_items (
     item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     stock_id UUID NOT NULL,
@@ -656,6 +663,39 @@ CREATE TABLE stock_handover_items (
     CONSTRAINT ck_stock_handover_items_outcome CHECK (outcome IN ('transferred', 'not_transferred'))
 );
 
+-- MANUFACTURING :: stock_item_discrepancies
+CREATE TABLE stock_item_discrepancies (
+    discrepancy_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    stock_item_id UUID NOT NULL,
+    reported_by UUID NOT NULL,
+    category VARCHAR(40) NOT NULL,
+    description VARCHAR(2000) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'open',
+    reported_at TIMESTAMPTZ NOT NULL,
+    resolved_by UUID,
+    resolution_note VARCHAR(2000),
+    resolved_at TIMESTAMPTZ,
+
+    CONSTRAINT fk_item_discrepancies_item
+        FOREIGN KEY (stock_item_id) REFERENCES stock_items (item_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_item_discrepancies_reporter
+        FOREIGN KEY (reported_by) REFERENCES supervisors (user_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_item_discrepancies_resolver
+        FOREIGN KEY (resolved_by) REFERENCES supervisors (user_id) ON DELETE RESTRICT,
+    CONSTRAINT ck_item_discrepancies_category CHECK (
+        category IN ('missing_item', 'manufacturing_defect', 'incorrect_item', 'handover_inconsistency', 'other')
+    ),
+    CONSTRAINT ck_item_discrepancies_description CHECK (description ~ '[^[:space:]]'),
+    CONSTRAINT ck_item_discrepancies_resolution CHECK (
+        (status = 'open' AND resolved_by IS NULL AND resolution_note IS NULL AND resolved_at IS NULL)
+        OR (status = 'resolved' AND resolved_by IS NOT NULL AND resolution_note IS NOT NULL
+            AND resolution_note ~ '[^[:space:]]' AND resolved_at IS NOT NULL AND resolved_at >= reported_at)
+    )
+);
+
+CREATE INDEX idx_item_discrepancies_history ON stock_item_discrepancies (stock_item_id, reported_at DESC);
+CREATE INDEX idx_item_discrepancies_open ON stock_item_discrepancies (stock_item_id) WHERE status = 'open';
+
 -- FINANCE :: driver_payments
 CREATE TABLE driver_payments (
     driver_payment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -696,6 +736,7 @@ CREATE INDEX idx_supervisor_zone_assignments_zone ON supervisor_zone_assignments
 -- INDEXES :: manufacturing
 CREATE INDEX idx_worker_qualifications_net_type ON worker_qualifications (net_type_id);
 CREATE INDEX idx_stocks_worker_week ON stocks (outside_worker_id, week_start_date);
+CREATE UNIQUE INDEX uq_stocks_worker_week_active ON stocks (outside_worker_id, week_start_date) WHERE status <> 'cancelled';
 CREATE INDEX idx_stock_items_stock ON stock_items (stock_id);
 CREATE INDEX idx_stock_items_net_type ON stock_items (net_type_id);
 CREATE INDEX idx_stock_items_monthly_earning ON stock_items (monthly_earning_id);
