@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -36,6 +37,7 @@ test('unverified users must verify before dashboard access', function (string $r
 })->with('dashboard roles');
 
 test('invalid roles are denied without an enum conversion exception', function ($role) {
+    $this->withoutMiddleware(EnforceActiveAccountSession::class);
     $user = User::factory()->make();
     $attributes = $user->getAttributes();
     $attributes['role'] = $role;

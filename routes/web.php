@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Admin\AccountController;
+use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SessionStatusController;
 use App\UserRole;
@@ -18,6 +19,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('user-accounts', [AccountController::class, 'store'])->name('accounts.store');
         Route::put('user-accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
         Route::post('user-accounts/{account}/setup-link', [AccountController::class, 'resendSetup'])->name('accounts.setup-link');
+        Route::get('user-accounts/{account}/responsibilities', [AccountLifecycleController::class, 'show'])->name('accounts.responsibilities');
+        Route::put('user-accounts/{account}/status', [AccountLifecycleController::class, 'update'])->name('accounts.status');
         Route::inertia('roles-access', 'admin/roles-access')->name('roles');
         Route::inertia('system-settings', 'admin/system-settings')->name('settings');
         Route::inertia('audit-history', 'admin/audit-history')->name('audit');

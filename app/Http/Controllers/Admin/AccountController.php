@@ -28,22 +28,43 @@ class AccountController extends Controller
             'status' => ['nullable', Rule::in(['active', 'deactivated'])],
         ]);
 
-        $query = User::query()->select(['user_id', 'name', 'email', 'role', 'account_status', 'email_verified_at']);
+        $query = User::query()
+            ->leftJoin('iomdms.company_staff as staff', 'staff.user_id', '=', 'system_users.user_id')
+            ->leftJoin('iomdms.managers as manager_profile', 'manager_profile.user_id', '=', 'system_users.user_id')
+            ->leftJoin('iomdms.supervisors as supervisor_profile', 'supervisor_profile.user_id', '=', 'system_users.user_id')
+            ->leftJoin('iomdms.delivery_staff as driver_profile', 'driver_profile.user_id', '=', 'system_users.user_id')
+            ->leftJoin('iomdms.outside_workers as worker_profile', 'worker_profile.user_id', '=', 'system_users.user_id')
+            ->leftJoin('iomdms.zones as worker_zone', 'worker_zone.zone_id', '=', 'worker_profile.zone_id')
+            ->select([
+                'system_users.user_id', 'system_users.name', 'system_users.email', 'system_users.role',
+                'system_users.account_status', 'system_users.email_verified_at',
+                'staff.employee_code', 'staff.contact_no', 'staff.status as staff_status',
+                'driver_profile.licence_no', 'worker_zone.zone_name as worker_zone_name',
+            ])
+            ->selectRaw("CASE
+                WHEN system_users.role = 'admin' THEN 'not_required'
+                WHEN staff.user_id IS NULL THEN 'incomplete'
+                WHEN system_users.role = 'manager' AND manager_profile.user_id IS NULL THEN 'incomplete'
+                WHEN system_users.role = 'supervisor' AND supervisor_profile.user_id IS NULL THEN 'incomplete'
+                WHEN system_users.role = 'delivery_staff' AND driver_profile.user_id IS NULL THEN 'incomplete'
+                WHEN system_users.role = 'outside_worker' AND worker_profile.user_id IS NULL THEN 'incomplete'
+                WHEN staff.status = 'inactive' THEN 'inactive'
+                ELSE 'complete' END AS profile_state");
         if (filled($filters['search'] ?? null)) {
             $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search']));
             $query->where(fn ($accounts) => $accounts
-                ->where('name', 'ilike', '%'.$escaped.'%')
-                ->orWhere('email', 'ilike', '%'.$escaped.'%'));
+                ->where('system_users.name', 'ilike', '%'.$escaped.'%')
+                ->orWhere('system_users.email', 'ilike', '%'.$escaped.'%'));
         }
         if (filled($filters['role'] ?? null)) {
-            $query->where('role', $filters['role']);
+            $query->where('system_users.role', $filters['role']);
         }
         if (filled($filters['status'] ?? null)) {
-            $query->where('account_status', $filters['status']);
+            $query->where('system_users.account_status', $filters['status']);
         }
 
         return Inertia::render('admin/user-accounts', [
-            'accounts' => $query->orderBy('name')->orderBy('user_id')->paginate(15)->withQueryString(),
+            'accounts' => $query->orderBy('system_users.name')->orderBy('system_users.user_id')->paginate(15)->withQueryString(),
             'filters' => [
                 'search' => $filters['search'] ?? '',
                 'role' => $filters['role'] ?? '',

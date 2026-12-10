@@ -20,8 +20,8 @@ test('only active verified admins can list or write accounts', function () {
     }
 
     $inactive = User::factory()->create(['role' => 'admin', 'account_status' => 'deactivated']);
-    $this->actingAs($inactive)->get(route('admin.accounts'))->assertForbidden();
-    $this->post(route('admin.accounts.store'), [])->assertForbidden();
+    $this->actingAs($inactive)->get(route('admin.accounts'))->assertRedirect(route('login'));
+    $this->post(route('admin.accounts.store'), [])->assertRedirect(route('login'));
 
     $unverified = User::factory()->unverified()->create(['role' => 'admin']);
     $this->actingAs($unverified)->get(route('admin.accounts'))->assertRedirect(route('verification.notice'));
@@ -151,8 +151,8 @@ test('cross-role and inactive admins cannot edit or resend account invitations',
         $this->post(route('admin.accounts.setup-link', $account))->assertForbidden();
     }
     $inactiveAdmin = User::factory()->create(['role' => 'admin', 'account_status' => 'deactivated']);
-    $this->actingAs($inactiveAdmin)->put(route('admin.accounts.update', $account), $payload)->assertForbidden();
-    $this->post(route('admin.accounts.setup-link', $account))->assertForbidden();
+    $this->actingAs($inactiveAdmin)->put(route('admin.accounts.update', $account), $payload)->assertRedirect(route('login'));
+    $this->post(route('admin.accounts.setup-link', $account))->assertRedirect(route('login'));
     expect($account->fresh()->name)->not->toBe('Unauthorized');
 });
 

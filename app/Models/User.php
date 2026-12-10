@@ -51,6 +51,11 @@ class User extends Authenticatable implements MustVerifyEmail
         return is_string($role) ? UserRole::tryFrom($role) : null;
     }
 
+    public function sessionFingerprint(): string
+    {
+        return hash('sha256', $this->user_id.':'.($this->remember_token ?? ''));
+    }
+
     public function getAuthPasswordName(): string
     {
         return 'password_hash';

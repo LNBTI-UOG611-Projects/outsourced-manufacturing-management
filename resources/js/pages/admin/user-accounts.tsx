@@ -3,6 +3,8 @@ import { Plus, Search } from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import AccountController from '@/actions/App/Http/Controllers/Admin/AccountController';
+import AccountLifecycleController from '@/actions/App/Http/Controllers/Admin/AccountLifecycleController';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -22,6 +24,12 @@ type Account = {
     role: string;
     account_status: string;
     email_verified_at: string | null;
+    employee_code: string | null;
+    contact_no: string | null;
+    staff_status: string | null;
+    profile_state: 'not_required' | 'incomplete' | 'inactive' | 'complete';
+    worker_zone_name: string | null;
+    licence_no: string | null;
 };
 type PageData = {
     data: Account[];
@@ -72,6 +80,18 @@ export default function UserAccounts({
     const [dialogOpen, setDialogOpen] = useState(false);
     const [confirmEdit, setConfirmEdit] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [lifecycleAccount, setLifecycleAccount] = useState<Account | null>(
+        null,
+    );
+    const [warnings, setWarnings] = useState<string[]>([]);
+    const [warningsLoading, setWarningsLoading] = useState(false);
+    const [warningsFailed, setWarningsFailed] = useState(false);
+    const lifecycleForm = useForm({
+        expected_status: 'active',
+        target_status: 'deactivated',
+        reason: '',
+        confirmed: false,
+    });
     const form = useForm({ name: '', email: '', role: 'outside_worker' });
 
     useEffect(() => {
@@ -158,13 +178,60 @@ export default function UserAccounts({
         }
     }
 
+    async function openLifecycle(account: Account) {
+        setLifecycleAccount(account);
+        setWarnings([]);
+        setWarningsFailed(false);
+        setWarningsLoading(true);
+        lifecycleForm.setData({
+            expected_status: account.account_status,
+            target_status:
+                account.account_status === 'active' ? 'deactivated' : 'active',
+            reason: '',
+            confirmed: false,
+        });
+        lifecycleForm.clearErrors();
+        try {
+            const response = await fetch(
+                AccountLifecycleController.show.url(account.user_id),
+                {
+                    headers: { Accept: 'application/json' },
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                },
+            );
+            if (!response.ok) throw new Error('Responsibility lookup failed');
+            const result: { warnings: string[] } = await response.json();
+            setWarnings(result.warnings);
+        } catch {
+            setWarningsFailed(true);
+        } finally {
+            setWarningsLoading(false);
+        }
+    }
+
+    function submitLifecycle(event: FormEvent) {
+        event.preventDefault();
+        if (!lifecycleAccount) return;
+        lifecycleForm.put(
+            AccountLifecycleController.update.url(lifecycleAccount.user_id),
+            {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    setLifecycleAccount(null);
+                    showAccountNotice(page.props.notice);
+                },
+            },
+        );
+    }
+
     return (
         <>
             <Head title="User Accounts" />
             <div className="space-y-6 p-5 md:p-8">
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div>
-                        <h1 className="text-2xl font-semibold tracking-tight text-soft-black md:text-3xl">
+                        <h1 className="text-2xl font-semibold tracking-tight text-brand-blue md:text-3xl">
                             User Accounts
                         </h1>
                         <p className="mt-1 text-sm text-muted-foreground">
@@ -254,7 +321,7 @@ export default function UserAccounts({
                     className="overflow-hidden rounded-xl border border-border bg-background"
                 >
                     <div className="overflow-x-auto">
-                        <table className="w-full min-w-[690px] text-left text-sm">
+                        <table className="w-full min-w-[900px] text-left text-sm">
                             <thead className="bg-brand-blue text-white">
                                 <tr>
                                     <th
@@ -291,6 +358,12 @@ export default function UserAccounts({
                                         scope="col"
                                         className="px-4 py-3 text-center font-medium"
                                     >
+                                        Staff profile
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-3 text-center font-medium"
+                                    >
                                         Actions
                                     </th>
                                 </tr>
@@ -311,14 +384,74 @@ export default function UserAccounts({
                                             )?.label ?? account.role}
                                         </td>
                                         <td className="px-4 py-3 text-center">
-                                            {account.account_status === 'active'
-                                                ? 'Active'
-                                                : 'Deactivated'}
+                                            <Badge
+                                                className={
+                                                    account.account_status ===
+                                                    'active'
+                                                        ? 'bg-brand-blue-light text-brand-blue'
+                                                        : 'bg-brand-red-light text-brand-red'
+                                                }
+                                            >
+                                                {account.account_status ===
+                                                'active'
+                                                    ? 'Active'
+                                                    : 'Deactivated'}
+                                            </Badge>
                                         </td>
                                         <td className="px-4 py-3 text-center">
                                             {account.email_verified_at
                                                 ? 'Verified'
                                                 : 'Unverified'}
+                                        </td>
+                                        <td className="px-4 py-3 text-center">
+                                            <div className="flex flex-col items-center gap-1">
+                                                <Badge
+                                                    variant="outline"
+                                                    className={
+                                                        account.profile_state ===
+                                                        'complete'
+                                                            ? 'border-brand-blue text-brand-blue'
+                                                            : account.profile_state ===
+                                                                'inactive'
+                                                              ? 'border-brand-red text-brand-red'
+                                                              : 'border-ash-300 text-ash-600'
+                                                    }
+                                                >
+                                                    {account.profile_state ===
+                                                    'not_required'
+                                                        ? 'Not required'
+                                                        : account.profile_state ===
+                                                            'complete'
+                                                          ? 'Profile recorded'
+                                                          : account.profile_state ===
+                                                              'inactive'
+                                                            ? 'Staff inactive'
+                                                            : 'Incomplete'}
+                                                </Badge>
+                                                {account.employee_code && (
+                                                    <span className="text-xs text-ash-500">
+                                                        {account.employee_code}
+                                                    </span>
+                                                )}
+                                                {account.contact_no && (
+                                                    <span className="text-xs text-ash-500">
+                                                        {account.contact_no}
+                                                    </span>
+                                                )}
+                                                {account.worker_zone_name && (
+                                                    <span className="text-xs text-ash-500">
+                                                        {
+                                                            account.worker_zone_name
+                                                        }
+                                                    </span>
+                                                )}
+                                                {account.licence_no && (
+                                                    <span className="text-xs text-ash-500">
+                                                        Licence:{' '}
+                                                        {account.licence_no}
+                                                    </span>
+                                                )}
+                                            </div>
                                         </td>
                                         <td className="px-4 py-3">
                                             <div className="flex flex-col items-center gap-1">
@@ -332,6 +465,22 @@ export default function UserAccounts({
                                                     aria-label={`Edit ${account.name}`}
                                                 >
                                                     Edit
+                                                </Button>
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    className="min-w-20 bg-brand-blue-light text-brand-blue hover:bg-brand-blue-light/75 hover:text-brand-blue"
+                                                    onClick={() =>
+                                                        void openLifecycle(
+                                                            account,
+                                                        )
+                                                    }
+                                                    aria-label={`${account.account_status === 'active' ? 'Deactivate' : 'Activate'} ${account.name}`}
+                                                >
+                                                    {account.account_status ===
+                                                    'active'
+                                                        ? 'Deactivate'
+                                                        : 'Activate'}
                                                 </Button>
                                                 {account.account_status ===
                                                     'active' &&
@@ -560,6 +709,136 @@ export default function UserAccounts({
                                     : editing
                                       ? 'Save changes'
                                       : 'Create account'}
+                            </Button>
+                        </div>
+                    </form>
+                </DialogContent>
+            </Dialog>
+            <Dialog
+                open={lifecycleAccount !== null}
+                onOpenChange={(open) => {
+                    if (!open) setLifecycleAccount(null);
+                }}
+            >
+                <DialogContent className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-lg [&>button]:text-ash-500">
+                    <DialogHeader>
+                        <DialogTitle className="pr-8 text-xl font-semibold text-brand-blue">
+                            {lifecycleAccount?.account_status === 'active'
+                                ? 'Deactivate account'
+                                : 'Activate account'}
+                        </DialogTitle>
+                        <DialogDescription className="text-sm text-ash-500">
+                            {lifecycleAccount?.name} · {lifecycleAccount?.email}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={submitLifecycle} className="space-y-4">
+                        {lifecycleAccount?.account_status === 'active' && (
+                            <p className="text-sm text-ash-600">
+                                Deactivation blocks sign-in and revokes existing
+                                sessions on their next request. It does not
+                                cancel work or change staff status.
+                            </p>
+                        )}
+                        {lifecycleAccount?.account_status === 'deactivated' && (
+                            <p className="text-sm text-ash-600">
+                                Activation restores sign-in access only. Staff
+                                profile status and operational assignments
+                                remain unchanged.
+                            </p>
+                        )}
+                        <div
+                            className="rounded-md border border-ash-200 bg-ash-50 p-3 text-sm text-ash-600"
+                            role="status"
+                        >
+                            {warningsLoading ? (
+                                'Checking operational responsibilities…'
+                            ) : warningsFailed ? (
+                                'Responsibility check unavailable. Review operational assignments with authorized staff before proceeding.'
+                            ) : warnings.length ? (
+                                <ul className="list-disc space-y-1 pl-5">
+                                    {warnings.map((warning) => (
+                                        <li key={warning}>{warning}</li>
+                                    ))}
+                                </ul>
+                            ) : (
+                                'No scheduled or active assignments were found in the supported checks. Other custody or operational work may require separate review.'
+                            )}
+                        </div>
+                        <div className="space-y-1">
+                            <Label htmlFor="lifecycle-reason">Reason</Label>
+                            <textarea
+                                id="lifecycle-reason"
+                                value={lifecycleForm.data.reason}
+                                onChange={(event) =>
+                                    lifecycleForm.setData(
+                                        'reason',
+                                        event.target.value,
+                                    )
+                                }
+                                minLength={10}
+                                maxLength={1000}
+                                required
+                                className="min-h-24 w-full rounded-md border border-ash-200 bg-white p-3 text-sm"
+                                placeholder="Explain the account status change"
+                            />
+                            {lifecycleForm.errors.reason && (
+                                <p
+                                    role="alert"
+                                    className="text-sm text-brand-red"
+                                >
+                                    {lifecycleForm.errors.reason}
+                                </p>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-3 rounded-md border border-ash-200 bg-ash-50 p-3">
+                            <Checkbox
+                                id="confirm-lifecycle"
+                                checked={lifecycleForm.data.confirmed}
+                                onCheckedChange={(checked) =>
+                                    lifecycleForm.setData(
+                                        'confirmed',
+                                        checked === true,
+                                    )
+                                }
+                                className="border-brand-blue data-[state=checked]:border-brand-blue data-[state=checked]:bg-brand-blue"
+                            />
+                            <Label
+                                htmlFor="confirm-lifecycle"
+                                className="cursor-pointer text-sm"
+                            >
+                                I confirm this account status change
+                            </Label>
+                        </div>
+                        {(lifecycleForm.errors.target_status ||
+                            lifecycleForm.errors.confirmed) && (
+                            <p role="alert" className="text-sm text-brand-red">
+                                {lifecycleForm.errors.target_status ||
+                                    lifecycleForm.errors.confirmed}
+                            </p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => setLifecycleAccount(null)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={
+                                    lifecycleForm.processing ||
+                                    warningsLoading ||
+                                    !lifecycleForm.data.confirmed
+                                }
+                                className="bg-brand-blue text-white hover:bg-brand-blue-hover"
+                            >
+                                {lifecycleForm.processing
+                                    ? 'Saving…'
+                                    : lifecycleAccount?.account_status ===
+                                        'active'
+                                      ? 'Deactivate account'
+                                      : 'Activate account'}
                             </Button>
                         </div>
                     </form>
