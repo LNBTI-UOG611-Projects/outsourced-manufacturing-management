@@ -1,5 +1,6 @@
 import {
     Bell,
+    CalendarDays,
     ChartNoAxesCombined,
     Factory,
     FileSignature,
@@ -14,6 +15,7 @@ import {
     Wallet,
 } from 'lucide-react';
 import { dashboard } from '@/routes/manager';
+import { index as journeys } from '@/routes/manager/journeys';
 import { index as routes } from '@/routes/manager/routes';
 import { index as vehicles } from '@/routes/manager/vehicles';
 import { edit as profile } from '@/routes/profile';
@@ -36,6 +38,11 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
             { title: 'Supervisors & Zones', icon: UsersRound },
             { title: 'Production Overview', icon: Factory },
             { title: 'Distribution Overview', icon: Truck },
+            {
+                title: 'Journey Assignments',
+                href: journeys.url(),
+                icon: CalendarDays,
+            },
             { title: 'Routes', href: routes.url(), icon: Route },
             { title: 'Vehicles', href: vehicles.url(), icon: Truck },
             { title: 'Live Route Monitoring', icon: MapPinned },

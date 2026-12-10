@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DistributionSpikeController;
+use App\Http\Controllers\JourneyAssignmentController;
 use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Controllers\VehicleRegistryController;
@@ -67,6 +68,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('{route}', [RouteRegistryController::class, 'update'])->whereUuid('route')->name('update');
         Route::get('{route}/stops', [RouteRegistryController::class, 'stops'])->whereUuid('route')->name('stops');
         Route::put('{route}/stops', [RouteRegistryController::class, 'updateStops'])->whereUuid('route')->name('update-stops');
+    });
+    Route::get('manager/journeys', [JourneyAssignmentController::class, 'index'])
+        ->middleware('role:'.UserRole::Manager->value)->name('manager.journeys.index');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/journeys')->name('supervisor.journeys.')->group(function () {
+        Route::get('/', [JourneyAssignmentController::class, 'index'])->name('index');
+        Route::get('options', [JourneyAssignmentController::class, 'options'])->name('options');
+        Route::post('/', [JourneyAssignmentController::class, 'store'])->name('store');
+        Route::patch('{assignment}', [JourneyAssignmentController::class, 'update'])->whereUuid('assignment')->name('update');
+        Route::post('{assignment}/cancel', [JourneyAssignmentController::class, 'cancel'])->whereUuid('assignment')->name('cancel');
     });
     Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
