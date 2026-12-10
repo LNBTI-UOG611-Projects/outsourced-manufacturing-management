@@ -1,4 +1,6 @@
 import { router } from '@inertiajs/react';
+import { dashboard } from '@/routes/driver';
+import { index as driverRoutes } from '@/routes/driver/routes';
 import { status } from '@/routes/session';
 
 export function initializeAuthenticationHistory(): void {
@@ -48,9 +50,22 @@ export function initializeAuthenticationHistory(): void {
             checking = false;
         }
     };
+    const isDriverWorkspace = () => {
+        const path = window.location.pathname;
+        const routes = driverRoutes.url();
+        return (
+            path === dashboard.url() ||
+            path === routes ||
+            path.startsWith(routes + '/')
+        );
+    };
     window.addEventListener(
         'popstate',
         () => {
+            if (isDriverWorkspace()) {
+                refresh();
+                return;
+            }
             restoringHistory = true;
         },
         true,
@@ -59,7 +74,9 @@ export function initializeAuthenticationHistory(): void {
         restoringHistory = false;
     });
     window.addEventListener('pageshow', (event) => {
-        if (event.persisted) {
+        if (event.persisted && isDriverWorkspace()) {
+            refresh();
+        } else if (event.persisted) {
             void revalidate();
         }
     });

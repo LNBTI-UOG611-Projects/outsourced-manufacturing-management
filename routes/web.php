@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DistributionSpikeController;
+use App\Http\Controllers\DriverRouteWorkspaceController;
 use App\Http\Controllers\JourneyAssignmentController;
 use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
@@ -78,7 +79,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('{assignment}', [JourneyAssignmentController::class, 'update'])->whereUuid('assignment')->name('update');
         Route::post('{assignment}/cancel', [JourneyAssignmentController::class, 'cancel'])->whereUuid('assignment')->name('cancel');
     });
-    Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
+    Route::middleware('role:'.UserRole::Driver->value)->prefix('driver')->name('driver.')->group(function () {
+        Route::get('dashboard', [DriverRouteWorkspaceController::class, 'dashboard'])->name('dashboard');
+        Route::get('routes', [DriverRouteWorkspaceController::class, 'index'])->name('routes.index');
+        Route::get('routes/{assignment}', [DriverRouteWorkspaceController::class, 'show'])->whereUuid('assignment')->name('routes.show');
+    });
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
 });
 
