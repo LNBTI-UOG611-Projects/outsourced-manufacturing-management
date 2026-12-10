@@ -3,12 +3,27 @@
 use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DistributionSpikeController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Middleware\AllowDistributionSpike;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'welcome')->name('home');
 Route::get('session-status', SessionStatusController::class)->name('session.status');
+
+Route::middleware(AllowDistributionSpike::class)->prefix('distribution-spike')->name('distribution-spike.')->group(function () {
+    Route::get('/', [DistributionSpikeController::class, 'show'])->name('show');
+    Route::get('manifest.webmanifest', [DistributionSpikeController::class, 'manifest'])->name('manifest');
+    Route::get('worker.js', [DistributionSpikeController::class, 'worker'])->name('worker');
+    Route::get('icon/{size}.png', [DistributionSpikeController::class, 'icon'])->whereIn('size', ['192', '512'])->name('icon');
+    Route::post('sample', [DistributionSpikeController::class, 'sample'])->middleware('throttle:12,1')->name('sample');
+    Route::middleware(['auth', 'verified', 'throttle:12,1'])->group(function () {
+        Route::post('routes', [DistributionSpikeController::class, 'computeRoute'])->name('routes');
+        Route::post('channel', [DistributionSpikeController::class, 'authorizeChannel'])->name('channel');
+        Route::post('event', [DistributionSpikeController::class, 'publishLocation'])->name('event');
+    });
+});
 
 Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
