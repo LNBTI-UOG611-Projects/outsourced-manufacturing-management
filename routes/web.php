@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SessionStatusController;
 use App\UserRole;
@@ -13,7 +14,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::inertia('admin/dashboard', 'admin/dashboard')->middleware('role:'.UserRole::Admin->value)->name('admin.dashboard');
     Route::middleware('role:'.UserRole::Admin->value)->prefix('admin')->name('admin.')->group(function () {
-        Route::inertia('user-accounts', 'admin/user-accounts')->name('accounts');
+        Route::get('user-accounts', [AccountController::class, 'index'])->name('accounts');
+        Route::post('user-accounts', [AccountController::class, 'store'])->name('accounts.store');
+        Route::put('user-accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+        Route::post('user-accounts/{account}/setup-link', [AccountController::class, 'resendSetup'])->name('accounts.setup-link');
         Route::inertia('roles-access', 'admin/roles-access')->name('roles');
         Route::inertia('system-settings', 'admin/system-settings')->name('settings');
         Route::inertia('audit-history', 'admin/audit-history')->name('audit');

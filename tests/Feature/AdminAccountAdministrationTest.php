@@ -1,0 +1,184 @@
+<?php
+
+use App\Models\User;
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Password;
+use Inertia\Testing\AssertableInertia as Assert;
+
+test('only active verified admins can list or write accounts', function () {
+    $this->get(route('admin.accounts'))->assertRedirect(route('login'));
+    $this->post(route('admin.accounts.store'), [])->assertRedirect(route('login'));
+
+    foreach (['manager', 'supervisor', 'delivery_staff', 'outside_worker'] as $role) {
+        $user = User::factory()->create(['role' => $role]);
+        $this->actingAs($user)->get(route('admin.accounts'))->assertForbidden();
+        $this->post(route('admin.accounts.store'), [])->assertForbidden();
+    }
+
+    $inactive = User::factory()->create(['role' => 'admin', 'account_status' => 'deactivated']);
+    $this->actingAs($inactive)->get(route('admin.accounts'))->assertForbidden();
+    $this->post(route('admin.accounts.store'), [])->assertForbidden();
+
+    $unverified = User::factory()->unverified()->create(['role' => 'admin']);
+    $this->actingAs($unverified)->get(route('admin.accounts'))->assertRedirect(route('verification.notice'));
+});
+
+test('account listing is paginated filtered and contains no secrets', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    User::factory()->count(17)->create(['role' => 'outside_worker']);
+    $target = User::factory()->create(['name' => 'Specific Manager', 'email' => 'specific@example.test', 'role' => 'manager', 'account_status' => 'deactivated']);
+
+    $this->actingAs($admin)->get(route('admin.accounts'))->assertInertia(fn (Assert $page) => $page
+        ->component('admin/user-accounts')
+        ->where('accounts.per_page', 15)
+        ->has('accounts.data', 15)
+        ->missing('accounts.data.0.password_hash'));
+
+    $this->get(route('admin.accounts', ['search' => 'SPECIFIC@', 'role' => 'manager', 'status' => 'deactivated']))
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('accounts.data', 1)
+            ->where('accounts.data.0.user_id', $target->user_id)
+            ->missing('accounts.data.0.password_hash')
+            ->missing('accounts.data.0.two_factor_secret'));
+});
+
+test('creation records audit and sends password setup and verification links', function () {
+    Notification::fake();
+    $admin = User::factory()->create(['role' => 'admin']);
+    $this->actingAs($admin)->post(route('admin.accounts.store'), [
+        'name' => 'New Driver',
+        'email' => 'newdriver@example.test',
+        'role' => 'delivery_staff',
+    ])->assertRedirect(route('admin.accounts'))->assertSessionHasNoErrors();
+
+    $account = User::query()->where('email', 'newdriver@example.test')->firstOrFail();
+    expect($account->supportedRole()?->value)->toBe('delivery_staff')
+        ->and($account->account_status)->toBe('active')
+        ->and($account->email_verified_at)->toBeNull()
+        ->and(Hash::check('password', $account->password_hash))->toBeFalse();
+    Notification::assertSentTo($account, ResetPassword::class);
+    Notification::assertSentTo($account, VerifyEmail::class);
+    $this->assertDatabaseHas('iomdms.audit_logs', [
+        'actor_user_id' => $admin->user_id,
+        'action' => 'account.created',
+        'entity_id' => $account->user_id,
+    ]);
+    expect(DB::table('iomdms.company_staff')->where('user_id', $account->user_id)->exists())->toBeFalse();
+});
+
+test('a new account can establish a password through the existing broker while remaining unverified', function () {
+    Notification::fake();
+    $admin = User::factory()->create(['role' => 'admin']);
+    $this->actingAs($admin)->post(route('admin.accounts.store'), [
+        'name' => 'New Worker',
+        'email' => 'newworker@example.test',
+        'role' => 'outside_worker',
+    ])->assertSessionHasNoErrors();
+    $account = User::query()->where('email', 'newworker@example.test')->firstOrFail();
+    $this->post(route('logout'))->assertRedirect(route('home'));
+    Notification::assertSentTo($account, ResetPassword::class, function (ResetPassword $notification) use ($account): bool {
+        $this->post(route('password.update'), [
+            'token' => $notification->token,
+            'email' => $account->email,
+            'password' => 'NewStrongPassword123!',
+            'password_confirmation' => 'NewStrongPassword123!',
+        ])->assertRedirect(route('login'))->assertSessionHasNoErrors();
+
+        return true;
+    });
+    expect(Hash::check('NewStrongPassword123!', $account->fresh()->password_hash))->toBeTrue()
+        ->and($account->fresh()->email_verified_at)->toBeNull();
+});
+
+test('creation validates role length and case insensitive email uniqueness', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    User::factory()->create(['email' => 'Existing@Example.test']);
+    $this->actingAs($admin)->post(route('admin.accounts.store'), [
+        'name' => 'Invalid',
+        'email' => 'EXISTING@example.test',
+        'role' => 'manager',
+    ])->assertSessionHasErrors('email');
+    $this->post(route('admin.accounts.store'), [
+        'name' => str_repeat('x', 161),
+        'email' => str_repeat('e', 250).'@example.test',
+        'role' => 'unknown',
+    ])->assertSessionHasErrors(['name', 'email', 'role']);
+});
+
+test('a broker delivery failure leaves an audited account and shows a retry notice', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    Password::shouldReceive('broker')->once()->andThrow(new RuntimeException('Synthetic delivery failure'));
+    $this->actingAs($admin)->post(route('admin.accounts.store'), [
+        'name' => 'Pending Invite',
+        'email' => 'pending@example.test',
+        'role' => 'supervisor',
+    ])->assertRedirect(route('admin.accounts'))->assertSessionHas('account_notice', 'Account saved, but setup email delivery failed. Retry from the account list.');
+    $account = User::query()->where('email', 'pending@example.test')->firstOrFail();
+    $this->assertDatabaseHas('iomdms.audit_logs', ['action' => 'account.created', 'entity_id' => $account->user_id]);
+});
+
+test('editing changes identity and requires reverification only for a changed email', function () {
+    Notification::fake();
+    $admin = User::factory()->create(['role' => 'admin']);
+    $account = User::factory()->create(['role' => 'manager']);
+    $this->actingAs($admin)->put(route('admin.accounts.update', $account), [
+        'name' => 'Renamed Manager',
+        'email' => $account->email,
+        'role' => 'admin',
+    ])->assertRedirect(route('admin.accounts'));
+    expect($account->fresh()->email_verified_at)->not->toBeNull()
+        ->and($account->fresh()->supportedRole()?->value)->toBe('manager');
+
+    $this->put(route('admin.accounts.update', $account), [
+        'name' => 'Renamed Manager',
+        'email' => 'changed@example.test',
+    ])->assertRedirect(route('admin.accounts'));
+    expect($account->fresh()->email_verified_at)->toBeNull();
+    Notification::assertSentTo($account, VerifyEmail::class);
+    $this->assertDatabaseHas('iomdms.audit_logs', ['action' => 'account.updated', 'entity_id' => $account->user_id]);
+});
+
+test('cross-role and inactive admins cannot edit or resend account invitations', function () {
+    $account = User::factory()->unverified()->create();
+    $payload = ['name' => 'Unauthorized', 'email' => $account->email];
+    foreach (['manager', 'supervisor', 'delivery_staff', 'outside_worker'] as $role) {
+        $other = User::factory()->create(['role' => $role]);
+        $this->actingAs($other)->put(route('admin.accounts.update', $account), $payload)->assertForbidden();
+        $this->post(route('admin.accounts.setup-link', $account))->assertForbidden();
+    }
+    $inactiveAdmin = User::factory()->create(['role' => 'admin', 'account_status' => 'deactivated']);
+    $this->actingAs($inactiveAdmin)->put(route('admin.accounts.update', $account), $payload)->assertForbidden();
+    $this->post(route('admin.accounts.setup-link', $account))->assertForbidden();
+    expect($account->fresh()->name)->not->toBe('Unauthorized');
+});
+
+test('email conflict on edit and audit failure cannot persist an account', function () {
+    Notification::fake();
+    $admin = User::factory()->create(['role' => 'admin']);
+    $account = User::factory()->create(['email' => 'first@example.test']);
+    User::factory()->create(['email' => 'second@example.test']);
+    $this->actingAs($admin)->put(route('admin.accounts.update', $account), [
+        'name' => 'First',
+        'email' => 'SECOND@example.test',
+    ])->assertSessionHasErrors('email');
+    expect($account->fresh()->email)->toBe('first@example.test');
+
+    DB::statement('ALTER TABLE iomdms.audit_logs RENAME TO audit_logs_unavailable');
+    $this->withoutExceptionHandling();
+    $failed = false;
+    try {
+        $this->post(route('admin.accounts.store'), [
+            'name' => 'Rollback',
+            'email' => 'rollback@example.test',
+            'role' => 'manager',
+        ]);
+    } catch (Throwable) {
+        $failed = true;
+    }
+    expect($failed)->toBeTrue()
+        ->and(User::query()->where('email', 'rollback@example.test')->exists())->toBeFalse();
+});
