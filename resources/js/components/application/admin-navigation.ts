@@ -3,6 +3,7 @@ import {
     History,
     LayoutDashboard,
     LockKeyhole,
+    MapPin,
     Settings,
     ShieldCheck,
     UserRound,
@@ -17,6 +18,7 @@ import {
     roles,
     settings,
 } from '@/routes/admin';
+import zones from '@/routes/admin/zones';
 import { edit as profile } from '@/routes/profile';
 import { edit as security } from '@/routes/security';
 
@@ -36,6 +38,7 @@ export const adminNavigation: ApplicationNavigationGroup[] = [
         items: [
             { title: 'User Accounts', href: accounts.url(), icon: Users },
             { title: 'Roles & Access', href: roles.url(), icon: ShieldCheck },
+            { title: 'Zones', href: zones.index.url(), icon: MapPin },
             { title: 'System Settings', href: settings.url(), icon: Settings },
             { title: 'Audit History', href: audit.url(), icon: History },
         ],

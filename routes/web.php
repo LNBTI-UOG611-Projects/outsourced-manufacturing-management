@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Controllers\ZoneController;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
@@ -18,6 +19,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::inertia('system-settings', 'admin/system-settings')->name('settings');
         Route::inertia('audit-history', 'admin/audit-history')->name('audit');
         Route::inertia('notifications', 'admin/notifications')->name('notifications');
+
+        Route::get('zones', [ZoneController::class, 'index'])->name('zones.index');
+        Route::post('zones', [ZoneController::class, 'store'])->name('zones.store');
+        Route::put('zones/{zone}', [ZoneController::class, 'update'])->name('zones.update');
+        Route::delete('zones/{zone}', [ZoneController::class, 'destroy'])->name('zones.destroy');
     });
 
     Route::inertia('manager/dashboard', 'manager/dashboard')->middleware('role:'.UserRole::Manager->value)->name('manager.dashboard');
