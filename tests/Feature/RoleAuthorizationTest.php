@@ -3,7 +3,6 @@
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
-use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 dataset('dashboard roles', [
@@ -12,16 +11,12 @@ dataset('dashboard roles', [
 ]);
 
 test('verified users are redirected to their role dashboard', function (string $role, string $page) {
-    $user = User::factory()->create(['role' => $role]);
+    $user = completedStaffTestUser($role);
     $this->actingAs($user)->get(route('dashboard'))->assertRedirect(route($page.'.dashboard'));
 })->with('dashboard roles');
 
 test('each role can access only its own dashboard', function (string $role, string $page) {
-    $user = User::factory()->create(['role' => $role]);
-    if ($role === 'delivery_staff') {
-        DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => 'ROLE-DRIVER', 'status' => 'active']);
-        DB::table('iomdms.delivery_staff')->insert(['user_id' => $user->getKey()]);
-    }
+    $user = completedStaffTestUser($role);
     $this->actingAs($user)->get(route($page.'.dashboard'))->assertOk()
         ->assertInertia(fn (Assert $response) => $response->component($page.'/dashboard')->where('auth.user.user_id', $user->user_id)->where('auth.user.role', $role));
     foreach (['admin', 'manager', 'supervisor', 'driver', 'worker'] as $otherPage) {
@@ -63,7 +58,7 @@ test('role enum preserves database values and serialized identity', function () 
 });
 
 test('password login keeps the Fortify dashboard handoff for each role', function (string $role, string $page) {
-    $user = User::factory()->create(['role' => $role]);
+    $user = completedStaffTestUser($role);
     $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])->assertRedirect('/dashboard');
     $this->assertAuthenticatedAs($user);
     $this->get('/dashboard')->assertRedirect(route($page.'.dashboard'));

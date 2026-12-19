@@ -4,6 +4,7 @@ use App\Models\User;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Inertia\Testing\AssertableInertia;
 
 test('profile page is displayed', function () {
     $user = User::factory()->create();
@@ -13,6 +14,17 @@ test('profile page is displayed', function () {
         ->get(route('profile.edit'));
 
     $response->assertOk();
+});
+
+test('staff cannot read or edit the Admin description through personal profile', function () {
+    $user = completedStaffTestUser('manager');
+    DB::table('iomdms.company_staff')->where('user_id', $user->user_id)->update(['description' => 'Admin notes']);
+    $this->actingAs($user)->get(route('profile.edit'))
+        ->assertInertia(fn (AssertableInertia $page) => $page->missing('staff.description'));
+    $this->patch(route('profile.update'), [
+        'name' => $user->name, 'email' => $user->email, 'description' => 'Changed notes',
+    ])->assertSessionHasErrors('description');
+    $this->assertDatabaseHas('iomdms.company_staff', ['user_id' => $user->user_id, 'description' => 'Admin notes']);
 });
 
 test('profile information can be updated', function () {

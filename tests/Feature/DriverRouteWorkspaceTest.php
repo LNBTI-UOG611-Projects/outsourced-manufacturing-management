@@ -9,8 +9,9 @@ use Inertia\Testing\AssertableInertia as Assert;
 function workspaceDriver(array $values = [], string $staffStatus = 'active'): User
 {
     $user = User::factory()->create(['role' => 'delivery_staff', ...$values]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'status' => $staffStatus]);
-    DB::table('iomdms.delivery_staff')->insert(['user_id' => $user->getKey()]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staffStatus === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staffStatus === 'active' ? now() : null]);
+    giveStaffTestPhoto($user);
+    DB::table('iomdms.delivery_staff')->insert(['user_id' => $user->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid(), 'delivery_day' => 4], 'zone_id')]);
     DB::table('iomdms.vehicles')->insert(['number' => (string) Str::uuid(), 'owner_delivery_staff_id' => $user->getKey(), 'status' => 'available']);
 
     return $user;
@@ -101,7 +102,7 @@ test('registry filters and paginates personal journeys and ignores supplied Driv
 
 test('detail uses the assigned vehicle and actual visit rows and suppresses historical location payloads', function () {
     $worker = User::factory()->create(['role' => 'outside_worker']);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->getKey(), 'employee_code' => 'S40-TEST', 'status' => 'active']);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->getKey(), 'employee_code' => 'S40-TEST', 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->getKey(), 'zone_id' => $this->zone, 'address' => 'Private fixture address', 'latitude' => 0, 'longitude' => 79]);
     $stop = DB::table('iomdms.route_stops')->insertGetId(['route_id' => $this->route, 'outside_worker_id' => $worker->getKey(), 'stop_sequence' => 2], 'stop_id');
     $id = workspaceJourney($this->driver, $this->route, 'in_progress');

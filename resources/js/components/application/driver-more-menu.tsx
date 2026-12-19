@@ -1,11 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import {
-    Bell,
-    CalendarOff,
-    LockKeyhole,
-    LogOut,
-    UserRound,
-} from 'lucide-react';
+import { Bell, CalendarOff, LogOut, UserRound } from 'lucide-react';
 import {
     Sheet,
     SheetContent,
@@ -15,7 +9,6 @@ import {
 import { cn } from '@/lib/utils';
 import { logout } from '@/routes';
 import { edit as profile } from '@/routes/profile';
-import { edit as security } from '@/routes/security';
 
 type Props = {
     open: boolean;
@@ -102,11 +95,6 @@ export default function DriverMoreMenu({
                                     title: 'My Profile',
                                     route: profile(),
                                     icon: UserRound,
-                                },
-                                {
-                                    title: 'Security',
-                                    route: security(),
-                                    icon: LockKeyhole,
                                 },
                             ].map((item) => (
                                 <Link

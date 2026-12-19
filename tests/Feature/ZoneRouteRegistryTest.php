@@ -10,14 +10,15 @@ use Inertia\Testing\AssertableInertia as Assert;
 function routeRegistryStaff(string $role, ?string $zone = null): User
 {
     $user = User::factory()->create(['role' => $role]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'status' => 'active']);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
+    giveStaffTestPhoto($user);
     $table = match ($role) {
         'supervisor' => 'supervisors',
         'manager' => 'managers',
         'delivery_staff' => 'delivery_staff',
         'outside_worker' => 'outside_workers',
     };
-    $extra = $role === 'outside_worker' ? ['zone_id' => $zone, 'address' => 'Synthetic'] : [];
+    $extra = $role === 'outside_worker' ? ['zone_id' => $zone, 'address' => 'Synthetic'] : ($role === 'delivery_staff' ? ['zone_id' => $zone ?? routeRegistryZone()] : []);
     DB::table("iomdms.$table")->insert(['user_id' => $user->getKey(), ...$extra]);
 
     return $user;
@@ -58,7 +59,7 @@ test('route workspace and mutation permissions are enforced for every role', fun
     $this->postJson($store)->assertUnauthorized();
     $this->patchJson($update)->assertUnauthorized();
     foreach (['admin', 'delivery_staff', 'outside_worker', 'manager', 'supervisor'] as $role) {
-        $this->actingAs(User::factory()->create(['role' => $role]));
+        $this->actingAs(completedStaffTestUser($role));
         $this->getJson($manager)->assertStatus($role === 'manager' ? 200 : 403);
         $this->getJson($supervisor)->assertStatus($role === 'supervisor' ? 200 : 403);
         $this->postJson($store)->assertStatus($role === 'supervisor' ? 422 : 403);
@@ -86,7 +87,7 @@ test('supervisor scope survives pagination and search and manager sees all zones
     $this->get($url.'?zone_id='.$other)->assertInertia(fn (Assert $page) => $page->where('routes.total', 0)->where('filters.zone_id', ''));
     $this->get($url.'?search=NorTH&status=approved')->assertInertia(fn (Assert $page) => $page->where('routes.total', 1));
     $this->get($url.'?search=%25')->assertInertia(fn (Assert $page) => $page->where('routes.total', 0));
-    $this->actingAs(User::factory()->create(['role' => 'manager']))->get(route('manager.routes.index'))
+    $this->actingAs(completedStaffTestUser('manager'))->get(route('manager.routes.index'))
         ->assertInertia(fn (Assert $page) => $page->component('manager/routes')->has('zones', 2)->where('routes.total', 18)->missing('routes.data.0.version'));
 });
 

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\StaffOnboarding;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
@@ -128,7 +129,9 @@ class RouteRegistryController extends Controller
         $stops = $this->workerRecords()->join('iomdms.route_stops as stop', 'stop.outside_worker_id', '=', 'w.user_id')
             ->where('stop.route_id', $route)->orderBy('stop.stop_sequence')->orderBy('stop.stop_id')
             ->select('w.user_id', 'u.name', 'w.address', 'w.latitude', 'w.longitude', 'stop.stop_sequence')
-            ->selectRaw("(w.zone_id = ? and u.role = ? and u.account_status = 'active' and s.status = 'active') as eligible", [$current->zone_id, UserRole::Worker->value])
+            ->selectRaw("(w.zone_id = ? and u.role = ? and u.account_status = 'active'
+                and u.email_verified_at is not null and u.password_set_at is not null
+                and s.onboarding_status = 'completed') as eligible", [$current->zone_id, UserRole::Worker->value])
             ->get();
         $workers = $reason === null ? $this->eligibleWorkers($current->zone_id)
             ->whereNotIn('w.user_id', $stops->pluck('user_id'))
@@ -224,7 +227,8 @@ class RouteRegistryController extends Controller
     private function eligibleWorkers(string $zone): Builder
     {
         return $this->workerRecords()->where('w.zone_id', $zone)->where('u.role', UserRole::Worker->value)
-            ->where('u.account_status', 'active')->where('s.status', 'active');
+            ->where('u.account_status', 'active')->whereNotNull('u.email_verified_at')
+            ->whereNotNull('u.password_set_at')->where('s.onboarding_status', 'completed');
     }
 
     /**
@@ -278,7 +282,7 @@ class RouteRegistryController extends Controller
             DB::select('select pg_advisory_xact_lock(?)', [81219001]);
             $actor = User::query()->whereKey($request->user()->getKey())->lockForUpdate()->first();
             abort_unless($actor instanceof User && $actor->supportedRole() === UserRole::Supervisor
-                && $actor->hasVerifiedEmail() && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
+                && StaffOnboarding::ready($actor, 'completed') && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
 
             return $mutation($actor);
         }, 3);

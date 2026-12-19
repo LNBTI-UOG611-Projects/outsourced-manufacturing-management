@@ -22,6 +22,8 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property UserRole|null $role
  * @property string $account_status
  * @property string $password_hash
+ * @property string|null $profile_pic
+ * @property Carbon|null $password_set_at
  * @property Carbon|null $email_verified_at
  * @property string|null $remember_token
  * @property string|null $two_factor_secret
@@ -86,6 +88,7 @@ class User extends Authenticatable implements MustVerifyEmail
         return [
             'role' => UserRole::class,
             'email_verified_at' => 'datetime',
+            'password_set_at' => 'datetime',
             'password_hash' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
         ];

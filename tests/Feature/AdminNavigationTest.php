@@ -37,6 +37,6 @@ test('admins retain functional personal account destinations and logout', functi
     $user = User::factory()->create(['role' => 'admin']);
     $this->actingAs($user)->get(route('profile.edit'))->assertOk();
     $this->get(route('security.edit'))->assertOk();
-    $this->post(route('logout'))->assertRedirect(route('home'));
+    $this->post(route('logout'))->assertRedirect(route('login'));
     $this->assertGuest();
 });

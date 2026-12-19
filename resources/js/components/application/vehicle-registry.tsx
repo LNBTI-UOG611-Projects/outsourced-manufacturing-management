@@ -1,5 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { useState } from 'react';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { index as adminIndex, store, update } from '@/routes/admin/vehicles';
 import { index as managerIndex } from '@/routes/manager/vehicles';
 import { index as supervisorIndex } from '@/routes/supervisor/vehicles';
 import { update as updateAvailability } from '@/routes/supervisor/vehicles/availability';
@@ -31,8 +30,6 @@ type Vehicle = {
         token: string;
     };
 };
-type Driver = { user_id: string; name: string };
-
 export type RegistryProps = {
     vehicles: {
         data: Vehicle[];
@@ -43,7 +40,6 @@ export type RegistryProps = {
         next_page_url: string | null;
     };
     filters: { search: string; status: string };
-    drivers: Driver[];
 };
 
 const primary =
@@ -64,20 +60,16 @@ function StatusOptions() {
 
 function VehicleDialog({
     vehicle,
-    drivers,
     close,
-    mode,
 }: {
-    vehicle: Vehicle | null;
-    drivers: Driver[];
+    vehicle: Vehicle;
     close: () => void;
-    mode: 'admin' | 'supervisor';
 }) {
     const [status, setStatus] = useState<Status>(
         vehicle?.status ?? 'available',
     );
     const [confirmed, setConfirmed] = useState(false);
-    const managesAvailability = mode === 'supervisor';
+    const managesAvailability = true;
     const availabilityChanged = vehicle !== null && status !== vehicle.status;
     const impact = vehicle?.assignment_impact;
     const warnsAboutAssignments =
@@ -85,11 +77,7 @@ function VehicleDialog({
         status === 'unavailable' &&
         impact &&
         (impact.scheduled > 0 || impact.in_progress > 0);
-    const action = vehicle
-        ? managesAvailability
-            ? updateAvailability(vehicle.vehicle_id)
-            : update(vehicle.vehicle_id)
-        : store();
+    const action = updateAvailability(vehicle.vehicle_id);
 
     return (
         <Dialog
@@ -101,16 +89,10 @@ function VehicleDialog({
             <DialogContent className="application-shell max-h-[90dvh] overflow-y-auto border-ash-200 bg-white text-soft-black sm:max-w-lg">
                 <DialogHeader>
                     <DialogTitle className="text-brand-blue">
-                        {managesAvailability
-                            ? 'Change vehicle availability'
-                            : vehicle
-                              ? 'Edit registration number'
-                              : 'Register vehicle'}
+                        Change vehicle availability
                     </DialogTitle>
                     <DialogDescription>
-                        {vehicle
-                            ? `Registered to ${vehicle.driver_name}. Vehicle ownership cannot be changed here.`
-                            : 'Select an eligible Driver who does not already own a vehicle. New vehicles start as available.'}
+                        Registered to {vehicle.driver_name}.
                     </DialogDescription>
                 </DialogHeader>
                 <Form action={action} onSuccess={close} className="grid gap-4">
@@ -122,53 +104,6 @@ function VehicleDialog({
                                     name="version"
                                     value={vehicle.version}
                                 />
-                            )}
-                            {!managesAvailability && (
-                                <div className="grid gap-2">
-                                    <Label htmlFor="vehicle-number">
-                                        Registration number
-                                    </Label>
-                                    <Input
-                                        id="vehicle-number"
-                                        name="number"
-                                        required
-                                        maxLength={40}
-                                        autoComplete="off"
-                                        defaultValue={vehicle?.number}
-                                        aria-invalid={!!errors.number}
-                                    />
-                                    <InputError message={errors.number} />
-                                </div>
-                            )}
-                            {!vehicle && (
-                                <div className="grid gap-2">
-                                    <Label htmlFor="vehicle-driver">
-                                        Driver
-                                    </Label>
-                                    <select
-                                        id="vehicle-driver"
-                                        name="driver"
-                                        className={select}
-                                        defaultValue=""
-                                        required
-                                        aria-invalid={!!errors.driver}
-                                    >
-                                        <option value="" disabled>
-                                            {drivers.length
-                                                ? 'Select a Driver'
-                                                : 'No eligible Drivers'}
-                                        </option>
-                                        {drivers.map((driver) => (
-                                            <option
-                                                key={driver.user_id}
-                                                value={driver.user_id}
-                                            >
-                                                {driver.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <InputError message={errors.driver} />
-                                </div>
                             )}
                             {managesAvailability && (
                                 <div className="grid gap-2">
@@ -253,13 +188,10 @@ function VehicleDialog({
                                         processing ||
                                         (managesAvailability &&
                                             (!availabilityChanged ||
-                                                !confirmed)) ||
-                                        (!vehicle && drivers.length === 0)
+                                                !confirmed))
                                     }
                                 >
-                                    {vehicle
-                                        ? 'Save changes'
-                                        : 'Register vehicle'}
+                                    Save changes
                                 </Button>
                             </DialogFooter>
                         </>
@@ -273,14 +205,12 @@ function VehicleDialog({
 export default function VehicleRegistry({
     vehicles,
     filters,
-    drivers,
     role,
-}: RegistryProps & { role: 'admin' | 'manager' | 'supervisor' }) {
-    const [dialog, setDialog] = useState<Vehicle | 'create' | null>(null);
-    const canManage = role !== 'manager';
+}: RegistryProps & { role: 'manager' | 'supervisor' }) {
+    const [dialog, setDialog] = useState<Vehicle | null>(null);
+    const canManage = role === 'supervisor';
     const title = role === 'supervisor' ? 'Vehicles & Drivers' : 'Vehicles';
     const index = {
-        admin: adminIndex,
         manager: managerIndex,
         supervisor: supervisorIndex,
     }[role];
@@ -298,15 +228,6 @@ export default function VehicleRegistry({
                         availability and journey eligibility.
                     </p>
                 </div>
-                {role === 'admin' && (
-                    <Button
-                        className={primary}
-                        onClick={() => setDialog('create')}
-                    >
-                        <Plus aria-hidden="true" />
-                        Register vehicle
-                    </Button>
-                )}
             </div>
             <Form
                 action={index()}
@@ -396,12 +317,10 @@ export default function VehicleRegistry({
                                             variant="outline"
                                             className={outline}
                                             size="sm"
-                                            aria-label={`${role === 'admin' ? 'Edit registration for' : 'Change availability for'} ${vehicle.number}`}
+                                            aria-label={`Change availability for ${vehicle.number}`}
                                             onClick={() => setDialog(vehicle)}
                                         >
-                                            {role === 'admin'
-                                                ? 'Edit number'
-                                                : 'Change availability'}
+                                            Change availability
                                         </Button>
                                     </td>
                                 )}
@@ -455,12 +374,7 @@ export default function VehicleRegistry({
                 </div>
             </nav>
             {canManage && dialog && (
-                <VehicleDialog
-                    vehicle={dialog === 'create' ? null : dialog}
-                    drivers={drivers}
-                    mode={role}
-                    close={() => setDialog(null)}
-                />
+                <VehicleDialog vehicle={dialog} close={() => setDialog(null)} />
             )}
         </div>
     );

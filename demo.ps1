@@ -1,5 +1,6 @@
 param([ValidateSet('start','stop','verify','init','backup')][string]$Action = 'start')
 $ErrorActionPreference = 'Stop'
+if ($Action -eq 'init') { throw 'Legacy demo initialization is retired. Preserve the demo and use php artisan iomdms:database --database=<new_integration_database> for a new foundation.' }
 Set-Location $PSScriptRoot
 $router = Join-Path $PSScriptRoot 'vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php'
 if ($Action -eq 'stop') {
@@ -40,41 +41,8 @@ $action = getenv('DEMO_ACTION');
 if (!$app->environment('local') || $db->getConfig('url') || $db->getDriverName() !== 'pgsql' || $db->getConfig('host') !== '127.0.0.1' || $db->getDatabaseName() !== $name) {
     throw new RuntimeException('Unexpected effective demo configuration.');
 }
-if ($action === 'init') {
-    $config = $db->getConfig();
-    $config['database'] = 'postgres';
-    config(['database.connections.demo_admin' => $config]);
-    $admin = Illuminate\Support\Facades\DB::connection('demo_admin');
-    if ($admin->scalar('select current_database()') !== 'postgres') throw new RuntimeException('Unexpected maintenance database.');
-    // CREATE DATABASE fails closed if the target already exists.
-    $admin->statement('CREATE DATABASE iomdms_vismal_demo TEMPLATE template0');
-}
 if ($db->scalar('select current_database()') !== $name || $db->scalar('select host(inet_server_addr())') !== '127.0.0.1') throw new RuntimeException('Unexpected PostgreSQL identity.');
 echo "Verified local PostgreSQL database $name\n";
-if ($action === 'init') {
-    $db->unprepared(file_get_contents(database_path('sql/IOMDMS_confirmed_schema.sql')));
-    $exit = Illuminate\Support\Facades\Artisan::call('migrate', ['--path' => [
-        'database/migrations/2026_11_17_135029_add_fortify_columns_to_system_users_table.php',
-        'database/migrations/2026_11_17_164143_create_password_reset_tokens_table.php',
-        'database/migrations/2026_12_04_000000_add_status_to_net_types_table.php',
-        'database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php',
-        'database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php',
-        'database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php',
-        'database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php',
-    ], '--force' => true]);
-    if ($exit !== 0) throw new RuntimeException('Demo authentication migration failed.');
-    $password = bin2hex(random_bytes(12));
-    $db->transaction(function () use ($password) {
-        foreach (App\UserRole::cases() as $role) {
-            $user = new App\Models\User(['name' => 'Demo '.$role->name, 'email' => 'demo.'. $role->value .'@example.com', 'password_hash' => $password]);
-            $user->role = $role;
-            $user->account_status = 'active';
-            $user->email_verified_at = now();
-            $user->saveOrFail();
-        }
-    });
-    echo "Local synthetic password: $password\n";
-}
 if ($action === 'backup') {
     $archive = sys_get_temp_dir().DIRECTORY_SEPARATOR.$name.'-'.bin2hex(random_bytes(6)).'.dump';
     putenv('PGPASSWORD='.$db->getConfig('password'));

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Settings;
 
+use App\Actions\WriteStaffProfile;
 use App\Concerns\ProfileValidationRules;
 use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -32,6 +33,10 @@ class ProfileUpdateRequest extends FormRequest
             abort(403);
         }
 
-        return $this->profileRules($user);
+        $staffRules = WriteStaffProfile::rules($this, $user->supportedRole(), $user);
+        $staffRules['zone_id'] = ['missing'];
+        $staffRules['description'] = ['missing'];
+
+        return [...$this->profileRules($user), ...$staffRules];
     }
 }

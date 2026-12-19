@@ -50,17 +50,10 @@ export default function ApplicationSidebar({
             </div>
             <nav
                 aria-label="Application navigation"
-                className={cn(
-                    'flex-1 space-y-3 px-4 pb-3',
-                    navigation.length > 4 &&
-                        'application-nav-scroll min-h-0 overflow-y-auto',
-                )}
+                className="application-nav-scroll min-h-0 flex-1 space-y-0.5 overflow-y-auto px-4 pb-3"
             >
                 {navigation.map((group) => (
                     <div key={group.label}>
-                        <h2 className="mb-1 px-3 text-[11px] font-semibold tracking-[0.12em] text-white/55 uppercase">
-                            {group.label}
-                        </h2>
                         <ul className="space-y-0.5">
                             {group.items.map((item) => {
                                 if (!item.href) {
@@ -116,30 +109,11 @@ export default function ApplicationSidebar({
                                     </li>
                                 );
                             })}
-                            {group.label === 'Account' && (
-                                <li>
-                                    <Link
-                                        href={logout()}
-                                        as="button"
-                                        onClick={onNavigate}
-                                        className={cn(
-                                            itemClass,
-                                            'bg-brand-red-light text-brand-red hover:bg-brand-red-light/90 hover:text-brand-red',
-                                        )}
-                                    >
-                                        <LogOut
-                                            aria-hidden="true"
-                                            className="size-[18px] shrink-0"
-                                        />
-                                        Logout
-                                    </Link>
-                                </li>
-                            )}
                         </ul>
                     </div>
                 ))}
             </nav>
-            <div className="mt-auto flex shrink-0 items-center gap-3 border-t border-white/10 px-5 py-4">
+            <div className="mt-auto flex shrink-0 items-center gap-3 border-t border-white/10 px-5 pt-4 pb-3">
                 <Avatar className="size-10">
                     <AvatarImage
                         src={auth.user.profile_pic ?? undefined}
@@ -164,6 +138,23 @@ export default function ApplicationSidebar({
                         {auth.user.email}
                     </p>
                 </div>
+            </div>
+            <div className="shrink-0 px-4 pb-4">
+                <Link
+                    href={logout()}
+                    as="button"
+                    onClick={onNavigate}
+                    className={cn(
+                        itemClass,
+                        'bg-brand-red-light text-brand-red hover:bg-brand-red-light/90 hover:text-brand-red',
+                    )}
+                >
+                    <LogOut
+                        aria-hidden="true"
+                        className="size-[18px] shrink-0"
+                    />
+                    Logout
+                </Link>
             </div>
         </div>
     );

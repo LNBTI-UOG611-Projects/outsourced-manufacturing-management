@@ -5,7 +5,6 @@ import {
     Factory,
     FileSignature,
     LayoutDashboard,
-    LockKeyhole,
     MapPinned,
     ReceiptText,
     Route,
@@ -19,7 +18,6 @@ import { index as journeys } from '@/routes/manager/journeys';
 import { index as routes } from '@/routes/manager/routes';
 import { index as vehicles } from '@/routes/manager/vehicles';
 import { edit as profile } from '@/routes/profile';
-import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
 export const managerNavigation: ApplicationNavigationGroup[] = [
     {
@@ -66,9 +64,6 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
     },
     {
         label: 'Account',
-        items: [
-            { title: 'My Profile', href: profile.url(), icon: UserRound },
-            { title: 'Security', href: security.url(), icon: LockKeyhole },
-        ],
+        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];

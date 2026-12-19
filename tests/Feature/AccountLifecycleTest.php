@@ -17,8 +17,8 @@ test('staff profile state distinguishes account status from required subtype and
     $worker = User::factory()->create(['role' => 'outside_worker']);
     $driver = User::factory()->create(['role' => 'delivery_staff']);
     DB::table('iomdms.company_staff')->insert([
-        ['user_id' => $manager->user_id, 'employee_code' => 'M-100', 'status' => 'active'],
-        ['user_id' => $worker->user_id, 'employee_code' => 'W-100', 'status' => 'inactive'],
+        ['user_id' => $manager->user_id, 'employee_code' => 'M-100', 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()],
+        ['user_id' => $worker->user_id, 'employee_code' => 'W-100', 'onboarding_status' => 'pending', 'onboarding_completed_at' => null],
     ]);
     DB::table('iomdms.managers')->insert(['user_id' => $manager->user_id]);
     $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone', 'delivery_day' => 1], 'zone_id');
@@ -29,7 +29,7 @@ test('staff profile state distinguishes account status from required subtype and
     expect($byId[$admin->user_id]['profile_state'])->toBe('not_required')
         ->and($byId[$manager->user_id]['profile_state'])->toBe('complete')
         ->and($byId[$driver->user_id]['profile_state'])->toBe('incomplete')
-        ->and($byId[$worker->user_id]['profile_state'])->toBe('inactive')
+        ->and($byId[$worker->user_id]['profile_state'])->toBe('pending')
         ->and($byId[$worker->user_id]['worker_zone_name'])->toBe('Test zone');
 });
 
@@ -92,7 +92,7 @@ test('opposing admin deactivations leave at least one active admin', function ()
 test('lifecycle rejects an actor deactivated after initial authentication', function () {
     $actor = User::factory()->create(['role' => 'admin']);
     $otherAdmin = User::factory()->create(['role' => 'admin']);
-    $target = User::factory()->create(['role' => 'manager']);
+    $target = completedStaffTestUser('manager');
 
     $this->actingAs($actor);
     DB::table('iomdms.system_users')->where('user_id', $actor->user_id)->update(['account_status' => 'deactivated']);
@@ -107,7 +107,7 @@ test('lifecycle rejects an actor deactivated after initial authentication', func
 
 test('revoked session cannot access protected pages or become valid after reactivation', function () {
     $admin = User::factory()->create(['role' => 'admin']);
-    $target = User::factory()->create(['role' => 'manager']);
+    $target = completedStaffTestUser('manager');
     $this->actingAs($target)->get(route('manager.dashboard'))->assertOk();
     $oldFingerprint = session('account_session_fingerprint');
     $this->actingAs($admin)->put(route('admin.accounts.status', $target), lifecyclePayload())->assertSessionHasNoErrors();
@@ -118,7 +118,7 @@ test('revoked session cannot access protected pages or become valid after reacti
 
 test('reactivating before an old session checks in does not restore that session', function () {
     $admin = User::factory()->create(['role' => 'admin']);
-    $target = User::factory()->create(['role' => 'manager']);
+    $target = completedStaffTestUser('manager');
     $this->actingAs($target)->get(route('manager.dashboard'))->assertOk();
     $oldFingerprint = session('account_session_fingerprint');
 
@@ -158,18 +158,18 @@ test('worker stock commitments are reported without altering historical records'
     $admin = User::factory()->create(['role' => 'admin']);
     $worker = User::factory()->create(['role' => 'outside_worker']);
     $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone', 'delivery_day' => 2], 'zone_id');
-    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->user_id, 'employee_code' => 'W-200', 'status' => 'active']);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->user_id, 'employee_code' => 'W-200', 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zoneId, 'address' => 'Test location']);
     $stockId = DB::table('iomdms.stocks')->insertGetId(['outside_worker_id' => $worker->user_id, 'week_start_date' => '2026-12-07', 'planned_quantity' => 3, 'status' => 'planned'], 'stock_id');
     $this->actingAs($admin)->getJson(route('admin.accounts.responsibilities', $worker))->assertJsonPath('warnings.0', '1 planned or in-progress stock commitment(s) require Supervisor review.');
     $this->put(route('admin.accounts.status', $worker), lifecyclePayload())->assertSessionHasNoErrors();
     $this->assertDatabaseHas('iomdms.stocks', ['stock_id' => $stockId, 'outside_worker_id' => $worker->user_id, 'status' => 'planned']);
-    $this->assertDatabaseHas('iomdms.company_staff', ['user_id' => $worker->user_id, 'status' => 'active']);
+    $this->assertDatabaseHas('iomdms.company_staff', ['user_id' => $worker->user_id, 'onboarding_status' => 'completed']);
 });
 
 test('audit failure rolls back the status change', function () {
     $admin = User::factory()->create(['role' => 'admin']);
-    $target = User::factory()->create(['role' => 'manager']);
+    $target = completedStaffTestUser('manager');
     $this->actingAs($admin)->get(route('admin.accounts'))->assertOk();
     DB::statement("ALTER TABLE iomdms.audit_logs ADD CHECK (action <> 'account.deactivated') NOT VALID");
     $this->withoutExceptionHandling();

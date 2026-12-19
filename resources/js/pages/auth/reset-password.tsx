@@ -1,4 +1,8 @@
 import { Form, Head } from '@inertiajs/react';
+import { useState } from 'react';
+import PasswordStrength, {
+    isStrongPassword,
+} from '@/components/password-strength';
 import { ArrowRight, KeyRound } from 'lucide-react';
 import { LoginLayout } from '@/pages/auth/login';
 import InputError from '@/components/input-error';
@@ -22,6 +26,8 @@ const readOnlyFieldClass =
     'h-12 cursor-default rounded-lg border-ash-200 bg-ash-100 px-4 text-base text-ash-600 shadow-none focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/15 md:text-base dark:bg-ash-100';
 
 export default function ResetPassword({ token, email, passwordRules }: Props) {
+    const [password, setPassword] = useState('');
+    const [confirmation, setConfirmation] = useState('');
     return (
         <>
             <Head title="Reset password" />
@@ -102,12 +108,17 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                                         : undefined
                                 }
                                 name="password"
+                                value={password}
+                                onChange={(event) =>
+                                    setPassword(event.target.value)
+                                }
                                 autoComplete="new-password"
                                 className={fieldClass}
                                 autoFocus
                                 placeholder="Enter new password"
                                 passwordrules={passwordRules}
                             />
+                            <PasswordStrength value={password} />
                             <InputError
                                 id="reset-password-error"
                                 role="alert"
@@ -134,6 +145,10 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                                         : undefined
                                 }
                                 name="password_confirmation"
+                                value={confirmation}
+                                onChange={(event) =>
+                                    setConfirmation(event.target.value)
+                                }
                                 autoComplete="new-password"
                                 className={fieldClass}
                                 placeholder="Re-enter new password"
@@ -150,7 +165,11 @@ export default function ResetPassword({ token, email, passwordRules }: Props) {
                         <Button
                             type="submit"
                             className="mt-1 h-12 w-full gap-2 rounded-lg bg-brand-blue text-sm font-semibold text-white shadow-none transition-colors hover:bg-brand-blue-hover focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/25 disabled:cursor-not-allowed disabled:opacity-70 dark:hover:bg-brand-blue-hover"
-                            disabled={processing}
+                            disabled={
+                                processing ||
+                                !isStrongPassword(password) ||
+                                password !== confirmation
+                            }
                             data-test="reset-password-button"
                         >
                             {processing && <Spinner />}

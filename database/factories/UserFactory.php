@@ -23,6 +23,7 @@ class UserFactory extends Factory
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'email_verified_at' => now(),
+            'password_set_at' => now(),
             'password_hash' => static::$password ??= Hash::make('password'),
             'role' => 'outside_worker',
             'account_status' => 'active',

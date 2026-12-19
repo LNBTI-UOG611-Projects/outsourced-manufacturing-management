@@ -8,12 +8,13 @@ use App\Http\Controllers\DriverRouteWorkspaceController;
 use App\Http\Controllers\JourneyAssignmentController;
 use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Controllers\StaffOnboardingController;
 use App\Http\Controllers\VehicleRegistryController;
 use App\Http\Middleware\AllowDistributionSpike;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'welcome')->name('home');
+Route::get('/', fn () => to_route('login'))->name('home');
 Route::get('session-status', SessionStatusController::class)->name('session.status');
 
 Route::middleware(AllowDistributionSpike::class)->prefix('distribution-spike')->name('distribution-spike.')->group(function () {
@@ -29,7 +30,15 @@ Route::middleware(AllowDistributionSpike::class)->prefix('distribution-spike')->
     });
 });
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware('auth')->prefix('complete-account')->name('onboarding.')->group(function () {
+    Route::get('/', [StaffOnboardingController::class, 'show'])->name('show');
+    Route::get('photo', [StaffOnboardingController::class, 'photo'])->name('photo');
+    Route::post('photo', [StaffOnboardingController::class, 'upload'])->middleware('throttle:10,1,onboarding-photo')->name('upload');
+    Route::post('location', [StaffOnboardingController::class, 'location'])->middleware('throttle:20,1,onboarding-location')->name('location');
+    Route::post('finish', [StaffOnboardingController::class, 'complete'])->middleware('throttle:10,1,onboarding-finish')->name('complete');
+});
+
+Route::middleware('auth')->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
     Route::inertia('admin/dashboard', 'admin/dashboard')->middleware('role:'.UserRole::Admin->value)->name('admin.dashboard');
@@ -37,6 +46,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('user-accounts', [AccountController::class, 'index'])->name('accounts');
         Route::post('user-accounts', [AccountController::class, 'store'])->name('accounts.store');
         Route::put('user-accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+        Route::get('user-accounts/{account}/photo', [AccountController::class, 'photo'])->name('accounts.photo');
         Route::post('user-accounts/{account}/setup-link', [AccountController::class, 'resendSetup'])->name('accounts.setup-link');
         Route::get('user-accounts/{account}/responsibilities', [AccountLifecycleController::class, 'show'])->name('accounts.responsibilities');
         Route::put('user-accounts/{account}/status', [AccountLifecycleController::class, 'update'])->name('accounts.status');
@@ -48,11 +58,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::inertia('manager/dashboard', 'manager/dashboard')->middleware('role:'.UserRole::Manager->value)->name('manager.dashboard');
     Route::inertia('supervisor/dashboard', 'supervisor/dashboard')->middleware('role:'.UserRole::Supervisor->value)->name('supervisor.dashboard');
-    Route::middleware('role:'.UserRole::Admin->value)->prefix('admin/vehicles')->name('admin.vehicles.')->group(function () {
-        Route::get('/', [VehicleRegistryController::class, 'index'])->name('index');
-        Route::post('/', [VehicleRegistryController::class, 'store'])->name('store');
-        Route::patch('{vehicle}', [VehicleRegistryController::class, 'update'])->whereUuid('vehicle')->name('update');
-    });
     Route::get('manager/vehicles', [VehicleRegistryController::class, 'index'])
         ->middleware('role:'.UserRole::Manager->value)->name('manager.vehicles.index');
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/vehicles')->name('supervisor.vehicles.')->group(function () {

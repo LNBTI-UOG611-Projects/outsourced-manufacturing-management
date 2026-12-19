@@ -1,10 +1,26 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import {
+    Check,
+    Circle,
+    ChevronDown,
+    Expand,
+    Pencil,
+    ShieldCheck,
+    TriangleAlert,
+    Plus,
+    Search,
+} from 'lucide-react';
 import { FormEvent, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import AccountController from '@/actions/App/Http/Controllers/Admin/AccountController';
 import AccountLifecycleController from '@/actions/App/Http/Controllers/Admin/AccountLifecycleController';
-import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -26,10 +42,23 @@ type Account = {
     email_verified_at: string | null;
     employee_code: string | null;
     contact_no: string | null;
-    staff_status: string | null;
-    profile_state: 'not_required' | 'incomplete' | 'inactive' | 'complete';
+    nic: string | null;
+    description: string | null;
+    address: string | null;
+    zone_id: string | null;
+    driver_zone_name: string | null;
+    vehicle_number: string | null;
+    vehicle_status: string | null;
+    password_set_at: string | null;
+    profile_pic: string | null;
+    has_profile_photo: boolean;
+    setup_resend_available_at: number;
+    latitude: string | number | null;
+    longitude: string | number | null;
+    profile_state: 'not_required' | 'incomplete' | 'pending' | 'complete';
     worker_zone_name: string | null;
     licence_no: string | null;
+    two_factor_enabled: boolean;
 };
 type PageData = {
     data: Account[];
@@ -39,8 +68,129 @@ type PageData = {
     prev_page_url: string | null;
     next_page_url: string | null;
 };
-type Filters = { search: string; role: string; status: string };
-type Role = { value: string; label: string };
+type Filters = {
+    search: string;
+    role: string;
+    status: string;
+    zone_id: string;
+};
+const zoneRoles = ['supervisor', 'delivery_staff', 'outside_worker'];
+const staffFields = {
+    contact_no: '',
+    nic: '',
+    description: '',
+    zone_id: '',
+    address: '',
+    licence_no: '',
+    vehicle_number: '',
+    vehicle_status: 'unavailable',
+};
+
+type Role = {
+    value: string;
+    label: string;
+    employee_code_preview: string | null;
+};
+
+function SearchOptions({
+    id,
+    value,
+    options,
+    placeholder,
+    onChange,
+    floating = false,
+}: {
+    id: string;
+    value: string;
+    options: { value: string; label: string }[];
+    placeholder: string;
+    onChange: (value: string) => void;
+    floating?: boolean;
+}) {
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState('');
+    const results = options.filter((option) =>
+        option.label.toLowerCase().includes(search.trim().toLowerCase()),
+    );
+
+    return (
+        <div
+            className="relative space-y-1"
+            onBlur={(event) => {
+                if (
+                    floating &&
+                    !event.currentTarget.contains(event.relatedTarget)
+                ) {
+                    setOpen(false);
+                }
+            }}
+            onKeyDown={(event) => {
+                if (event.key === 'Escape' && open) {
+                    event.stopPropagation();
+                    setOpen(false);
+                    document.getElementById(id)?.focus();
+                }
+            }}
+        >
+            <Button
+                type="button"
+                id={id}
+                variant="outline"
+                className="w-full justify-between font-normal"
+                aria-expanded={open}
+                aria-controls={id + '-choices'}
+                onClick={() => {
+                    setSearch('');
+                    setOpen(!open);
+                }}
+            >
+                <span>
+                    {options.find((option) => option.value === value)?.label ??
+                        placeholder}
+                </span>
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+            </Button>
+            {open && (
+                <div
+                    id={id + '-choices'}
+                    className={`space-y-1 rounded-md border border-ash-200 bg-ash-50 p-1.5 ${floating ? 'absolute top-full left-0 z-30 mt-1 w-full shadow-lg' : ''}`}
+                >
+                    <Input
+                        aria-label={placeholder + ' search'}
+                        placeholder="Search..."
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter') event.preventDefault();
+                        }}
+                    />
+                    <div className="account-dialog-scroll max-h-27 overflow-y-auto overscroll-contain">
+                        {results.length === 0 && (
+                            <p className="px-2 py-1 text-sm text-ash-600">
+                                No matches
+                            </p>
+                        )}
+                        {results.map((option) => (
+                            <button
+                                type="button"
+                                key={option.value}
+                                aria-pressed={option.value === value}
+                                className="block h-9 w-full rounded px-2 text-left text-sm hover:bg-brand-blue-light aria-pressed:bg-brand-blue-light"
+                                onClick={() => {
+                                    onChange(option.value);
+                                    setOpen(false);
+                                    document.getElementById(id)?.focus();
+                                }}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
 
 function showAccountNotice(value: unknown) {
     if (typeof value !== 'string' || value.length === 0) {
@@ -66,18 +216,33 @@ export default function UserAccounts({
     accounts,
     filters,
     roles,
+    zones,
     notice,
 }: {
     accounts: PageData;
     filters: Filters;
     roles: Role[];
+    zones: { zone_id: string; zone_name: string }[];
     notice?: string;
 }) {
+    const [clock, setClock] = useState(() => Date.now() / 1000);
+    const [resending, setResending] = useState<string | null>(null);
+    const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
+    useEffect(() => {
+        const interval = window.setInterval(
+            () => setClock(Date.now() / 1000),
+            1000,
+        );
+        return () => window.clearInterval(interval);
+    }, []);
     const [search, setSearch] = useState(filters.search);
     const [role, setRole] = useState(filters.role);
     const [status, setStatus] = useState(filters.status);
+    const [zone, setZone] = useState(filters.zone_id);
     const [editing, setEditing] = useState<Account | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
+    const [detailsId, setDetailsId] = useState<string | null>(null);
+    const [createStep, setCreateStep] = useState(1);
     const [confirmEdit, setConfirmEdit] = useState(false);
     const [loading, setLoading] = useState(false);
     const [lifecycleAccount, setLifecycleAccount] = useState<Account | null>(
@@ -92,7 +257,34 @@ export default function UserAccounts({
         reason: '',
         confirmed: false,
     });
-    const form = useForm({ name: '', email: '', role: 'outside_worker' });
+    const form = useForm({
+        name: '',
+        email: '',
+        role: '',
+        confirmed: false,
+        ...staffFields,
+    });
+
+    const worker = form.data.role === 'outside_worker';
+    const driver = form.data.role === 'delivery_staff';
+    const showStaff = Boolean(
+        form.data.role &&
+        form.data.role !== 'admin' &&
+        (!editing || editing.employee_code),
+    );
+    const requiredMissing =
+        !form.data.name.trim() ||
+        !form.data.email.trim() ||
+        !form.data.role ||
+        (showStaff &&
+            (((worker || driver) && !form.data.zone_id) ||
+                (worker && !form.data.address.trim()) ||
+                (!editing &&
+                    (!form.data.contact_no.trim() ||
+                        !form.data.nic.trim() ||
+                        (driver &&
+                            (!form.data.vehicle_number.trim() ||
+                                !form.data.licence_no.trim()))))));
 
     useEffect(() => {
         showAccountNotice(notice);
@@ -102,14 +294,20 @@ export default function UserAccounts({
         setSearch(filters.search);
         setRole(filters.role);
         setStatus(filters.status);
-    }, [filters.search, filters.role, filters.status]);
+        setZone(filters.zone_id);
+    }, [filters.search, filters.role, filters.status, filters.zone_id]);
 
     function applyFilters(event?: FormEvent, selectedRole = role) {
         event?.preventDefault();
         setLoading(true);
         router.get(
             AccountController.index.url(),
-            { search, role: selectedRole, status },
+            {
+                search,
+                role: selectedRole,
+                status,
+                zone_id: zoneRoles.includes(selectedRole) ? zone : '',
+            },
             {
                 preserveState: true,
                 replace: true,
@@ -120,6 +318,7 @@ export default function UserAccounts({
 
     function selectRole(selectedRole: string) {
         setRole(selectedRole);
+        if (!zoneRoles.includes(selectedRole)) setZone('');
         applyFilters(undefined, selectedRole);
     }
 
@@ -127,6 +326,7 @@ export default function UserAccounts({
         setSearch('');
         setRole('');
         setStatus('');
+        setZone('');
         setLoading(true);
         router.get(
             AccountController.index.url(),
@@ -140,17 +340,34 @@ export default function UserAccounts({
     }
 
     function openCreate() {
+        setCreateStep(1);
         setEditing(null);
         setConfirmEdit(false);
-        form.setData({ name: '', email: '', role: 'outside_worker' });
+        form.setData({
+            name: '',
+            email: '',
+            role: '',
+            confirmed: false,
+            ...staffFields,
+        });
         form.clearErrors();
         setDialogOpen(true);
     }
 
     function openEdit(account: Account) {
+        setDetailsId(null);
+        setCreateStep(2);
         setEditing(account);
         setConfirmEdit(false);
         form.setData({
+            ...staffFields,
+            confirmed: false,
+            contact_no: account.contact_no ?? '',
+            nic: account.nic ?? '',
+            description: account.description ?? '',
+            zone_id: account.zone_id ?? '',
+            address: account.address ?? '',
+            licence_no: account.licence_no ?? '',
             name: account.name,
             email: account.email,
             role: account.role,
@@ -161,16 +378,57 @@ export default function UserAccounts({
 
     function submit(event: FormEvent) {
         event.preventDefault();
-        if (editing && !confirmEdit) {
+        if (!editing && createStep === 1) {
+            if (
+                form.data.role &&
+                form.data.name.trim() &&
+                form.data.email.trim()
+            )
+                setCreateStep(2);
+            return;
+        }
+        if (!confirmEdit || requiredMissing || form.processing) {
             return;
         }
         const options = {
             preserveScroll: true,
+            onError: (errors: Record<string, string>) => {
+                if (!editing && (errors.name || errors.email || errors.role))
+                    setCreateStep(1);
+            },
             onSuccess: (page: { props: Record<string, unknown> }) => {
                 setDialogOpen(false);
                 showAccountNotice(page.props.notice);
             },
         };
+        form.transform(
+            ({
+                name,
+                email,
+                role: selectedRole,
+                contact_no,
+                nic,
+                description,
+                zone_id,
+                address,
+                licence_no,
+                vehicle_number,
+                vehicle_status,
+            }) => ({
+                name,
+                email,
+                ...(!editing
+                    ? { role: selectedRole, confirmed: confirmEdit }
+                    : {}),
+                ...(showStaff ? { contact_no, nic, description } : {}),
+                ...(showStaff && (worker || driver) ? { zone_id } : {}),
+                ...(showStaff && worker ? { address } : {}),
+                ...(showStaff && driver ? { licence_no } : {}),
+                ...(!editing && driver
+                    ? { vehicle_number, vehicle_status }
+                    : {}),
+            }),
+        );
         if (editing) {
             form.put(AccountController.update.url(editing.user_id), options);
         } else {
@@ -179,6 +437,7 @@ export default function UserAccounts({
     }
 
     async function openLifecycle(account: Account) {
+        setDetailsId(null);
         setLifecycleAccount(account);
         setWarnings([]);
         setWarningsFailed(false);
@@ -240,7 +499,7 @@ export default function UserAccounts({
                         </p>
                     </div>
                     <Button onClick={openCreate}>
-                        <Plus aria-hidden="true" /> Create account
+                        <Plus aria-hidden="true" /> Create user
                     </Button>
                 </header>
                 <form
@@ -265,19 +524,46 @@ export default function UserAccounts({
                         </div>
                         <div className="min-w-36 space-y-1">
                             <Label htmlFor="status-filter">Status</Label>
-                            <select
+                            <SearchOptions
                                 id="status-filter"
                                 value={status}
-                                onChange={(event) =>
-                                    setStatus(event.target.value)
-                                }
-                                className="h-9 w-full rounded-md border border-ash-200 bg-white px-3 text-sm"
-                            >
-                                <option value="">All statuses</option>
-                                <option value="active">Active</option>
-                                <option value="deactivated">Deactivated</option>
-                            </select>
+                                onChange={setStatus}
+                                placeholder="All statuses"
+                                floating
+                                options={[
+                                    { value: '', label: 'All statuses' },
+                                    { value: 'active', label: 'Active' },
+                                    {
+                                        value: 'deactivated',
+                                        label: 'Deactivated',
+                                    },
+                                    { value: 'verified', label: 'Verified' },
+                                    {
+                                        value: 'not_verified',
+                                        label: 'Not verified',
+                                    },
+                                ]}
+                            />
                         </div>
+                        {zoneRoles.includes(role) && (
+                            <div className="min-w-44 space-y-1">
+                                <Label htmlFor="zone-filter">Zone</Label>
+                                <SearchOptions
+                                    id="zone-filter"
+                                    floating
+                                    value={zone}
+                                    options={[
+                                        { value: '', label: 'All zones' },
+                                        ...zones.map((item) => ({
+                                            value: item.zone_id,
+                                            label: item.zone_name,
+                                        })),
+                                    ]}
+                                    placeholder="All zones"
+                                    onChange={setZone}
+                                />
+                            </div>
+                        )}
                         <Button
                             type="submit"
                             variant="outline"
@@ -285,12 +571,15 @@ export default function UserAccounts({
                             className="border-brand-blue text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue"
                         >
                             <Search aria-hidden="true" />{' '}
-                            {loading ? 'Loading…' : 'Apply filters'}
+                            {loading ? 'Loading...' : 'Apply filters'}
                         </Button>
                         <Button
                             type="button"
                             variant="ghost"
-                            disabled={loading || (!search && !role && !status)}
+                            disabled={
+                                loading ||
+                                (!search && !role && !status && !zone)
+                            }
                             onClick={clearFilters}
                             className="text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue"
                         >
@@ -316,223 +605,486 @@ export default function UserAccounts({
                         ))}
                     </div>
                 </form>
-                <section
-                    aria-label="Accounts"
-                    className="overflow-hidden rounded-xl border border-border bg-background"
-                >
-                    <div className="overflow-x-auto">
-                        <table className="w-full min-w-[900px] text-left text-sm">
-                            <thead className="bg-brand-blue text-white">
-                                <tr>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 font-medium"
-                                    >
-                                        Name
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Email
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Role
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Status
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Verification
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Staff profile
-                                    </th>
-                                    <th
-                                        scope="col"
-                                        className="px-4 py-3 text-center font-medium"
-                                    >
-                                        Actions
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border">
-                                {accounts.data.map((account) => (
-                                    <tr key={account.user_id}>
-                                        <td className="px-4 py-3 font-medium">
+
+                <TooltipProvider delayDuration={150}>
+                    <section
+                        aria-label="Accounts"
+                        className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3"
+                    >
+                        {accounts.data.map((account) => {
+                            const locationReady =
+                                account.latitude != null &&
+                                account.longitude != null &&
+                                Number.isFinite(Number(account.latitude)) &&
+                                Number.isFinite(Number(account.longitude)) &&
+                                Math.abs(Number(account.latitude)) <= 90 &&
+                                Math.abs(Number(account.longitude)) <= 180;
+                            const checks = [
+                                {
+                                    label: 'Email',
+                                    done: Boolean(account.email_verified_at),
+                                    reason: 'Email verification is pending.',
+                                },
+                                {
+                                    label: 'Password',
+                                    done: Boolean(account.password_set_at),
+                                    reason: 'The user has not established their password.',
+                                },
+                                {
+                                    label: 'Photo',
+                                    done: account.has_profile_photo,
+                                    reason: 'A profile picture has not been uploaded.',
+                                },
+                                ...(account.role === 'outside_worker'
+                                    ? [
+                                          {
+                                              label: 'Location',
+                                              done: locationReady,
+                                              reason: 'Valid latitude and longitude have not been saved.',
+                                          },
+                                      ]
+                                    : []),
+                            ];
+                            const verified = checks.every(
+                                (check) => check.done,
+                            );
+                            const fields = [
+                                ['Employee code', account.employee_code],
+                                ['Contact number', account.contact_no],
+                                ['NIC', account.nic],
+                                ['Description', account.description],
+                                [
+                                    'Zone',
+                                    account.worker_zone_name ||
+                                        account.driver_zone_name,
+                                ],
+                                ['Address', account.address],
+                                ['Driving licence', account.licence_no],
+                                ['Vehicle', account.vehicle_number],
+                                ...(account.role === 'outside_worker'
+                                    ? [
+                                          ['Latitude', account.latitude],
+                                          ['Longitude', account.longitude],
+                                      ]
+                                    : []),
+                            ];
+                            const identity = (
+                                <header className="flex gap-3">
+                                    <Avatar className="size-14">
+                                        <AvatarImage
+                                            src={
+                                                account.profile_pic ?? undefined
+                                            }
+                                            alt={account.name}
+                                            className="object-cover"
+                                        />
+                                        <AvatarFallback className="bg-brand-blue-light font-semibold text-brand-blue">
+                                            {account.name
+                                                .trim()
+                                                .slice(0, 1)
+                                                .toUpperCase()}
+                                        </AvatarFallback>
+                                    </Avatar>
+                                    <div className="min-w-0">
+                                        <h2 className="font-semibold break-words">
                                             {account.name}
-                                        </td>
-                                        <td className="px-4 py-3 text-center text-muted-foreground">
+                                        </h2>
+                                        <p className="text-sm break-all text-ash-600">
                                             {account.email}
-                                        </td>
-                                        <td className="px-4 py-3 text-center">
+                                        </p>
+                                        <p className="mt-1 text-sm font-medium text-brand-blue">
                                             {roles.find(
                                                 (item) =>
                                                     item.value === account.role,
                                             )?.label ?? account.role}
-                                        </td>
-                                        <td className="px-4 py-3 text-center">
-                                            <Badge
+                                        </p>
+                                    </div>
+                                </header>
+                            );
+                            const needsLinks =
+                                account.account_status === 'active' &&
+                                (!account.email_verified_at ||
+                                    !account.password_set_at);
+                            const seeMore = (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    className="ml-auto gap-2 text-brand-blue hover:bg-brand-blue-light"
+                                    id={`account-details-${account.user_id}`}
+                                    onClick={() =>
+                                        setDetailsId(account.user_id)
+                                    }
+                                >
+                                    See more{' '}
+                                    <Expand
+                                        aria-hidden="true"
+                                        className="size-4"
+                                    />
+                                </Button>
+                            );
+                            const accountActions = (showDetails = true) => (
+                                <>
+                                    <div className="flex flex-wrap gap-2 border-t border-ash-100 pt-3">
+                                        <Button
+                                            size="sm"
+                                            className="bg-brand-blue text-white hover:bg-brand-blue-hover"
+                                            onClick={() => openEdit(account)}
+                                            aria-label={`Edit ${account.name}`}
+                                        >
+                                            <Pencil
+                                                aria-hidden="true"
+                                                className="size-4"
+                                            />
+                                            Edit
+                                        </Button>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-checked={
+                                                account.account_status ===
+                                                'active'
+                                            }
+                                            aria-label={
+                                                'Account active for ' +
+                                                account.name
+                                            }
+                                            onClick={() =>
+                                                void openLifecycle(account)
+                                            }
+                                            className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm focus-visible:outline-2 focus-visible:outline-brand-blue"
+                                        >
+                                            <span
                                                 className={
-                                                    account.account_status ===
+                                                    'flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ' +
+                                                    (account.account_status ===
                                                     'active'
-                                                        ? 'bg-brand-blue-light text-brand-blue'
-                                                        : 'bg-brand-red-light text-brand-red'
+                                                        ? 'bg-green-700'
+                                                        : 'bg-brand-red')
                                                 }
                                             >
-                                                {account.account_status ===
-                                                'active'
-                                                    ? 'Active'
-                                                    : 'Deactivated'}
-                                            </Badge>
-                                        </td>
-                                        <td className="px-4 py-3 text-center">
-                                            {account.email_verified_at
-                                                ? 'Verified'
-                                                : 'Unverified'}
-                                        </td>
-                                        <td className="px-4 py-3 text-center">
-                                            <div className="flex flex-col items-center gap-1">
-                                                <Badge
-                                                    variant="outline"
+                                                <span
                                                     className={
-                                                        account.profile_state ===
-                                                        'complete'
-                                                            ? 'border-brand-blue text-brand-blue'
-                                                            : account.profile_state ===
-                                                                'inactive'
-                                                              ? 'border-brand-red text-brand-red'
-                                                              : 'border-ash-300 text-ash-600'
+                                                        'size-5 rounded-full bg-white shadow transition-transform ' +
+                                                        (account.account_status ===
+                                                        'active'
+                                                            ? 'translate-x-5'
+                                                            : 'translate-x-0')
                                                     }
-                                                >
-                                                    {account.profile_state ===
-                                                    'not_required'
-                                                        ? 'Not required'
-                                                        : account.profile_state ===
-                                                            'complete'
-                                                          ? 'Profile recorded'
-                                                          : account.profile_state ===
-                                                              'inactive'
-                                                            ? 'Staff inactive'
-                                                            : 'Incomplete'}
-                                                </Badge>
-                                                {account.employee_code && (
-                                                    <span className="text-xs text-ash-500">
-                                                        {account.employee_code}
-                                                    </span>
-                                                )}
-                                                {account.contact_no && (
-                                                    <span className="text-xs text-ash-500">
-                                                        {account.contact_no}
-                                                    </span>
-                                                )}
-                                                {account.worker_zone_name && (
-                                                    <span className="text-xs text-ash-500">
-                                                        {
-                                                            account.worker_zone_name
-                                                        }
-                                                    </span>
-                                                )}
-                                                {account.licence_no && (
-                                                    <span className="text-xs text-ash-500">
-                                                        Licence:{' '}
-                                                        {account.licence_no}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <div className="flex flex-col items-center gap-1">
+                                                />
+                                            </span>
+                                            {account.account_status === 'active'
+                                                ? 'Active'
+                                                : 'Deactivated'}
+                                        </button>
+                                        {showDetails && !needsLinks && seeMore}
+                                    </div>
+                                    {account.account_status === 'active' &&
+                                        (!account.email_verified_at ||
+                                            !account.password_set_at) && (
+                                            <div className="flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
+                                                <p className="w-full text-xs text-ash-600">
+                                                    {!account.password_set_at &&
+                                                    !account.email_verified_at
+                                                        ? 'Password setup pending. Email is verified when setup is completed.'
+                                                        : !account.password_set_at
+                                                          ? 'Password setup pending.'
+                                                          : 'Email verification pending.'}
+                                                </p>
                                                 <Button
-                                                    variant="destructive"
-                                                    size="sm"
-                                                    className="w-20 bg-brand-red text-white hover:bg-brand-red-hover hover:text-white dark:hover:bg-brand-red-hover"
-                                                    onClick={() =>
-                                                        openEdit(account)
-                                                    }
-                                                    aria-label={`Edit ${account.name}`}
-                                                >
-                                                    Edit
-                                                </Button>
-                                                <Button
+                                                    type="button"
                                                     variant="secondary"
                                                     size="sm"
-                                                    className="min-w-20 bg-brand-blue-light text-brand-blue hover:bg-brand-blue-light/75 hover:text-brand-blue"
-                                                    onClick={() =>
-                                                        void openLifecycle(
-                                                            account,
-                                                        )
+                                                    disabled={
+                                                        resending ===
+                                                            account.user_id ||
+                                                        Math.max(
+                                                            account.setup_resend_available_at,
+                                                            resendUntil[
+                                                                account.user_id
+                                                            ] ?? 0,
+                                                        ) > clock
                                                     }
-                                                    aria-label={`${account.account_status === 'active' ? 'Deactivate' : 'Activate'} ${account.name}`}
-                                                >
-                                                    {account.account_status ===
-                                                    'active'
-                                                        ? 'Deactivate'
-                                                        : 'Activate'}
-                                                </Button>
-                                                {account.account_status ===
-                                                    'active' &&
-                                                    !account.email_verified_at && (
-                                                        <Button
-                                                            variant="secondary"
-                                                            size="sm"
-                                                            className="w-20 bg-brand-blue-light text-brand-blue hover:bg-brand-blue-light/75 hover:text-brand-blue"
-                                                            onClick={() =>
-                                                                router.post(
-                                                                    AccountController.resendSetup.url(
-                                                                        account.user_id,
+                                                    onClick={() => {
+                                                        setResending(
+                                                            account.user_id,
+                                                        );
+                                                        router.post(
+                                                            AccountController.resendSetup.url(
+                                                                account.user_id,
+                                                            ),
+                                                            {},
+                                                            {
+                                                                preserveScroll: true,
+                                                                onSuccess: (
+                                                                    page,
+                                                                ) => {
+                                                                    setResendUntil(
+                                                                        (
+                                                                            previous,
+                                                                        ) => ({
+                                                                            ...previous,
+                                                                            [account.user_id]:
+                                                                                Date.now() /
+                                                                                    1000 +
+                                                                                180,
+                                                                        }),
+                                                                    );
+                                                                    showAccountNotice(
+                                                                        page
+                                                                            .props
+                                                                            .notice,
+                                                                    );
+                                                                },
+                                                                onFinish: () =>
+                                                                    setResending(
+                                                                        null,
                                                                     ),
-                                                                    {},
-                                                                    {
-                                                                        preserveScroll: true,
-                                                                        onSuccess:
-                                                                            (
-                                                                                page,
-                                                                            ) =>
-                                                                                showAccountNotice(
-                                                                                    page
-                                                                                        .props
-                                                                                        .notice,
-                                                                                ),
-                                                                    },
-                                                                )
-                                                            }
-                                                            aria-label={`Resend setup to ${account.name}`}
-                                                        >
-                                                            Resend
-                                                        </Button>
-                                                    )}
+                                                            },
+                                                        );
+                                                    }}
+                                                >
+                                                    {Math.max(
+                                                        account.setup_resend_available_at,
+                                                        resendUntil[
+                                                            account.user_id
+                                                        ] ?? 0,
+                                                    ) > clock
+                                                        ? 'Resend in ' +
+                                                          Math.ceil(
+                                                              Math.max(
+                                                                  account.setup_resend_available_at,
+                                                                  resendUntil[
+                                                                      account
+                                                                          .user_id
+                                                                  ] ?? 0,
+                                                              ) - clock,
+                                                          ) +
+                                                          's'
+                                                        : resending ===
+                                                            account.user_id
+                                                          ? 'Sending...'
+                                                          : 'Resend links'}
+                                                </Button>
+                                                {showDetails && seeMore}
                                             </div>
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                    {accounts.data.length === 0 && (
-                        <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-                            No accounts match these filters.
-                        </p>
-                    )}
-                </section>
+                                        )}
+                                </>
+                            );
+                            return (
+                                <article
+                                    key={account.user_id}
+                                    className={
+                                        'min-w-0 space-y-4 rounded-xl border p-5 transition-colors ' +
+                                        (account.account_status === 'active'
+                                            ? 'border-ash-200 bg-white'
+                                            : 'border-brand-red/25 bg-gradient-to-br from-white to-brand-red-light opacity-70')
+                                    }
+                                >
+                                    {identity}
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span
+                                            className={
+                                                'inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium ' +
+                                                (account.account_status ===
+                                                'active'
+                                                    ? 'bg-green-50 text-green-700'
+                                                    : 'bg-brand-red-light text-brand-red')
+                                            }
+                                        >
+                                            {account.account_status === 'active'
+                                                ? 'Active'
+                                                : 'Deactivated'}
+                                        </span>
+                                        {verified ? (
+                                            <span className="inline-flex items-center gap-1 rounded-md bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
+                                                <Check
+                                                    aria-hidden="true"
+                                                    className="size-4"
+                                                />
+                                                Verified
+                                            </span>
+                                        ) : (
+                                            <span className="inline-flex items-center rounded-md bg-brand-red-light px-2.5 py-1 text-xs font-medium text-brand-red">
+                                                Not verified
+                                            </span>
+                                        )}
+                                    </div>
+                                    {!verified && (
+                                        <div
+                                            aria-label="Verification progress"
+                                            className="flex flex-wrap gap-x-4 gap-y-2"
+                                        >
+                                            {checks.map((check) => (
+                                                <Tooltip key={check.label}>
+                                                    <TooltipTrigger asChild>
+                                                        <button
+                                                            type="button"
+                                                            aria-label={
+                                                                check.label +
+                                                                (check.done
+                                                                    ? ' complete'
+                                                                    : ' pending')
+                                                            }
+                                                            className={
+                                                                'flex items-center gap-1.5 rounded text-xs ' +
+                                                                (check.done
+                                                                    ? 'text-green-700'
+                                                                    : 'text-brand-red')
+                                                            }
+                                                        >
+                                                            {check.done ? (
+                                                                <Check
+                                                                    aria-hidden="true"
+                                                                    className="size-4"
+                                                                />
+                                                            ) : (
+                                                                <Circle
+                                                                    aria-hidden="true"
+                                                                    className="size-4"
+                                                                />
+                                                            )}
+                                                            {check.label}
+                                                        </button>
+                                                    </TooltipTrigger>
+                                                    <TooltipContent
+                                                        hideArrow
+                                                        className="bg-brand-blue-light text-brand-blue"
+                                                    >
+                                                        {check.done
+                                                            ? check.label +
+                                                              ' complete.'
+                                                            : check.reason}
+                                                    </TooltipContent>
+                                                </Tooltip>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {accountActions()}
+                                    <Dialog
+                                        open={detailsId === account.user_id}
+                                        onOpenChange={(open) =>
+                                            setDetailsId(
+                                                open ? account.user_id : null,
+                                            )
+                                        }
+                                    >
+                                        <DialogContent className="application-shell max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-xl [&>button]:text-ash-500">
+                                            <DialogHeader>
+                                                <DialogTitle className="pr-8 text-xl text-brand-blue">
+                                                    Account details
+                                                </DialogTitle>
+                                                <DialogDescription className="sr-only">
+                                                    Profile, verification and
+                                                    account actions
+                                                </DialogDescription>
+                                            </DialogHeader>
+                                            <div className="account-dialog-scroll min-h-0 space-y-4 overflow-y-auto p-1">
+                                                {identity}
+                                                <dl className="mt-3 grid gap-3 text-sm">
+                                                    <div>
+                                                        <dt className="text-xs text-ash-500">
+                                                            Security level
+                                                        </dt>
+                                                        <dd
+                                                            className={
+                                                                'mt-1 inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ' +
+                                                                (account.two_factor_enabled
+                                                                    ? 'bg-green-50 text-green-700'
+                                                                    : 'bg-orange-50 text-orange-700')
+                                                            }
+                                                        >
+                                                            {account.two_factor_enabled ? (
+                                                                <ShieldCheck
+                                                                    aria-hidden="true"
+                                                                    className="size-4"
+                                                                />
+                                                            ) : (
+                                                                <TriangleAlert
+                                                                    aria-hidden="true"
+                                                                    className="size-4"
+                                                                />
+                                                            )}
+                                                            {account.two_factor_enabled
+                                                                ? 'Good - 2FA enabled'
+                                                                : 'Needs attention - 2FA off'}
+                                                        </dd>
+                                                    </div>
+                                                    {fields
+                                                        .filter(
+                                                            ([, value]) =>
+                                                                value != null &&
+                                                                value !== '',
+                                                        )
+                                                        .map(
+                                                            ([
+                                                                label,
+                                                                value,
+                                                            ]) => (
+                                                                <div
+                                                                    key={String(
+                                                                        label,
+                                                                    )}
+                                                                    className="min-w-0"
+                                                                >
+                                                                    <dt className="text-xs text-ash-500">
+                                                                        {label}
+                                                                    </dt>
+                                                                    <dd className="break-words">
+                                                                        {value}
+                                                                        {label ===
+                                                                            'Vehicle' &&
+                                                                            account.vehicle_status && (
+                                                                                <span
+                                                                                    className={`ml-2 inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${account.vehicle_status === 'available' ? 'bg-green-50 text-green-700' : 'bg-brand-red-light text-brand-red'}`}
+                                                                                >
+                                                                                    {account.vehicle_status ===
+                                                                                    'available'
+                                                                                        ? 'Available'
+                                                                                        : 'Unavailable'}
+                                                                                </span>
+                                                                            )}
+                                                                    </dd>
+                                                                </div>
+                                                            ),
+                                                        )}
+                                                    <div>
+                                                        <dt className="text-xs text-ash-500">
+                                                            Onboarding
+                                                        </dt>
+                                                        <dd>
+                                                            {account.role ===
+                                                            'admin'
+                                                                ? 'Not required'
+                                                                : account.profile_state ===
+                                                                    'complete'
+                                                                  ? 'Completed'
+                                                                  : 'Pending'}
+                                                        </dd>
+                                                    </div>
+                                                </dl>
+                                                {accountActions(false)}
+                                            </div>
+                                        </DialogContent>
+                                    </Dialog>
+                                </article>
+                            );
+                        })}
+                        {accounts.data.length === 0 && (
+                            <p className="col-span-full py-10 text-center text-sm text-ash-500">
+                                No accounts match these filters.
+                            </p>
+                        )}
+                    </section>
+                </TooltipProvider>
                 <nav
                     aria-label="Account pages"
                     className="flex flex-wrap items-center justify-between gap-3 px-1 text-sm text-ash-500"
                 >
                     <span>
-                        {accounts.total} accounts · Page {accounts.current_page}{' '}
+                        {accounts.total} accounts | Page {accounts.current_page}{' '}
                         of {accounts.last_page}
                     </span>
                     <div className="flex gap-2">
@@ -572,146 +1124,583 @@ export default function UserAccounts({
                 </nav>
             </div>
             <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-                <DialogContent className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-lg [&>button]:text-ash-500">
+                <DialogContent className="application-shell max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-2xl [&>button]:text-ash-500">
                     <DialogHeader>
                         <DialogTitle className="pr-8 text-xl font-semibold text-soft-black">
-                            {editing ? 'Edit account' : 'Create account'}
+                            {editing ? 'Edit account' : 'Create user'}
                         </DialogTitle>
-                        <DialogDescription className="text-sm text-ash-500">
+                        <DialogDescription className="sr-only">
                             {editing
-                                ? 'Update identity details. Roles and credentials stay under their existing controls.'
-                                : 'An initial password setup link and email verification link will be sent to the new user.'}
+                                ? 'Edit account details'
+                                : `Step ${createStep} of 2`}
                         </DialogDescription>
-                    </DialogHeader>
-                    <form onSubmit={submit} className="space-y-4">
-                        <div className="space-y-1">
-                            <Label htmlFor="account-name">Name</Label>
-                            <Input
-                                id="account-name"
-                                value={form.data.name}
-                                onChange={(event) =>
-                                    form.setData('name', event.target.value)
-                                }
-                                maxLength={160}
-                                required
-                                autoComplete="name"
-                            />
-                            {form.errors.name && (
-                                <p
-                                    role="alert"
-                                    className="text-sm text-brand-red"
-                                >
-                                    {form.errors.name}
-                                </p>
-                            )}
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="account-email">Email</Label>
-                            <Input
-                                id="account-email"
-                                type="email"
-                                value={form.data.email}
-                                onChange={(event) =>
-                                    form.setData('email', event.target.value)
-                                }
-                                maxLength={254}
-                                required
-                                autoComplete="email"
-                            />
-                            {form.errors.email && (
-                                <p
-                                    role="alert"
-                                    className="text-sm text-brand-red"
-                                >
-                                    {form.errors.email}
-                                </p>
-                            )}
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="account-role">Role</Label>
-                            {editing ? (
-                                <p
-                                    id="account-role"
-                                    className="rounded-md border border-border bg-muted px-3 py-2 text-sm"
-                                >
-                                    {
-                                        roles.find(
-                                            (item) =>
-                                                item.value === editing.role,
-                                        )?.label
+                        {!editing && (
+                            <ol
+                                aria-label="Registration progress"
+                                className="mt-3 flex items-center gap-3 text-sm"
+                            >
+                                <li
+                                    aria-current={
+                                        createStep === 1 ? 'step' : undefined
                                     }
-                                </p>
-                            ) : (
-                                <select
-                                    id="account-role"
-                                    value={form.data.role}
-                                    onChange={(event) =>
-                                        form.setData('role', event.target.value)
-                                    }
-                                    className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                    className="flex items-center gap-2 text-brand-blue"
                                 >
-                                    {roles.map((item) => (
-                                        <option
-                                            key={item.value}
-                                            value={item.value}
-                                        >
-                                            {item.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            )}
-                            {form.errors.role && (
-                                <p
-                                    role="alert"
-                                    className="text-sm text-brand-red"
-                                >
-                                    {form.errors.role}
-                                </p>
-                            )}
-                        </div>
-                        {editing && (
-                            <div className="flex items-center gap-3 rounded-md border border-ash-200 bg-ash-50 px-3 py-3">
-                                <Checkbox
-                                    id="confirm-account-edit"
-                                    checked={confirmEdit}
-                                    onCheckedChange={(checked) =>
-                                        setConfirmEdit(checked === true)
-                                    }
-                                    className="border-brand-blue data-[state=checked]:border-brand-blue data-[state=checked]:bg-brand-blue"
+                                    <span className="grid size-7 place-items-center rounded-md bg-brand-blue text-white">
+                                        1
+                                    </span>
+                                    User information
+                                </li>
+                                <li
+                                    aria-hidden="true"
+                                    className="h-px w-8 shrink-0 bg-ash-200"
                                 />
-                                <Label
-                                    htmlFor="confirm-account-edit"
-                                    className="cursor-pointer text-sm font-normal text-soft-black"
+                                <li
+                                    aria-current={
+                                        createStep === 2 ? 'step' : undefined
+                                    }
+                                    className={`flex items-center gap-2 ${createStep === 2 ? 'text-brand-blue' : 'text-ash-500'}`}
                                 >
-                                    I confirm these account changes
-                                </Label>
-                            </div>
+                                    <span
+                                        className={`grid size-7 place-items-center rounded-md ${createStep === 2 ? 'bg-brand-blue text-white' : 'bg-ash-100 text-ash-500'}`}
+                                    >
+                                        2
+                                    </span>
+                                    Staff details
+                                </li>
+                            </ol>
                         )}
-                        <div className="flex justify-end gap-2 pt-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                className="border-brand-blue text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue"
-                                onClick={() => setDialogOpen(false)}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                type="submit"
-                                disabled={
-                                    form.processing ||
-                                    (Boolean(editing) && !confirmEdit)
-                                }
-                                className="bg-brand-blue text-white hover:bg-brand-blue-hover dark:hover:bg-brand-blue-hover"
-                            >
-                                {form.processing
-                                    ? 'Saving…'
-                                    : editing
-                                      ? 'Save changes'
-                                      : 'Create account'}
-                            </Button>
-                        </div>
-                    </form>
+                    </DialogHeader>
+                    <div className="account-dialog-scroll min-h-0 overflow-y-auto overscroll-contain py-1 pr-2 pl-1">
+                        <form onSubmit={submit} className="space-y-4">
+                            {!editing && createStep === 1 && (
+                                <>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="account-name">
+                                            Full name
+                                        </Label>
+                                        <Input
+                                            id="account-name"
+                                            value={form.data.name}
+                                            onChange={(event) =>
+                                                form.setData(
+                                                    'name',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            maxLength={160}
+                                            required
+                                            autoComplete="name"
+                                        />
+                                        {form.errors.name && (
+                                            <p
+                                                role="alert"
+                                                className="text-sm text-brand-red"
+                                            >
+                                                {form.errors.name}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="space-y-1">
+                                        <Label htmlFor="account-email">
+                                            Email address
+                                        </Label>
+                                        <Input
+                                            id="account-email"
+                                            type="email"
+                                            value={form.data.email}
+                                            onChange={(event) =>
+                                                form.setData(
+                                                    'email',
+                                                    event.target.value,
+                                                )
+                                            }
+                                            maxLength={254}
+                                            required
+                                            autoComplete="email"
+                                        />
+                                        {form.errors.email && (
+                                            <p
+                                                role="alert"
+                                                className="text-sm text-brand-red"
+                                            >
+                                                {form.errors.email}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <div className="grid items-start gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1">
+                                            <Label htmlFor="account-role">
+                                                Role
+                                            </Label>
+                                            <SearchOptions
+                                                id="account-role"
+                                                placeholder="Select a staff role"
+                                                value={form.data.role}
+                                                options={roles.filter(
+                                                    (item) =>
+                                                        item.value !== 'admin',
+                                                )}
+                                                onChange={(value) => {
+                                                    if (
+                                                        value === form.data.role
+                                                    )
+                                                        return;
+                                                    form.setData({
+                                                        ...form.data,
+                                                        zone_id: '',
+                                                        address: '',
+                                                        licence_no: '',
+                                                        vehicle_number: '',
+                                                        role: value,
+                                                    });
+                                                    form.clearErrors();
+                                                    setConfirmEdit(false);
+                                                }}
+                                            />
+                                            {form.errors.role && (
+                                                <p
+                                                    role="alert"
+                                                    className="text-sm text-brand-red"
+                                                >
+                                                    {form.errors.role}
+                                                </p>
+                                            )}
+                                        </div>
+                                        {showStaff && (
+                                            <div className="space-y-1">
+                                                <p className="text-sm text-ash-600">
+                                                    Employee code
+                                                </p>
+                                                <p
+                                                    id="staff-code"
+                                                    className="py-2 text-sm font-medium text-brand-blue"
+                                                >
+                                                    {roles.find(
+                                                        (item) =>
+                                                            item.value ===
+                                                            form.data.role,
+                                                    )?.employee_code_preview ??
+                                                        ''}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="flex justify-end gap-2 pt-2">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            onClick={() => setDialogOpen(false)}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            type="submit"
+                                            disabled={
+                                                !form.data.role ||
+                                                !form.data.name.trim() ||
+                                                !form.data.email.trim()
+                                            }
+                                        >
+                                            Next
+                                        </Button>
+                                    </div>
+                                </>
+                            )}
+                            {(editing || createStep === 2) && (
+                                <>
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <div className="space-y-1">
+                                            <p className="text-sm text-ash-600">
+                                                Role
+                                            </p>
+                                            <p
+                                                id="details-role"
+                                                className="py-2 text-sm font-medium text-brand-blue"
+                                            >
+                                                {roles.find(
+                                                    (item) =>
+                                                        item.value ===
+                                                        form.data.role,
+                                                )?.label ?? ''}
+                                            </p>
+                                        </div>
+                                        {showStaff && (
+                                            <div className="space-y-1">
+                                                <p className="text-sm text-ash-600">
+                                                    Employee code
+                                                </p>
+                                                <p
+                                                    id="details-code"
+                                                    className="py-2 text-sm font-medium text-brand-blue"
+                                                >
+                                                    {editing?.employee_code ??
+                                                        roles.find(
+                                                            (item) =>
+                                                                item.value ===
+                                                                form.data.role,
+                                                        )
+                                                            ?.employee_code_preview ??
+                                                        ''}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+                                    {editing && (
+                                        <>
+                                            <div className="space-y-1">
+                                                <Label htmlFor="account-name">
+                                                    Full name
+                                                </Label>
+                                                <Input
+                                                    id="account-name"
+                                                    value={form.data.name}
+                                                    onChange={(event) =>
+                                                        form.setData(
+                                                            'name',
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    maxLength={160}
+                                                    required
+                                                    autoComplete="name"
+                                                />
+                                                {form.errors.name && (
+                                                    <p
+                                                        role="alert"
+                                                        className="text-sm text-brand-red"
+                                                    >
+                                                        {form.errors.name}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label htmlFor="account-email">
+                                                    Email address
+                                                </Label>
+                                                <Input
+                                                    id="account-email"
+                                                    type="email"
+                                                    value={form.data.email}
+                                                    onChange={(event) =>
+                                                        form.setData(
+                                                            'email',
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    maxLength={254}
+                                                    required
+                                                    autoComplete="email"
+                                                />
+                                                {form.errors.email && (
+                                                    <p
+                                                        role="alert"
+                                                        className="text-sm text-brand-red"
+                                                    >
+                                                        {form.errors.email}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
+                                    {showStaff && (
+                                        <div className="space-y-4">
+                                            <div className="grid gap-3 sm:grid-cols-2">
+                                                {(
+                                                    [
+                                                        [
+                                                            'contact_no',
+                                                            'Contact number',
+                                                        ],
+                                                        ['nic', 'NIC'],
+                                                    ] as const
+                                                ).map(([field, label]) => (
+                                                    <div
+                                                        key={field}
+                                                        className="space-y-1"
+                                                    >
+                                                        <Label htmlFor={field}>
+                                                            {label}
+                                                        </Label>
+                                                        <Input
+                                                            id={field}
+                                                            required={!editing}
+                                                            maxLength={40}
+                                                            type={
+                                                                field ===
+                                                                'contact_no'
+                                                                    ? 'tel'
+                                                                    : 'text'
+                                                            }
+                                                            value={
+                                                                form.data[field]
+                                                            }
+                                                            onChange={(event) =>
+                                                                form.setData(
+                                                                    field,
+                                                                    event.target
+                                                                        .value,
+                                                                )
+                                                            }
+                                                        />
+                                                        {form.errors[field] && (
+                                                            <p
+                                                                role="alert"
+                                                                className="text-sm text-brand-red"
+                                                            >
+                                                                {
+                                                                    form.errors[
+                                                                        field
+                                                                    ]
+                                                                }
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                            <div className="space-y-1">
+                                                <Label htmlFor="description">
+                                                    Description{' '}
+                                                    <span className="font-normal text-ash-500">
+                                                        (optional)
+                                                    </span>
+                                                </Label>
+                                                <textarea
+                                                    id="description"
+
+                                                    rows={3}
+                                                    maxLength={2000}
+                                                    value={
+                                                        form.data.description
+                                                    }
+                                                    onChange={(event) =>
+                                                        form.setData(
+                                                            'description',
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    className="w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
+                                                />
+                                                {form.errors.description && (
+                                                    <p
+                                                        role="alert"
+                                                        className="text-sm text-brand-red"
+                                                    >
+                                                        {
+                                                            form.errors
+                                                                .description
+                                                        }
+                                                    </p>
+                                                )}
+                                            </div>
+                                            {(worker || driver) && (
+                                                <div className="space-y-3 border-t pt-4">
+                                                    <h3 className="font-semibold text-brand-blue">
+                                                        {worker
+                                                            ? 'Manufacturing profile'
+                                                            : 'Driver profile'}
+                                                    </h3>
+                                                    <div className="grid items-start gap-3 sm:grid-cols-2">
+                                                        <div className="space-y-1">
+                                                            <Label htmlFor="staff-zone">
+                                                                Assigned zone
+                                                            </Label>
+                                                            <SearchOptions
+                                                                id="staff-zone"
+                                                                placeholder="Select a zone"
+                                                                value={
+                                                                    form.data
+                                                                        .zone_id
+                                                                }
+                                                                options={zones.map(
+                                                                    (zone) => ({
+                                                                        value: zone.zone_id,
+                                                                        label: zone.zone_name,
+                                                                    }),
+                                                                )}
+                                                                onChange={(
+                                                                    value,
+                                                                ) =>
+                                                                    form.setData(
+                                                                        'zone_id',
+                                                                        value,
+                                                                    )
+                                                                }
+                                                            />
+                                                            <p className="text-sm text-brand-red">
+                                                                {
+                                                                    form.errors
+                                                                        .zone_id
+                                                                }
+                                                            </p>
+                                                        </div>
+                                                        <div className="space-y-1">
+                                                            <Label htmlFor="staff-role-detail">
+                                                                {worker
+                                                                    ? 'Residential or manufacturing address'
+                                                                    : 'Driving licence number'}
+                                                            </Label>
+                                                            <Input
+                                                                id="staff-role-detail"
+                                                                required={
+                                                                    worker ||
+                                                                    !editing
+                                                                }
+                                                                maxLength={
+                                                                    worker
+                                                                        ? 2000
+                                                                        : 100
+                                                                }
+                                                                value={
+                                                                    worker
+                                                                        ? form
+                                                                              .data
+                                                                              .address
+                                                                        : form
+                                                                              .data
+                                                                              .licence_no
+                                                                }
+                                                                onChange={(
+                                                                    event,
+                                                                ) =>
+                                                                    form.setData(
+                                                                        worker
+                                                                            ? 'address'
+                                                                            : 'licence_no',
+                                                                        event
+                                                                            .target
+                                                                            .value,
+                                                                    )
+                                                                }
+                                                            />
+                                                            <p className="text-sm text-brand-red">
+                                                                {worker
+                                                                    ? form
+                                                                          .errors
+                                                                          .address
+                                                                    : form
+                                                                          .errors
+                                                                          .licence_no}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+                                            {driver && (
+                                                <div className="space-y-3 border-t pt-4">
+                                                    <h3 className="font-semibold text-brand-blue">
+                                                        Vehicle information
+                                                    </h3>
+                                                    {editing ? (
+                                                        <p className="text-sm text-ash-600">
+                                                            {
+                                                                editing.vehicle_number
+                                                            }
+                                                        </p>
+                                                    ) : (
+                                                        <div className="grid gap-3 sm:grid-cols-2">
+                                                            <div className="space-y-1">
+                                                                <Label htmlFor="staff-vehicle">
+                                                                    Registration
+                                                                    number
+                                                                </Label>
+                                                                <Input
+                                                                    id="staff-vehicle"
+                                                                    required
+                                                                    maxLength={
+                                                                        40
+                                                                    }
+                                                                    value={
+                                                                        form
+                                                                            .data
+                                                                            .vehicle_number
+                                                                    }
+                                                                    onChange={(
+                                                                        event,
+                                                                    ) =>
+                                                                        form.setData(
+                                                                            'vehicle_number',
+                                                                            event
+                                                                                .target
+                                                                                .value,
+                                                                        )
+                                                                    }
+                                                                />
+                                                                <p className="text-sm text-brand-red">
+                                                                    {
+                                                                        form
+                                                                            .errors
+                                                                            .vehicle_number
+                                                                    }
+                                                                </p>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    <div className="flex items-center gap-3 rounded-md border border-ash-200 bg-ash-50 px-3 py-3">
+                                        <Checkbox
+                                            id="confirm-account-edit"
+                                            checked={confirmEdit}
+                                            onCheckedChange={(checked) =>
+                                                setConfirmEdit(checked === true)
+                                            }
+                                            className="border-brand-blue data-[state=checked]:border-brand-blue data-[state=checked]:bg-brand-blue"
+                                        />
+                                        <Label
+                                            htmlFor="confirm-account-edit"
+                                            className="cursor-pointer text-sm font-normal text-soft-black"
+                                        >
+                                            {editing
+                                                ? 'I confirm these account changes'
+                                                : 'I confirm this account registration'}
+                                        </Label>
+                                    </div>
+                                    <div className="flex justify-end gap-2 pt-2">
+                                        {!editing && (
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                disabled={form.processing}
+                                                onClick={() => {
+                                                    setCreateStep(1);
+                                                    setConfirmEdit(false);
+                                                }}
+                                            >
+                                                Back
+                                            </Button>
+                                        )}
+
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="border-brand-blue text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue"
+                                            onClick={() => setDialogOpen(false)}
+                                        >
+                                            Cancel
+                                        </Button>
+                                        <Button
+                                            type="submit"
+                                            disabled={
+                                                form.processing ||
+                                                !confirmEdit ||
+                                                requiredMissing
+                                            }
+                                            className="bg-brand-blue text-white hover:bg-brand-blue-hover dark:hover:bg-brand-blue-hover"
+                                        >
+                                            {form.processing
+                                                ? 'Saving...'
+                                                : editing
+                                                  ? 'Save changes'
+                                                  : 'Create account'}
+                                        </Button>
+                                    </div>
+                                </>
+                            )}
+                        </form>
+                    </div>
                 </DialogContent>
             </Dialog>
             <Dialog
@@ -720,128 +1709,122 @@ export default function UserAccounts({
                     if (!open) setLifecycleAccount(null);
                 }}
             >
-                <DialogContent className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-lg [&>button]:text-ash-500">
+                <DialogContent className="application-shell max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-lg [&>button]:text-ash-500">
                     <DialogHeader>
                         <DialogTitle className="pr-8 text-xl font-semibold text-brand-blue">
                             {lifecycleAccount?.account_status === 'active'
                                 ? 'Deactivate account'
                                 : 'Activate account'}
                         </DialogTitle>
-                        <DialogDescription className="text-sm text-ash-500">
-                            {lifecycleAccount?.name} · {lifecycleAccount?.email}
+                        <DialogDescription className="text-sm break-all text-ash-500">
+                            {lifecycleAccount?.name} - {lifecycleAccount?.email}
                         </DialogDescription>
                     </DialogHeader>
-                    <form onSubmit={submitLifecycle} className="space-y-4">
-                        {lifecycleAccount?.account_status === 'active' && (
-                            <p className="text-sm text-ash-600">
-                                Deactivation blocks sign-in and revokes existing
-                                sessions on their next request. It does not
-                                cancel work or change staff status.
-                            </p>
-                        )}
-                        {lifecycleAccount?.account_status === 'deactivated' && (
-                            <p className="text-sm text-ash-600">
-                                Activation restores sign-in access only. Staff
-                                profile status and operational assignments
-                                remain unchanged.
-                            </p>
-                        )}
-                        <div
-                            className="rounded-md border border-ash-200 bg-ash-50 p-3 text-sm text-ash-600"
-                            role="status"
-                        >
-                            {warningsLoading ? (
-                                'Checking operational responsibilities…'
-                            ) : warningsFailed ? (
-                                'Responsibility check unavailable. Review operational assignments with authorized staff before proceeding.'
-                            ) : warnings.length ? (
-                                <ul className="list-disc space-y-1 pl-5">
-                                    {warnings.map((warning) => (
-                                        <li key={warning}>{warning}</li>
-                                    ))}
-                                </ul>
-                            ) : (
-                                'No scheduled or active assignments were found in the supported checks. Other custody or operational work may require separate review.'
+                    <div className="account-dialog-scroll min-h-0 overflow-y-auto overscroll-contain py-1 pr-2 pl-1">
+                        <form onSubmit={submitLifecycle} className="space-y-4">
+                            {(warningsLoading ||
+                                warningsFailed ||
+                                warnings.length > 0) && (
+                                <div
+                                    role="status"
+                                    className="rounded-md bg-ash-50 p-3 text-sm text-ash-600"
+                                >
+                                    {warningsLoading ? (
+                                        'Checking assignments...'
+                                    ) : warningsFailed ? (
+                                        'Unable to check assignments. Please retry.'
+                                    ) : (
+                                        <ul className="space-y-1">
+                                            {warnings.map((warning) => (
+                                                <li key={warning}>{warning}</li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
                             )}
-                        </div>
-                        <div className="space-y-1">
-                            <Label htmlFor="lifecycle-reason">Reason</Label>
-                            <textarea
-                                id="lifecycle-reason"
-                                value={lifecycleForm.data.reason}
-                                onChange={(event) =>
-                                    lifecycleForm.setData(
-                                        'reason',
-                                        event.target.value,
-                                    )
-                                }
-                                minLength={10}
-                                maxLength={1000}
-                                required
-                                className="min-h-24 w-full rounded-md border border-ash-200 bg-white p-3 text-sm"
-                                placeholder="Explain the account status change"
-                            />
-                            {lifecycleForm.errors.reason && (
+                            <div className="space-y-1">
+                                <Label htmlFor="lifecycle-reason">Reason</Label>
+                                <textarea
+                                    id="lifecycle-reason"
+                                    value={lifecycleForm.data.reason}
+                                    onChange={(event) =>
+                                        lifecycleForm.setData(
+                                            'reason',
+                                            event.target.value,
+                                        )
+                                    }
+                                    minLength={10}
+                                    maxLength={1000}
+                                    required
+                                    className="min-h-24 w-full rounded-md border border-ash-200 bg-white p-3 text-sm"
+                                    placeholder="Explain the account status change"
+                                />
+                                {lifecycleForm.errors.reason && (
+                                    <p
+                                        role="alert"
+                                        className="text-sm text-brand-red"
+                                    >
+                                        {lifecycleForm.errors.reason}
+                                    </p>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-3 rounded-md border border-ash-200 bg-ash-50 p-3">
+                                <Checkbox
+                                    id="confirm-lifecycle"
+                                    checked={lifecycleForm.data.confirmed}
+                                    onCheckedChange={(checked) =>
+                                        lifecycleForm.setData(
+                                            'confirmed',
+                                            checked === true,
+                                        )
+                                    }
+                                    className="border-brand-blue data-[state=checked]:border-brand-blue data-[state=checked]:bg-brand-blue"
+                                />
+                                <Label
+                                    htmlFor="confirm-lifecycle"
+                                    className="cursor-pointer text-sm"
+                                >
+                                    I confirm this account status change
+                                </Label>
+                            </div>
+                            {(lifecycleForm.errors.target_status ||
+                                lifecycleForm.errors.confirmed) && (
                                 <p
                                     role="alert"
                                     className="text-sm text-brand-red"
                                 >
-                                    {lifecycleForm.errors.reason}
+                                    {lifecycleForm.errors.target_status ||
+                                        lifecycleForm.errors.confirmed}
                                 </p>
                             )}
-                        </div>
-                        <div className="flex items-center gap-3 rounded-md border border-ash-200 bg-ash-50 p-3">
-                            <Checkbox
-                                id="confirm-lifecycle"
-                                checked={lifecycleForm.data.confirmed}
-                                onCheckedChange={(checked) =>
-                                    lifecycleForm.setData(
-                                        'confirmed',
-                                        checked === true,
-                                    )
-                                }
-                                className="border-brand-blue data-[state=checked]:border-brand-blue data-[state=checked]:bg-brand-blue"
-                            />
-                            <Label
-                                htmlFor="confirm-lifecycle"
-                                className="cursor-pointer text-sm"
-                            >
-                                I confirm this account status change
-                            </Label>
-                        </div>
-                        {(lifecycleForm.errors.target_status ||
-                            lifecycleForm.errors.confirmed) && (
-                            <p role="alert" className="text-sm text-brand-red">
-                                {lifecycleForm.errors.target_status ||
-                                    lifecycleForm.errors.confirmed}
-                            </p>
-                        )}
-                        <div className="flex justify-end gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={() => setLifecycleAccount(null)}
-                            >
-                                Cancel
-                            </Button>
-                            <Button
-                                type="submit"
-                                disabled={
-                                    lifecycleForm.processing ||
-                                    warningsLoading ||
-                                    !lifecycleForm.data.confirmed
-                                }
-                                className="bg-brand-blue text-white hover:bg-brand-blue-hover"
-                            >
-                                {lifecycleForm.processing
-                                    ? 'Saving…'
-                                    : lifecycleAccount?.account_status ===
-                                        'active'
-                                      ? 'Deactivate account'
-                                      : 'Activate account'}
-                            </Button>
-                        </div>
-                    </form>
+                            <div className="flex justify-end gap-2">
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setLifecycleAccount(null)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    disabled={
+                                        lifecycleForm.processing ||
+                                        warningsLoading ||
+                                        warningsFailed ||
+                                        !lifecycleForm.data.confirmed
+                                    }
+                                    className="bg-brand-blue text-white hover:bg-brand-blue-hover"
+                                >
+                                    {lifecycleForm.processing
+                                        ? 'Saving...'
+                                        : lifecycleAccount?.account_status ===
+                                            'active'
+                                          ? 'Deactivate account'
+                                          : 'Activate account'}
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
                 </DialogContent>
             </Dialog>
         </>

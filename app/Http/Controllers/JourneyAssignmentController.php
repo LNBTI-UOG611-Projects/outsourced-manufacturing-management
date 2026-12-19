@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\StaffOnboarding;
 use App\Distribution\DriverAvailability;
 use App\Distribution\DriverAvailabilityLookup;
 use App\Http\Middleware\EnforceActiveAccountSession;
@@ -79,7 +80,7 @@ class JourneyAssignmentController extends Controller
             abort_unless(DB::table('iomdms.route_assignments')->where('assign_id', $exclude)->where('route_id', $route->route_id)->exists(), 404);
         }
         $this->assertRouteAndDate($route, $data['date'], false);
-        $drivers = $this->driverRecords()->leftJoin('iomdms.vehicles as v', 'v.owner_delivery_staff_id', '=', 'd.user_id')
+        $drivers = $this->driverRecords()->where('d.zone_id', $route->zone_id)->leftJoin('iomdms.vehicles as v', 'v.owner_delivery_staff_id', '=', 'd.user_id')
             ->orderBy('u.name')->orderBy('d.user_id')->get(['d.user_id', 'u.name', 'v.vehicle_id', 'v.number', 'v.status'])
             ->map(function (stdClass $driver) use ($route, $data, $exclude): array {
                 $availability = $this->availability->forDate($driver->user_id, $data['date']);
@@ -132,7 +133,7 @@ class JourneyAssignmentController extends Controller
             DB::select('select pg_advisory_xact_lock(?)', [81219001]);
             $actor = User::query()->whereKey($request->user()->getKey())->lockForUpdate()->first();
             abort_unless($actor instanceof User && $actor->supportedRole() === UserRole::Supervisor
-                && $actor->hasVerifiedEmail() && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
+                && StaffOnboarding::ready($actor, 'completed') && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
 
             $old = $id === null ? null : DB::table('iomdms.route_assignments')->where('assign_id', $id)->first();
             abort_if($id !== null && $old === null, 404);
@@ -175,8 +176,8 @@ class JourneyAssignmentController extends Controller
                 $values = ['status' => 'cancelled'];
             } else {
                 $driver = strtolower($data['driver_id']);
-                if (! $this->driverRecords()->where('d.user_id', $driver)->exists()) {
-                    $this->invalid('driver_id', 'Select an active, verified Driver with an active staff profile.');
+                if (! $this->driverRecords()->where('d.zone_id', $route->zone_id)->where('d.user_id', $driver)->exists()) {
+                    $this->invalid('driver_id', 'Select an active, verified Driver with completed onboarding in the route zone.');
                 }
                 $vehicle = $vehicles->get($driver);
                 if ($vehicle?->status !== 'available') {
@@ -271,7 +272,8 @@ class JourneyAssignmentController extends Controller
         $eligible = DB::table('iomdms.outside_workers as w')->join('iomdms.company_staff as s', 's.user_id', '=', 'w.user_id')
             ->join('iomdms.system_users as u', 'u.user_id', '=', 'w.user_id')
             ->whereIn('w.user_id', $ids)->where('w.zone_id', DB::table('iomdms.routes')->where('route_id', $route)->select('zone_id'))
-            ->where('s.status', 'active')->where('u.account_status', 'active')->where('u.role', UserRole::Worker->value)
+            ->where('s.onboarding_status', 'completed')->where('u.account_status', 'active')->where('u.role', UserRole::Worker->value)
+            ->whereNotNull('u.email_verified_at')->whereNotNull('u.password_set_at')
             ->whereNotNull('w.latitude')->whereNotNull('w.longitude')->orderBy('w.user_id')
             ->when($lock, fn (Builder $q) => $q->lock('FOR SHARE OF s, u'))->pluck('w.user_id')->all();
 
@@ -282,7 +284,8 @@ class JourneyAssignmentController extends Controller
     {
         return DB::table('iomdms.delivery_staff as d')->join('iomdms.system_users as u', 'u.user_id', '=', 'd.user_id')
             ->join('iomdms.company_staff as s', 's.user_id', '=', 'd.user_id')
-            ->where('u.role', UserRole::Driver->value)->where('u.account_status', 'active')->whereNotNull('u.email_verified_at')->where('s.status', 'active');
+            ->where('u.role', UserRole::Driver->value)->where('u.account_status', 'active')->whereNotNull('u.email_verified_at')
+            ->whereNotNull('u.password_set_at')->where('s.onboarding_status', 'completed');
     }
 
     private function conflicts(string $route, string $driver, string $vehicle, string $date, ?string $exclude): bool

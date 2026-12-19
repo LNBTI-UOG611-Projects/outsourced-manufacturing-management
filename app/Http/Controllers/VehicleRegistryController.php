@@ -2,15 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\StaffOnboarding;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
 use Closure;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -25,7 +24,6 @@ class VehicleRegistryController extends Controller
     {
         $role = $request->user()->supportedRole();
         $page = match ($role) {
-            UserRole::Admin => 'admin/vehicles',
             UserRole::Manager => 'manager/vehicles',
             UserRole::Supervisor => 'supervisor/vehicles',
             default => abort(403),
@@ -56,53 +54,8 @@ class VehicleRegistryController extends Controller
         return Inertia::render($page, [
             'vehicles' => $vehicles,
             'filters' => compact('search', 'status'),
-            'drivers' => $role === UserRole::Admin ? DB::table('iomdms.delivery_staff as d')
-                ->join('iomdms.company_staff as s', 's.user_id', '=', 'd.user_id')
-                ->join('iomdms.system_users as u', 'u.user_id', '=', 'd.user_id')
-                ->leftJoin('iomdms.vehicles as v', 'v.owner_delivery_staff_id', '=', 'd.user_id')
-                ->whereNull('v.vehicle_id')->where('u.account_status', 'active')
-                ->where('u.role', UserRole::Driver->value)->whereNotNull('u.email_verified_at')
-                ->where('s.status', 'active')->orderBy('u.name')->orderBy('d.user_id')
-                ->get(['d.user_id', 'u.name']) : [],
+
         ]);
-    }
-
-    public function store(Request $request): RedirectResponse
-    {
-        $data = $this->validateVehicle($request, [
-            'driver' => ['required', 'uuid'],
-            'owner_delivery_staff_id' => ['missing'],
-            'status' => ['missing'],
-        ]);
-        $this->write($request, UserRole::Admin, function (User $actor) use ($data): void {
-            $driver = $this->lockDriver($data['driver']);
-            if ($driver->supportedRole() !== UserRole::Driver || $driver->account_status !== 'active' || ! $driver->hasVerifiedEmail()
-                || DB::table('iomdms.company_staff')->where('user_id', $driver->getKey())->value('status') !== 'active') {
-                throw ValidationException::withMessages(['driver' => 'Select an active, verified Driver with an active staff profile.']);
-            }
-            if (DB::table('iomdms.vehicles')->where('owner_delivery_staff_id', $driver->getKey())->exists()) {
-                throw ValidationException::withMessages(['driver' => 'This Driver already owns a vehicle.']);
-            }
-            $this->ensureNumberAvailable($data['number']);
-            $id = (string) Str::uuid();
-            $values = ['number' => $data['number'], 'status' => 'available', 'owner_delivery_staff_id' => $driver->getKey()];
-            DB::table('iomdms.vehicles')->insert(['vehicle_id' => $id, ...$values]);
-            $this->audit($actor, $id, 'vehicle.registered', null, $values);
-        });
-
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Vehicle registered.']);
-
-        return back();
-    }
-
-    public function update(Request $request, string $vehicle): RedirectResponse
-    {
-        $data = $this->validateVehicle($request, [
-            'version' => ['required', 'string', 'regex:/^[0-9]+$/D', 'max:10'],
-            'driver' => ['missing'], 'owner_delivery_staff_id' => ['missing'], 'status' => ['missing'],
-        ]);
-
-        return $this->updateVehicle($request, $vehicle, UserRole::Admin, $data);
     }
 
     public function updateAvailability(Request $request, string $vehicle): RedirectResponse
@@ -115,34 +68,33 @@ class VehicleRegistryController extends Controller
             'number' => ['missing'], 'driver' => ['missing'], 'owner_delivery_staff_id' => ['missing'],
         ]);
 
-        return $this->updateVehicle($request, $vehicle, UserRole::Supervisor, $data);
+        return $this->updateVehicle($request, $vehicle, $data);
     }
 
     /** @param array<string, mixed> $data */
-    private function updateVehicle(Request $request, string $vehicle, UserRole $role, array $data): RedirectResponse
+    private function updateVehicle(Request $request, string $vehicle, array $data): RedirectResponse
     {
         $changed = false;
-        $this->write($request, $role, function (User $actor) use ($vehicle, $role, $data, &$changed): void {
+        $this->write($request, UserRole::Supervisor, function (User $actor) use ($vehicle, $data, &$changed): void {
             $owner = DB::table('iomdms.vehicles')->where('vehicle_id', $vehicle)->value('owner_delivery_staff_id');
             abort_unless(is_string($owner), 404);
-            $this->lockDriver($owner);
+            $driver = $this->lockDriver($owner);
             $current = DB::table('iomdms.vehicles')->select('*')->selectRaw('xmin::text as version')
                 ->where('vehicle_id', $vehicle)->lockForUpdate()->firstOrFail();
             if ($current->version !== $data['version'] || $current->owner_delivery_staff_id !== $owner) {
                 throw ValidationException::withMessages(['version' => 'The vehicle changed. Close this dialog and reopen it before saving.']);
             }
-            if ($role === UserRole::Admin) {
-                $this->ensureNumberAvailable($data['number'], $vehicle);
-                $changes = ['number' => $data['number']];
-            } else {
-                if ($current->status === 'available' && $data['status'] === 'unavailable') {
-                    $impact = $this->assignmentImpact($this->activeAssignments([$vehicle])[$vehicle] ?? []);
-                    if ($impact['token'] !== $data['assignment_token']) {
-                        throw ValidationException::withMessages(['assignment_token' => 'Affected assignments changed. Reload the registry and review the warning before confirming again.']);
-                    }
-                }
-                $changes = ['status' => $data['status']];
+            if ($current->status === 'unavailable' && $data['status'] === 'available'
+                && (! StaffOnboarding::ready($driver, 'completed') || ! StaffOnboarding::verified($driver))) {
+                throw ValidationException::withMessages(['status' => 'The Driver must complete profile verification and onboarding before this vehicle can be made available.']);
             }
+            if ($current->status === 'available' && $data['status'] === 'unavailable') {
+                $impact = $this->assignmentImpact($this->activeAssignments([$vehicle])[$vehicle] ?? []);
+                if ($impact['token'] !== $data['assignment_token']) {
+                    throw ValidationException::withMessages(['assignment_token' => 'Affected assignments changed. Reload the registry and review the warning before confirming again.']);
+                }
+            }
+            $changes = ['status' => $data['status']];
             $before = $this->snapshot($current);
             $after = [...$before, ...$changes];
             if ($before !== $after) {
@@ -186,40 +138,15 @@ class VehicleRegistryController extends Controller
         ];
     }
 
-    /**
-     * @param  array<string, list<mixed>>  $extra
-     * @return array<string, mixed>
-     */
-    private function validateVehicle(Request $request, array $extra): array
-    {
-        $number = $request->input('number');
-        if (is_string($number)) {
-            $request->merge(['number' => Str::upper(trim($number))]);
-        }
-
-        return $request->validate(['number' => ['required', 'string', 'max:40'], ...$extra]);
-    }
-
     private function write(Request $request, UserRole $role, Closure $mutation): void
     {
-        try {
-            DB::transaction(function () use ($request, $role, $mutation): void {
-                // Share the account lifecycle gate before taking actor and Driver identity locks.
-                DB::select('select pg_advisory_xact_lock(?)', [81219001]);
-                $actor = User::query()->whereKey($request->user()->getKey())->lockForUpdate()->first();
-                abort_unless($actor instanceof User && $actor->supportedRole() === $role
-                    && $actor->hasVerifiedEmail() && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
-                $mutation($actor);
-            }, 3);
-        } catch (UniqueConstraintViolationException $exception) {
-            $constraint = $exception->errorInfo[2] ?? '';
-            foreach (['vehicles_number_key' => 'number', 'vehicles_owner_delivery_staff_id_key' => 'driver'] as $name => $field) {
-                if (str_contains($constraint, '"'.$name.'"')) {
-                    throw ValidationException::withMessages([$field => $field === 'number' ? 'This registration number is already in use.' : 'This Driver already owns a vehicle.']);
-                }
-            }
-            throw $exception;
-        }
+        DB::transaction(function () use ($request, $role, $mutation): void {
+            DB::select('select pg_advisory_xact_lock(?)', [81219001]);
+            $actor = User::query()->whereKey($request->user()->getKey())->lockForUpdate()->first();
+            abort_unless($actor instanceof User && $actor->supportedRole() === $role
+                && StaffOnboarding::ready($actor, 'completed') && EnforceActiveAccountSession::matchesSession($request, $actor), 403);
+            $mutation($actor);
+        }, 3);
     }
 
     private function lockDriver(string $id): User
@@ -236,14 +163,6 @@ class VehicleRegistryController extends Controller
         }
 
         return $user;
-    }
-
-    private function ensureNumberAvailable(string $number, ?string $except = null): void
-    {
-        if (DB::table('iomdms.vehicles')->whereRaw('upper(number) = upper(?)', [$number])
-            ->when($except !== null, fn ($query) => $query->where('vehicle_id', '<>', $except))->exists()) {
-            throw ValidationException::withMessages(['number' => 'This registration number is already in use.']);
-        }
     }
 
     /** @return array<string, string> */

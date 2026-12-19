@@ -3,8 +3,10 @@
 namespace App\Providers;
 
 use App\Actions\Fortify\ResetUserPassword;
+use App\Actions\StaffOnboarding;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
+use App\UserRole;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -63,8 +65,15 @@ class FortifyServiceProvider extends ServiceProvider
                     ->lockForUpdate()
                     ->first();
 
-                if ($user === null || ! Hash::check($password, $user->getAuthPassword())) {
+                if ($user === null || ($user->supportedRole() !== UserRole::Admin && $user->password_set_at === null) || ! Hash::check($password, $user->getAuthPassword())) {
                     return null;
+                }
+                if (StaffOnboarding::ready($user)) {
+                    DB::table('iomdms.company_staff')->where('user_id', $user->user_id)
+                        ->where('onboarding_status', 'pending')->update([
+                            'onboarding_status' => 'completed',
+                            'onboarding_completed_at' => now(),
+                        ]);
                 }
 
                 if (filled($user->two_factor_secret)) {

@@ -10,7 +10,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 function stopsFixtureUser(string $role, string $subtype, array $profile = [], array $account = [], string $staffStatus = 'active'): User
 {
     $user = User::factory()->create(['role' => $role, ...$account]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'status' => $staffStatus]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staffStatus === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staffStatus === 'active' ? now() : null]);
+    giveStaffTestPhoto($user);
     DB::table("iomdms.$subtype")->insert(['user_id' => $user->getKey(), ...$profile]);
 
     return $user;
@@ -46,7 +47,7 @@ beforeEach(function () {
     $this->route = stopsFixtureRoute($this->zone);
     $this->url = route('supervisor.routes.stops', $this->route);
     $this->workerProfile = ['zone_id' => $this->zone, 'address' => 'Registered address', 'latitude' => 0, 'longitude' => 79.3];
-    $this->worker = stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile, ['email_verified_at' => null]);
+    $this->worker = stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile);
 });
 
 test('route detail and writes enforce role and current zone scopes', function () {
@@ -90,6 +91,7 @@ test('only eligible new workers are selectable and accepted', function () {
     $restricted = [
         stopsFixtureUser('outside_worker', 'outside_workers', [...$this->workerProfile, 'zone_id' => $this->otherZone])->getKey(),
         stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile, ['account_status' => 'deactivated'])->getKey(),
+        stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile, ['email_verified_at' => null])->getKey(),
         stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile, [], 'inactive')->getKey(),
         stopsFixtureUser('delivery_staff', 'outside_workers', $this->workerProfile)->getKey(),
         User::factory()->create(['role' => 'outside_worker'])->getKey(),
@@ -157,7 +159,7 @@ test('atomic saves preserve UUIDs and locations while ordering, invalidating met
 test('retained ineligible stops stay visible and are not implicitly removed', function () {
     $worker = $this->worker->getKey();
     DB::table('iomdms.route_stops')->insert(['route_id' => $this->route, 'outside_worker_id' => $worker, 'stop_sequence' => 1]);
-    DB::table('iomdms.company_staff')->where('user_id', $worker)->update(['status' => 'inactive']);
+    DB::table('iomdms.company_staff')->where('user_id', $worker)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
     $second = stopsFixtureUser('outside_worker', 'outside_workers', $this->workerProfile)->getKey();
     $this->actingAs($this->supervisor)->get($this->url)->assertInertia(fn (Assert $page) => $page->where('stops.0.eligible', false)->has('workers', 1));
     $this->put($this->url, ['version' => stopsFixtureVersion($this->route), 'workers' => [$second, $worker]])->assertSessionHasNoErrors();
@@ -170,7 +172,7 @@ test('historical route statuses and any journey assignment make stops read-only'
     if (in_array($status, ['approved', 'rejected'], true)) {
         DB::table('iomdms.routes')->where('route_id', $this->route)->update(['status' => $status]);
     } else {
-        $driver = stopsFixtureUser('delivery_staff', 'delivery_staff');
+        $driver = stopsFixtureUser('delivery_staff', 'delivery_staff', ['zone_id' => $this->zone]);
         $vehicle = DB::table('iomdms.vehicles')->insertGetId(['number' => 'S38-TEST', 'status' => 'available', 'owner_delivery_staff_id' => $driver->getKey()], 'vehicle_id');
         DB::table('iomdms.route_assignments')->insert([
             'route_id' => $this->route, 'vehicle_id' => $vehicle, 'delivery_staff_id' => $driver->getKey(),

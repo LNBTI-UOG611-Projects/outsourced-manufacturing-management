@@ -8,6 +8,7 @@ use App\Http\Requests\Settings\PasswordUpdateRequest;
 use App\Http\Requests\Settings\TwoFactorAuthenticationRequest;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password as PasswordBroker;
@@ -20,6 +21,20 @@ use Laravel\Fortify\Features;
 
 class SecurityController extends Controller
 {
+    public function verifyCurrentPassword(Request $request): RedirectResponse
+    {
+        $data = $request->validate(['current_password' => ['required', 'string']]);
+        DB::transaction(function () use ($request, $data): void {
+            $current = User::query()->whereKey($request->user()->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($current->hasVerifiedEmail() && EnforceActiveAccountSession::matchesSession($request, $current), 403);
+            if (! Hash::check($data['current_password'], $current->getAuthPassword())) {
+                throw ValidationException::withMessages(['current_password' => __('The provided password does not match your current password.')]);
+            }
+        });
+
+        return back();
+    }
+
     /**
      * Show the user's security settings page.
      */

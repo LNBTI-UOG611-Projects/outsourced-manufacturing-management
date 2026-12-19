@@ -53,8 +53,8 @@ test('password can be reset with valid token', function () {
         $response = $this->post(route('password.update'), [
             'token' => $notification->token,
             'email' => $user->email,
-            'password' => 'password',
-            'password_confirmation' => 'password',
+            'password' => 'NewPassword123!',
+            'password_confirmation' => 'NewPassword123!',
         ]);
 
         $response
@@ -63,6 +63,18 @@ test('password can be reset with valid token', function () {
 
         return true;
     });
+});
+
+test('initial setup rejects a weak password without consuming the setup token or verifying email', function () {
+    $user = User::factory()->unverified()->create(['password_set_at' => null]);
+    $token = Password::broker()->createToken($user);
+    $this->post(route('password.update'), [
+        'email' => $user->email, 'token' => $token,
+        'password' => 'lowercase123', 'password_confirmation' => 'lowercase123',
+    ])->assertSessionHasErrors('password');
+    expect($user->fresh()->password_set_at)->toBeNull()
+        ->and($user->fresh()->email_verified_at)->toBeNull()
+        ->and(Password::broker()->tokenExists($user, $token))->toBeTrue();
 });
 
 test('password cannot be reset with invalid token', function () {

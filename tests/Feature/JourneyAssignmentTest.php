@@ -12,7 +12,11 @@ use Inertia\Testing\AssertableInertia as Assert;
 function journeyStaff(string $role, string $table, array $profile = [], array $identity = [], string $staff = 'active'): User
 {
     $user = User::factory()->create(['role' => $role, ...$identity]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'status' => $staff]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staff === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staff === 'active' ? now() : null]);
+    giveStaffTestPhoto($user);
+    if ($table === 'delivery_staff') {
+        $profile += ['zone_id' => DB::table('iomdms.zones')->where('zone_name', 'North')->value('zone_id')];
+    }
     DB::table("iomdms.$table")->insert(['user_id' => $user->getKey(), ...$profile]);
 
     return $user;
@@ -68,7 +72,7 @@ test('workspace, selection and mutations respect roles and zone assignments', fu
     $this->getJson($this->url)->assertUnauthorized();
     $this->postJson($this->url, $this->payload)->assertUnauthorized();
     foreach (['admin', 'delivery_staff', 'outside_worker', 'manager'] as $role) {
-        $this->actingAs(User::factory()->create(['role' => $role]));
+        $this->actingAs(completedStaffTestUser($role));
         $this->getJson($this->url)->assertForbidden();
         $this->getJson($manager)->assertStatus($role === 'manager' ? 200 : 403);
         $this->postJson($this->url, $this->payload)->assertForbidden();
@@ -163,6 +167,10 @@ test('cross-zone Driver and vehicle conflicts and route dates obey status and in
     $otherRoute = journeyReadyRoute($this->otherZone, $this->worker);
     $second = journeyStaff('delivery_staff', 'delivery_staff');
     $secondVehicle = journeyVehicle($second);
+    $foreignDriver = journeyStaff('delivery_staff', 'delivery_staff', ['zone_id' => $this->otherZone]);
+    journeyVehicle($foreignDriver);
+    $this->postJson($this->url, [...$this->payload, 'driver_id' => $foreignDriver->getKey()])
+        ->assertUnprocessable()->assertJsonValidationErrors('driver_id');
     $row = DB::table('iomdms.route_assignments')->insertGetId([
         'route_id' => $otherRoute, 'vehicle_id' => $this->vehicle, 'delivery_staff_id' => $this->driver->getKey(),
         'schedule_date' => $this->date, 'status' => 'completed', 'started_at' => now(), 'finished_at' => now(),

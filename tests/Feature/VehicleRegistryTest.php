@@ -10,8 +10,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 function registryDriver(string $staffStatus = 'active', array $attributes = []): User
 {
     $driver = User::factory()->create(['role' => 'delivery_staff', ...$attributes]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $driver->getKey(), 'employee_code' => (string) Str::uuid(), 'status' => $staffStatus]);
-    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->getKey()]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $driver->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staffStatus === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staffStatus === 'active' ? now() : null]);
+    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid(), 'delivery_day' => 1], 'zone_id')]);
 
     return $driver;
 }
@@ -28,28 +28,22 @@ function registryVersion(string $id): string
     return DB::table('iomdms.vehicles')->where('vehicle_id', $id)->selectRaw('xmin::text as version')->first()->version;
 }
 
-test('verified Admin registers a normalized vehicle with an atomic audit', function () {
+test('the separate Admin vehicle registration and editing endpoints are removed', function () {
     $admin = User::factory()->create(['role' => 'admin']);
-    $driver = registryDriver();
-    $this->actingAs($admin)->post(route('admin.vehicles.store'), [
-        'number' => '  cab 1234  ', 'driver' => $driver->getKey(),
-    ])->assertSessionHasNoErrors();
-    $vehicle = DB::table('iomdms.vehicles')->sole();
-    expect($vehicle->number)->toBe('CAB 1234')->and($vehicle->status)->toBe('available');
-    $audit = DB::table('iomdms.audit_logs')->where('entity_id', $vehicle->vehicle_id)->sole();
-    expect($audit->actor_user_id)->toBe($admin->getKey())
-        ->and($audit->action)->toBe('vehicle.registered')
-        ->and($audit->old_values)->toBeNull()
-        ->and(json_decode($audit->new_values, true)['owner_delivery_staff_id'])->toBe($driver->getKey());
+    $this->actingAs($admin)->get('/admin/vehicles')->assertNotFound();
+    $this->postJson('/admin/vehicles', ['number' => 'REMOVED'])->assertNotFound();
+    $this->patchJson('/admin/vehicles/'.Str::uuid(), ['number' => 'REMOVED'])->assertNotFound();
+    $this->assertDatabaseCount('iomdms.vehicles', 0);
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
 
 test('registry filters and paginates with Supervisor props', function () {
     for ($i = 0; $i < 16; $i++) {
         registryVehicle(registryDriver('active', ['name' => $i === 0 ? 'Find me' : 'Another Driver']), sprintf('VEH-%02d', $i), $i === 0 ? 'unavailable' : 'available');
     }
-    $this->actingAs(User::factory()->create(['role' => 'supervisor']))
+    $this->actingAs(completedStaffTestUser('supervisor'))
         ->get(route('supervisor.vehicles.index', ['page' => 2]))
-        ->assertInertia(fn (Assert $page) => $page->component('supervisor/vehicles')->where('vehicles.total', 16)->has('vehicles.data', 1)->has('drivers', 0));
+        ->assertInertia(fn (Assert $page) => $page->component('supervisor/vehicles')->where('vehicles.total', 16)->has('vehicles.data', 1));
     foreach (['find ME', 'veh-00'] as $search) {
         $this->get(route('supervisor.vehicles.index', ['search' => $search, 'status' => 'unavailable']))
             ->assertInertia(fn (Assert $page) => $page->where('vehicles.total', 1)->where('vehicles.data.0.number', 'VEH-00'));
@@ -58,70 +52,20 @@ test('registry filters and paginates with Supervisor props', function () {
         ->assertInertia(fn (Assert $page) => $page->where('vehicles.total', 0));
 });
 
-test('registry roles are enforced at every endpoint', function () {
+test('only Supervisors can write availability and Managers retain read only access', function () {
     $vehicle = registryVehicle(registryDriver(), 'AUTH-1');
-    $readRoles = ['admin', 'manager', 'supervisor'];
-    foreach ($readRoles as $role) {
-        $this->getJson(route("$role.vehicles.index"))->assertUnauthorized();
-    }
-    $store = route('admin.vehicles.store');
-    $number = route('admin.vehicles.update', $vehicle);
-    $availability = route('supervisor.vehicles.availability.update', $vehicle);
-    $this->postJson($store)->assertUnauthorized();
-    $this->patchJson($number)->assertUnauthorized();
-    $this->patchJson($availability)->assertUnauthorized();
-
-    foreach ([...$readRoles, 'delivery_staff', 'outside_worker'] as $role) {
-        $this->actingAs(User::factory()->create(['role' => $role]));
-        foreach ($readRoles as $workspace) {
+    $url = route('supervisor.vehicles.availability.update', $vehicle);
+    $this->patchJson($url)->assertUnauthorized();
+    foreach (['admin', 'manager', 'supervisor', 'delivery_staff', 'outside_worker'] as $role) {
+        $this->actingAs(completedStaffTestUser($role));
+        $this->patchJson($url)->assertStatus($role === 'supervisor' ? 422 : 403);
+        foreach (['manager', 'supervisor'] as $workspace) {
             $this->getJson(route("$workspace.vehicles.index"))->assertStatus($workspace === $role ? 200 : 403);
         }
-        $this->postJson($store)->assertStatus($role === 'admin' ? 422 : 403);
-        $this->patchJson($number)->assertStatus($role === 'admin' ? 422 : 403);
-        $this->patchJson($availability)->assertStatus($role === 'supervisor' ? 422 : 403);
     }
-    $this->actingAs(User::factory()->unverified()->create(['role' => 'admin']))->postJson($store)->assertForbidden();
+    $this->actingAs(User::factory()->unverified()->create(['role' => 'supervisor']))
+        ->patchJson($url)->assertForbidden();
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
-});
-
-test('ineligible Drivers, duplicate numbers or owners and invalid values cannot register', function () {
-    $owner = registryDriver();
-    registryVehicle($owner, 'Legacy-mix');
-    $eligible = registryDriver();
-    $this->actingAs(User::factory()->create(['role' => 'admin']));
-    $url = route('admin.vehicles.store');
-    $valid = ['number' => 'NEW-1', 'driver' => $eligible->getKey()];
-    foreach ([
-        User::factory()->create(['role' => 'delivery_staff']),
-        registryDriver('inactive'),
-        registryDriver('active', ['account_status' => 'deactivated']),
-        registryDriver('active', ['email_verified_at' => null]),
-        registryDriver('active', ['role' => 'supervisor']),
-        $owner,
-    ] as $driver) {
-        $this->postJson($url, [...$valid, 'driver' => $driver->getKey()])->assertUnprocessable()->assertJsonValidationErrors('driver');
-    }
-    $this->postJson($url, [...$valid, 'number' => ' legacy-MIX '])->assertUnprocessable()->assertJsonValidationErrors('number');
-    $this->postJson($url, [...$valid, 'number' => str_repeat('X', 41), 'status' => 'broken'])->assertUnprocessable()->assertJsonValidationErrors(['number', 'status']);
-    $this->assertDatabaseCount('iomdms.vehicles', 1);
-    $this->assertDatabaseCount('iomdms.audit_logs', 0);
-});
-
-test('updates preserve ownership, audit old and new values and reject stale writes', function () {
-    $owner = registryDriver();
-    $id = registryVehicle($owner, 'BEFORE');
-    $this->actingAs(User::factory()->create(['role' => 'admin']));
-    $url = route('admin.vehicles.update', $id);
-    $payload = ['number' => ' after ', 'version' => registryVersion($id)];
-    $this->patchJson($url, [...$payload, 'owner_delivery_staff_id' => (string) Str::uuid()])->assertUnprocessable()->assertJsonValidationErrors('owner_delivery_staff_id');
-    $this->patchJson($url, [...$payload, 'status' => 'unavailable'])->assertUnprocessable()->assertJsonValidationErrors('status');
-    $this->patch($url, $payload)->assertSessionHasNoErrors();
-    $this->patchJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('version');
-    $this->assertDatabaseHas('iomdms.vehicles', ['vehicle_id' => $id, 'number' => 'AFTER', 'status' => 'available', 'owner_delivery_staff_id' => $owner->getKey()]);
-    $audit = DB::table('iomdms.audit_logs')->where('entity_id', $id)->sole();
-    expect(json_decode($audit->old_values, true)['number'])->toBe('BEFORE')
-        ->and(json_decode($audit->new_values, true)['number'])->toBe('AFTER')
-        ->and(json_decode($audit->new_values, true)['status'])->toBe('available');
 });
 
 test('Supervisor reviews current assignment impact and preserves journeys when changing availability', function (string $status) {
@@ -134,7 +78,7 @@ test('Supervisor reviews current assignment impact and preserves journeys when c
         'schedule_date' => now()->toDateString(), 'status' => $status, 'started_at' => $status === 'in_progress' ? now() : null,
     ], 'assign_id');
     $before = DB::table('iomdms.route_assignments')->where('assign_id', $assignment)->first();
-    $supervisor = User::factory()->create(['role' => 'supervisor']);
+    $supervisor = completedStaffTestUser('supervisor');
     $token = hash('sha256', "$status:$assignment");
     $this->actingAs($supervisor)->get(route('supervisor.vehicles.index'))
         ->assertInertia(fn (Assert $page) => $page
@@ -157,17 +101,42 @@ test('Supervisor reviews current assignment impact and preserves journeys when c
     $this->assertDatabaseHas('iomdms.audit_logs', ['entity_id' => $id, 'actor_user_id' => $supervisor->getKey(), 'action' => 'vehicle.updated']);
 })->with(['scheduled', 'in_progress']);
 
-test('audit failure rolls back registration and revoked sessions cannot write', function () {
-    $driver = registryDriver();
-    $this->actingAs(User::factory()->create(['role' => 'admin']));
-    $url = route('admin.vehicles.store');
-    $payload = ['number' => 'ROLLBACK', 'driver' => $driver->getKey()];
-    DB::statement("ALTER TABLE iomdms.audit_logs ADD CHECK (action <> 'vehicle.registered') NOT VALID");
+test('a vehicle can be marked available only after the Driver finishes onboarding', function () {
+    $driver = completedStaffTestUser('delivery_staff');
+    $vehicle = DB::table('iomdms.vehicles')->where('owner_delivery_staff_id', $driver->user_id);
+    $vehicle->update(['status' => 'unavailable']);
+    $id = $vehicle->value('vehicle_id');
+    $staff = DB::table('iomdms.company_staff')->where('user_id', $driver->user_id);
+    $staff->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
+    $this->actingAs(completedStaffTestUser('supervisor'));
+    $url = route('supervisor.vehicles.availability.update', $id);
+    $payload = ['status' => 'available', 'version' => registryVersion($id), 'confirmed' => true];
+
+    $this->patchJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('status');
+    expect($vehicle->value('status'))->toBe('unavailable');
+    $staff->update(['onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
+    $photo = $driver->profile_pic;
+    $driver->forceFill(['profile_pic' => null])->saveOrFail();
+    $this->patchJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('status');
+    expect($vehicle->value('status'))->toBe('unavailable');
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
+    $driver->forceFill(['profile_pic' => $photo])->saveOrFail();
+    $this->patch($url, $payload)->assertSessionHasNoErrors();
+    expect($vehicle->value('status'))->toBe('available');
+});
+
+test('audit failure rolls back availability and revoked sessions cannot write', function () {
+    $driver = completedStaffTestUser('delivery_staff');
+    $id = DB::table('iomdms.vehicles')->where('owner_delivery_staff_id', $driver->getKey())->value('vehicle_id');
+    $this->actingAs(completedStaffTestUser('supervisor'));
+    $url = route('supervisor.vehicles.availability.update', $id);
+    $payload = ['status' => 'unavailable', 'version' => registryVersion($id), 'assignment_token' => hash('sha256', ''), 'confirmed' => true];
+    DB::statement("ALTER TABLE iomdms.audit_logs ADD CHECK (action <> 'vehicle.updated') NOT VALID");
     $this->withoutExceptionHandling();
-    expect(fn () => $this->postJson($url, $payload))->toThrow(QueryException::class);
+    expect(fn () => $this->patchJson($url, $payload))->toThrow(QueryException::class);
+    $this->assertDatabaseHas('iomdms.vehicles', ['vehicle_id' => $id, 'status' => 'available']);
     $this->withExceptionHandling()->withoutMiddleware(EnforceActiveAccountSession::class)
         ->withSession([EnforceActiveAccountSession::FINGERPRINT_KEY => 'stale'])
-        ->postJson($url, $payload)->assertForbidden();
-    $this->assertDatabaseCount('iomdms.vehicles', 0);
+        ->patchJson($url, $payload)->assertForbidden();
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
