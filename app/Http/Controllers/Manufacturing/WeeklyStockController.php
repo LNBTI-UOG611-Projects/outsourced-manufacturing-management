@@ -211,8 +211,8 @@ class WeeklyStockController extends Controller
         $workers = $this->workforce->workersInZone($zoneId)
             ->select(['worker.user_id', 'account.name'])
             ->selectRaw(
-                '(account.role = ? AND account.account_status = ? AND staff.status = ?) AS eligible',
-                [UserRole::Worker->value, 'active', 'active'],
+                '(account.role = ? AND account.account_status = ? AND staff.onboarding_status = ? AND account.password_set_at IS NOT NULL AND account.email_verified_at IS NOT NULL) AS eligible',
+                [UserRole::Worker->value, 'active', 'completed'],
             )
             ->orderBy('account.name')->orderBy('worker.user_id')->get();
 

@@ -13,7 +13,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 function weeklyStockStaff(UserRole $role, string $name, string $account = 'active', string $staff = 'active'): User
 {
     $user = User::factory()->create(['role' => $role, 'name' => $name, 'account_status' => $account]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $user->user_id, 'employee_code' => 'W-'.Str::uuid(), 'status' => $staff]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $user->user_id, 'employee_code' => 'W-'.Str::uuid(), 'onboarding_status' => $staff === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staff === 'active' ? now() : null]);
 
     return $user;
 }
@@ -218,7 +218,7 @@ test('other roles are denied even if a Supervisor profile exists', function (Use
 
 test('a Supervisor account without a profile is denied before validation', function () {
     $this->actingAs(User::factory()->create(['role' => UserRole::Supervisor]));
-    $this->get(route('supervisor.weekly-stock.index'))->assertForbidden();
+    $this->get(route('supervisor.weekly-stock.index'))->assertRedirect(route('onboarding.show'));
     $this->postJson(route('supervisor.weekly-stock.store'))->assertForbidden();
 });
 

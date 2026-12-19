@@ -1,5 +1,11 @@
 <?php
 
+use App\Actions\WriteStaffProfile;
+use App\Models\User;
+use App\UserRole;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Tests\Concerns\RefreshIomdmsDatabase;
 use Tests\TestCase;
 
@@ -44,7 +50,50 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+function giveStaffTestPhoto(User $user): void
 {
-    // ..
+    if (! config('filesystems.staff_test_fake')) {
+        Storage::fake('local');
+        config(['filesystems.staff_test_fake' => true]);
+    }
+
+    $path = 'staff-photos/'.$user->user_id.'/'.Str::uuid().'.png';
+    Storage::disk('local')->put($path, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII='));
+    $user->forceFill(['profile_pic' => $path])->saveOrFail();
+}
+
+/** @param array<string, mixed> $attributes */
+function completedStaffTestUser(string $role, array $attributes = []): User
+{
+    $user = User::factory()->create(['role' => $role, ...$attributes]);
+    $kind = UserRole::from($role);
+    if ($kind === UserRole::Admin) {
+        return $user;
+    }
+
+    giveStaffTestPhoto($user);
+    DB::table('iomdms.company_staff')->insert([
+        'user_id' => $user->user_id,
+        'employee_code' => (string) Str::uuid(),
+        'onboarding_status' => 'completed',
+        'onboarding_completed_at' => now(),
+    ]);
+    $profile = ['user_id' => $user->user_id];
+    if ($kind === UserRole::Driver || $kind === UserRole::Worker) {
+        $profile['zone_id'] = DB::table('iomdms.zones')
+            ->insertGetId(['zone_name' => 'Test zone '.Str::uuid(), 'delivery_day' => 1], 'zone_id');
+    }
+    if ($kind === UserRole::Worker) {
+        $profile += ['address' => 'Test address', 'latitude' => 7, 'longitude' => 80];
+    }
+    DB::table('iomdms.'.WriteStaffProfile::table($kind))->insert($profile);
+    if ($kind === UserRole::Driver) {
+        DB::table('iomdms.vehicles')->insert([
+            'owner_delivery_staff_id' => $user->user_id,
+            'number' => (string) Str::uuid(),
+            'status' => 'available',
+        ]);
+    }
+
+    return $user;
 }

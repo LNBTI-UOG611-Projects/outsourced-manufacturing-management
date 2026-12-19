@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import { House, Menu, PackageCheck, Route, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { dashboard } from '@/routes/driver';
+import { index as routes } from '@/routes/driver/routes';
 import { index as stockRoute } from '@/routes/driver/stock-route';
 export default function DriverBottomNavigation({
     moreOpen,
@@ -11,7 +12,9 @@ export default function DriverBottomNavigation({
     onMore: () => void;
 }) {
     const { url } = usePage();
-    const home = url.split('?')[0] === dashboard.url();
+    const path = url.split('?')[0];
+    const home = path === dashboard.url();
+    const route = path === routes.url() || path.startsWith(routes.url() + '/');
     const itemClass =
         'flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
     return (
@@ -33,8 +36,20 @@ export default function DriverBottomNavigation({
                     <House aria-hidden="true" className="size-5" />
                     Home
                 </Link>
+                <Link
+                    href={routes()}
+                    aria-current={route && !moreOpen ? 'page' : undefined}
+                    className={cn(
+                        itemClass,
+                        route && !moreOpen
+                            ? 'bg-white/15 text-white'
+                            : 'text-white/70',
+                    )}
+                >
+                    <Route aria-hidden="true" className="size-5" />
+                    Route
+                </Link>
                 {[
-                    { title: 'Route', icon: Route, href: stockRoute.url() },
                     {
                         title: 'Handovers',
                         icon: PackageCheck,
@@ -80,9 +95,7 @@ export default function DriverBottomNavigation({
                     aria-controls="driver-more-menu"
                     className={cn(
                         itemClass,
-                        moreOpen || !home
-                            ? 'bg-white/15 text-white'
-                            : 'text-white/70',
+                        moreOpen ? 'bg-white/15 text-white' : 'text-white/70',
                     )}
                 >
                     <Menu aria-hidden="true" className="size-5" />

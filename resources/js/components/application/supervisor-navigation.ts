@@ -6,7 +6,6 @@ import {
     ClipboardList,
     History,
     LayoutDashboard,
-    LockKeyhole,
     MapPinned,
     Package,
     PackageCheck,
@@ -20,8 +19,10 @@ import { dashboard } from '@/routes/supervisor';
 import { index as stockDispatch } from '@/routes/supervisor/stock-dispatch';
 import { index as stockHistory } from '@/routes/supervisor/stock-history';
 import { index as weeklyStock } from '@/routes/supervisor/weekly-stock';
+import { index as journeys } from '@/routes/supervisor/journeys';
+import { index as routes } from '@/routes/supervisor/routes';
+import { index as vehicles } from '@/routes/supervisor/vehicles';
 import { edit as profile } from '@/routes/profile';
-import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
 export const supervisorNavigation: ApplicationNavigationGroup[] = [
     {
@@ -45,9 +46,13 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
     {
         label: 'Distribution',
         items: [
-            { title: 'Routes & Stops', icon: Route },
-            { title: 'Vehicles & Drivers', icon: Truck },
-            { title: 'Route Assignments', icon: CalendarDays },
+            { title: 'Routes & Stops', href: routes.url(), icon: Route },
+            { title: 'Vehicles & Drivers', href: vehicles.url(), icon: Truck },
+            {
+                title: 'Journey Assignments',
+                href: journeys.url(),
+                icon: CalendarDays,
+            },
             { title: 'Live GPS Tracking', icon: MapPinned },
             {
                 title: 'Stock Dispatch',
@@ -68,9 +73,6 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
     { label: 'Communication', items: [{ title: 'Notifications', icon: Bell }] },
     {
         label: 'Account',
-        items: [
-            { title: 'My Profile', href: profile.url(), icon: UserRound },
-            { title: 'Security', href: security.url(), icon: LockKeyhole },
-        ],
+        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];

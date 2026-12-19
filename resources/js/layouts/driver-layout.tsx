@@ -1,3 +1,4 @@
+import AccountVerificationWarning from '@/components/account-verification-warning';
 import { usePage } from '@inertiajs/react';
 import { Bell } from 'lucide-react';
 import { useState, type PropsWithChildren } from 'react';
@@ -55,6 +56,7 @@ export default function DriverLayout({ children }: PropsWithChildren) {
                 id="driver-content"
                 className="mx-auto w-full max-w-3xl min-w-0 px-4 pt-6 pb-[calc(6rem_+_env(safe-area-inset-bottom))] sm:px-6"
             >
+                <AccountVerificationWarning />
                 {children}
             </main>
             <DriverBottomNavigation moreOpen={moreOpen} onMore={openMore} />

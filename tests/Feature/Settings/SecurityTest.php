@@ -2,6 +2,24 @@
 
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+
+test('current password is checked without changing credentials', function () {
+    $user = User::factory()->create();
+    $hash = $user->password_hash;
+    $this->actingAs($user)->post(route('user-password.verify'), ['current_password' => 'incorrect'])
+        ->assertSessionHasErrors('current_password');
+    $this->post(route('user-password.verify'), ['current_password' => 'password'])
+        ->assertRedirect()->assertSessionHasNoErrors();
+    expect($user->fresh()->password_hash)->toBe($hash);
+});
+
+test('password changes require eight characters and every character category', function (string $password) {
+    $user = User::factory()->create();
+    $this->actingAs($user)->put(route('user-password.update'), [
+        'current_password' => 'password', 'password' => $password, 'password_confirmation' => $password,
+    ])->assertSessionHasErrors('password');
+    expect(Hash::check('password', $user->fresh()->password_hash))->toBeTrue();
+})->with(['Ab1!', 'Short1!', 'lowercase12!', 'UPPERCASE12!', 'MissingNumbers!', 'MissingSymbol123']);
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 
@@ -64,15 +82,15 @@ test('password can be updated', function () {
         ->from(route('security.edit'))
         ->put(route('user-password.update'), [
             'current_password' => 'password',
-            'password' => 'new-password',
-            'password_confirmation' => 'new-password',
+            'password' => 'NewPassword123!',
+            'password_confirmation' => 'NewPassword123!',
         ]);
 
     $response
         ->assertSessionHasNoErrors()
         ->assertRedirect(route('security.edit'));
 
-    expect(Hash::check('new-password', $user->refresh()->getAuthPassword()))->toBeTrue();
+    expect(Hash::check('NewPassword123!', $user->refresh()->getAuthPassword()))->toBeTrue();
 });
 
 test('correct password must be provided to update password', function () {
@@ -83,11 +101,20 @@ test('correct password must be provided to update password', function () {
         ->from(route('security.edit'))
         ->put(route('user-password.update'), [
             'current_password' => 'wrong-password',
-            'password' => 'new-password',
-            'password_confirmation' => 'new-password',
+            'password' => 'NewPassword123!',
+            'password_confirmation' => 'NewPassword123!',
         ]);
 
     $response
         ->assertSessionHasErrors('current_password')
         ->assertRedirect(route('security.edit'));
+});
+
+test('deactivated account cannot change two factor settings', function () {
+    $user = User::factory()->create();
+    $this->actingAs($user);
+    $user->forceFill(['account_status' => 'deactivated'])->saveOrFail();
+
+    $this->postJson(route('two-factor.enable'))->assertUnauthorized();
+    expect($user->fresh()->two_factor_secret)->toBeNull();
 });

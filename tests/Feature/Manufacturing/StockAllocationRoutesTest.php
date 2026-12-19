@@ -68,7 +68,7 @@ test('the enabled application checks account, profile, role, verification and zo
             $actor->forceFill(['account_status' => 'deactivated'])->save();
             break;
         case 'inactive staff':
-            DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['status' => 'inactive']);
+            DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
             break;
         case 'other zone':
             $actor = stockItemFixture()['supervisor'];
@@ -81,7 +81,7 @@ test('the enabled application checks account, profile, role, verification and zo
     expect($fixture['stock']->items()->count())->toBe(0);
 })->with([
     ['guest', 401], ['manager', 403], ['unverified', 403], ['missing profile', 403],
-    ['inactive account', 403], ['inactive staff', 403], ['other zone', 404],
+    ['inactive account', 401], ['inactive staff', 403], ['other zone', 404],
 ]);
 
 test('the registered action creates single or multiple types and returns the original local items URL', function (bool $multi) {

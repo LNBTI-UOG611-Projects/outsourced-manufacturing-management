@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
-    $this->manager = User::factory()->create(['role' => UserRole::Manager]);
+    $this->manager = completedStaffTestUser('manager');
     $this->netType = NetType::query()->create([
         'type_name' => 'Standard cargo net',
         'unit_mfg_price' => '125.50',
@@ -206,7 +206,7 @@ test('price and status changes leave allocations, stock item prices and qualific
     $qualificationId = (string) Str::uuid();
 
     DB::table('iomdms.zones')->insert(['zone_id' => $zoneId, 'zone_name' => 'North', 'delivery_day' => 1]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->user_id, 'employee_code' => 'WORKER-001', 'status' => 'active']);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $worker->user_id, 'employee_code' => 'WORKER-001', 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zoneId, 'address' => 'Worker address']);
     DB::table('iomdms.worker_qualifications')->insert([
         'qualification_id' => $qualificationId,

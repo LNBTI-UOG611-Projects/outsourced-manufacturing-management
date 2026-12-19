@@ -1,9 +1,7 @@
 <?php
 
 use App\Models\NetType;
-use App\Models\User;
 use App\NetTypeStatus;
-use App\UserRole;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,7 +26,7 @@ test('PostgreSQL rejects case-insensitive inserts and renames even outside reque
 });
 
 test('a name taken after validation returns a name error and rolls back the failed catalog write', function (string $method, array $changes) {
-    $manager = User::factory()->create(['role' => UserRole::Manager]);
+    $manager = completedStaffTestUser('manager');
     $original = NetType::query()->create(['type_name' => 'Original Net', 'unit_mfg_price' => '125.50']);
     $verb = $method === 'POST' ? 'insert into' : 'update';
     $collisionInjected = false;
@@ -66,7 +64,7 @@ test('a name taken after validation returns a name error and rolls back the fail
 ]);
 
 test('an unrelated unique index violation is not converted to a net type name error', function () {
-    $manager = User::factory()->create(['role' => UserRole::Manager]);
+    $manager = completedStaffTestUser('manager');
     $original = NetType::query()->create(['type_name' => 'Original Net', 'unit_mfg_price' => '125.50']);
     $collisionInjected = false;
 

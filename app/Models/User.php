@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 
 /**
@@ -21,6 +22,8 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property UserRole|null $role
  * @property string $account_status
  * @property string $password_hash
+ * @property string|null $profile_pic
+ * @property Carbon|null $password_set_at
  * @property Carbon|null $email_verified_at
  * @property string|null $remember_token
  * @property string|null $two_factor_secret
@@ -51,9 +54,30 @@ class User extends Authenticatable implements MustVerifyEmail
         return is_string($role) ? UserRole::tryFrom($role) : null;
     }
 
+    public function sessionFingerprint(): string
+    {
+        $deactivations = DB::table('iomdms.audit_logs')
+            ->where('entity_type', 'system_users')
+            ->where('entity_id', $this->user_id)
+            ->where('action', 'account.deactivated')
+            ->count();
+
+        return hash('sha256', $this->user_id.':'.$this->password_hash.':'.$deactivations);
+    }
+
     public function getAuthPasswordName(): string
     {
         return 'password_hash';
+    }
+
+    public function twoFactorChallengeFingerprint(): string
+    {
+        return hash('sha256', json_encode([
+            $this->sessionFingerprint(),
+            $this->two_factor_secret,
+            $this->two_factor_confirmed_at?->format('c'),
+            $this->two_factor_recovery_codes,
+        ], JSON_THROW_ON_ERROR));
     }
 
     /**
@@ -64,6 +88,7 @@ class User extends Authenticatable implements MustVerifyEmail
         return [
             'role' => UserRole::class,
             'email_verified_at' => 'datetime',
+            'password_set_at' => 'datetime',
             'password_hash' => 'hashed',
             'two_factor_confirmed_at' => 'datetime',
         ];

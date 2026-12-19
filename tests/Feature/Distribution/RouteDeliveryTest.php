@@ -245,10 +245,10 @@ test('zone scope and eligibility are rechecked for direct dispatch and for autho
     $staff = DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id);
     $payload = routeTransferPayload($f, [$f['items'][0] => 'transferred']);
     $this->actingAs($f['supervisor']);
-    $status = 403;
+    $status = $fault === 'inactive account' ? 401 : 403;
     $url = dispatchTo($f);
     switch ($fault) {
-        case 'inactive staff': $staff->update(['status' => 'inactive']);
+        case 'inactive staff': $staff->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
             break;
         case 'inactive account': $f['supervisor']->forceFill(['account_status' => 'deactivated'])->save();
             break;

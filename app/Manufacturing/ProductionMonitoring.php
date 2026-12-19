@@ -64,7 +64,7 @@ final class ProductionMonitoring
             ->join('iomdms.system_users as account', 'account.user_id', '=', 'manager.user_id')
             ->where('manager.user_id', $actor)->where('account.role', UserRole::Manager->value)
             ->where('account.account_status', 'active')->whereNotNull('account.email_verified_at')
-            ->where('staff.status', 'active')->exists();
+            ->where('staff.onboarding_status', 'completed')->whereNotNull('account.password_set_at')->exists();
 
         return ['zoneId' => null, 'conflict' => false, 'access' => $access];
     }

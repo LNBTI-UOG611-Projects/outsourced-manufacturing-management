@@ -105,7 +105,7 @@ describe('StockItem generation', function () {
             ->toThrow(ValidationException::class, 'weekly Stock changed');
         DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(['effective_to' => '2026-12-09']);
         expect(fn () => stockItemGenerate($fixture))->toThrow(ValidationException::class, 'production week covered');
-        DB::table('iomdms.company_staff')->where('user_id', $fixture['worker']->user_id)->update(['status' => 'inactive']);
+        DB::table('iomdms.company_staff')->where('user_id', $fixture['worker']->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
         expect(fn () => stockItemGenerate($fixture))->toThrow(ValidationException::class, 'no longer eligible');
         $this->assertDatabaseCount('iomdms.stock_items', 0);
     });
@@ -238,7 +238,7 @@ describe('StockItem details', function () {
         $this->actingAs($this->fixture['manager'])->get($url)->assertForbidden();
         $unverified = User::factory()->unverified()->create(['role' => UserRole::Supervisor]);
         $this->actingAs($unverified)->get($url)->assertRedirect(route('verification.notice'));
-        $this->actingAs(User::factory()->create(['role' => UserRole::Supervisor]))->get($url)->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => UserRole::Supervisor]))->get($url)->assertRedirect(route('onboarding.show'));
     });
 
     test('item detail fails closed for out-of-zone, missing or conflicting assignments', function () {

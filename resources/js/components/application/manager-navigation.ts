@@ -1,11 +1,11 @@
 import {
     Bell,
+    CalendarDays,
     ChartNoAxesCombined,
     Factory,
     FileSignature,
     History,
     LayoutDashboard,
-    LockKeyhole,
     MapPinned,
     Package,
     ReceiptText,
@@ -19,8 +19,10 @@ import { dashboard } from '@/routes/manager';
 import { index as netTypes } from '@/routes/manager/net-types';
 import { index as stockDispatch } from '@/routes/manager/stock-dispatch';
 import { index as stockHistory } from '@/routes/manager/stock-history';
+import { index as journeys } from '@/routes/manager/journeys';
+import { index as routes } from '@/routes/manager/routes';
+import { index as vehicles } from '@/routes/manager/vehicles';
 import { edit as profile } from '@/routes/profile';
-import { edit as security } from '@/routes/security';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
 export const managerNavigation: ApplicationNavigationGroup[] = [
     {
@@ -45,6 +47,14 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
                 icon: Truck,
             },
             { title: 'Stock History', href: stockHistory.url(), icon: History },
+            { title: 'Distribution Overview', icon: Truck },
+            {
+                title: 'Journey Assignments',
+                href: journeys.url(),
+                icon: CalendarDays,
+            },
+            { title: 'Routes', href: routes.url(), icon: Route },
+            { title: 'Vehicles', href: vehicles.url(), icon: Truck },
             { title: 'Live Route Monitoring', icon: MapPinned },
         ],
     },
@@ -66,9 +76,6 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
     },
     {
         label: 'Account',
-        items: [
-            { title: 'My Profile', href: profile.url(), icon: UserRound },
-            { title: 'Security', href: security.url(), icon: LockKeyhole },
-        ],
+        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];

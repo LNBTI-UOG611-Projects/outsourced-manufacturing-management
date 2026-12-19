@@ -1,12 +1,14 @@
 <?php
 
 // This standalone participant is executed only by the PostgreSQL concurrency tests.
+use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Manufacturing\GenerateStockItems;
 use App\Models\Stock;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Cookie\CookieValuePrefix;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -77,8 +79,16 @@ function sendApplicationRequest(HttpKernel $kernel, array $payload): array
         'price', 'price_other' => ['PATCH', $catalog, ['unit_mfg_price' => $operation === 'price' ? '99.95' : '110.00', 'expected_unit_mfg_price' => $payload['estimate']], $payload['manager']],
         'deactivation' => ['PATCH', $catalog.'/status', ['status' => 'inactive'], $payload['manager']],
     };
-    Auth::guard('web')->setUser(User::findOrFail($userId));
-    $response = $kernel->handle(Request::create($url, $method, server: [
+    $actor = User::findOrFail($userId);
+    session()->put(EnforceActiveAccountSession::FIRST_FACTOR_KEY, $actor->sessionFingerprint());
+    Auth::guard('web')->login($actor);
+    $session = app('session')->driver();
+    $session->save();
+    $cookie = (string) config('session.cookie');
+    $encryptedSession = app('encrypter')->encrypt(
+        CookieValuePrefix::create($cookie, app('encrypter')->getKey()).$session->getId(), false,
+    );
+    $response = $kernel->handle(Request::create($url, $method, cookies: [$cookie => $encryptedSession], server: [
         'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
     ], content: json_encode($input, JSON_THROW_ON_ERROR)));
 

@@ -58,7 +58,7 @@ test('manager rate preconditions and authorization apply to direct requests', fu
     $unverified = User::factory()->create(['role' => UserRole::Manager, 'email_verified_at' => null]);
     $this->actingAs($unverified)->getJson($history)->assertForbidden();
     $deactivated = User::factory()->create(['role' => UserRole::Manager, 'account_status' => 'deactivated']);
-    $this->actingAs($deactivated)->getJson($history)->assertForbidden();
+    $this->actingAs($deactivated)->getJson($history)->assertUnauthorized();
     $this->actingAs($f['manager'])->patchJson($update, ['unit_mfg_price' => '150.00'])->assertUnprocessable()->assertJsonValidationErrors('expected_unit_mfg_price');
     $this->patchJson($update, [...$payload, 'expected_unit_mfg_price' => '1.00'])->assertUnprocessable()->assertJsonValidationErrors('expected_unit_mfg_price');
     $this->patchJson($update, $payload)->assertRedirect();

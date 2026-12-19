@@ -42,7 +42,7 @@ function allocationSequenceState(): array
 function allocationAlternative(array $fixture, string $id): User
 {
     $worker = User::factory()->create(['user_id' => $id, 'role' => UserRole::Worker]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $id, 'employee_code' => 'A-'.$id, 'status' => 'active']);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $id, 'employee_code' => 'A-'.$id, 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.outside_workers')->insert(['user_id' => $id, 'zone_id' => $fixture['zone'], 'address' => 'Synthetic fixture']);
 
     return $worker;
@@ -242,9 +242,9 @@ test('allocation fails closed for authorization, eligibility, stale headers and 
         'partial week' => DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(['effective_to' => '2026-12-09']),
         'past' => CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-14', Stock::BUSINESS_TIMEZONE)),
         'worker account' => $fixture['worker']->forceFill(['account_status' => 'deactivated'])->save(),
-        'worker staff' => DB::table('iomdms.company_staff')->where('user_id', $fixture['worker']->user_id)->update(['status' => 'inactive']),
+        'worker staff' => DB::table('iomdms.company_staff')->where('user_id', $fixture['worker']->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),
         'supervisor account' => $actor->forceFill(['account_status' => 'deactivated'])->save(),
-        'supervisor staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['status' => 'inactive']),
+        'supervisor staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),
         'stale quantity' => $stock->update(['planned_quantity' => 4]),
         'stale week' => $stock->update(['week_start_date' => '2026-12-14']),
         'stale worker' => $stock->update(['outside_worker_id' => allocationAlternative($fixture, (string) Str::uuid())->user_id]),
@@ -265,7 +265,7 @@ test('allocation fails closed for authorization, eligibility, stale headers and 
     ['guest', 401, null], ['wrong role', 403, null], ['unverified', 403, null], ['no profile', 403, null],
     ['cross-zone', 404, null], ['unassigned', 404, null], ['conflicting zone', 404, null], ['conflicting supervisor', 404, null],
     ['partial week', 422, 'stock'], ['past', 422, 'stock'], ['worker account', 422, 'stock'], ['worker staff', 422, 'stock'],
-    ['supervisor account', 403, null], ['supervisor staff', 403, null],
+    ['supervisor account', 401, null], ['supervisor staff', 403, null],
     ['stale quantity', 409, 'stale_stock'], ['stale week', 409, 'stale_stock'], ['stale worker', 409, 'stale_stock'],
     ['cancelled', 422, 'stock'], ['in_progress', 422, 'stock'], ['completed', 422, 'stock'], ['populated', 409, 'already_allocated'],
 ]);

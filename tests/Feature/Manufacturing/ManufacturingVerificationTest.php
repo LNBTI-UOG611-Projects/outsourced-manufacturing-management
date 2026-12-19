@@ -161,12 +161,13 @@ test('ineligible Supervisors cannot verify or open discrepancies', function (str
     match ($condition) {
         'unverified' => $actor->forceFill(['email_verified_at' => null])->save(),
         'inactive account' => $actor->forceFill(['account_status' => 'deactivated'])->save(),
-        'inactive staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['status' => 'inactive']),
+        'inactive staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),
         'missing profile' => $actor = User::factory()->create(['role' => UserRole::Supervisor]),
         'unassigned' => DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']),
     };
-    $this->actingAs($actor)->postJson(verifyNet($f['item']), ['confirmed' => true])->assertForbidden();
-    $this->postJson(route('supervisor.production-items.report', $f['item']), verificationReportPayload())->assertForbidden();
+    $status = $condition === 'inactive account' ? 401 : 403;
+    $this->actingAs($actor)->postJson(verifyNet($f['item']), ['confirmed' => true])->assertStatus($status);
+    $this->postJson(route('supervisor.production-items.report', $f['item']), verificationReportPayload())->assertStatus($status);
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 })->with(['unverified', 'inactive account', 'inactive staff', 'missing profile', 'unassigned']);
 
@@ -268,7 +269,7 @@ describe('production monitoring', function () {
         $this->actingAs($f['worker'])->get(route('manager.dashboard'))->assertForbidden();
         $this->actingAs(User::factory()->create(['role' => UserRole::Driver]))->get(route('supervisor.dashboard'))->assertForbidden();
         $this->actingAs(User::factory()->create(['role' => UserRole::Manager]))->get(route('manager.dashboard'))
-            ->assertInertia(fn (Assert $p) => $p->where('accessState', 'restricted')->missing('results'));
+            ->assertRedirect(route('onboarding.show'));
     });
 
     test('an existing database awaiting the targeted migration shows an unavailable state', function () {

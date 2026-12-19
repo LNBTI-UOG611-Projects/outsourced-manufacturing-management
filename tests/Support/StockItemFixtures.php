@@ -13,7 +13,7 @@ function stockItemFixture(int $quantity = 3): array
 {
     $createStaff = function (UserRole $role): User {
         $account = User::factory()->create(['role' => $role]);
-        DB::table('iomdms.company_staff')->insert(['user_id' => $account->user_id, 'employee_code' => 'I-'.Str::uuid(), 'status' => 'active']);
+        DB::table('iomdms.company_staff')->insert(['user_id' => $account->user_id, 'employee_code' => 'I-'.Str::uuid(), 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
 
         return $account;
     };

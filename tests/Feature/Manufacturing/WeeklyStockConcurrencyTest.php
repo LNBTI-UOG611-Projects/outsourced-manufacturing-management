@@ -41,7 +41,7 @@ test('the index arbitrates a competing creation or replacement after cancellatio
         $writerOpen = true;
         pg_query_params($writer, "INSERT INTO iomdms.zones (zone_id, zone_name, delivery_day) VALUES ($1, 'Concurrency fixture', 1)", [$zone]);
         pg_query_params($writer, "INSERT INTO iomdms.system_users (user_id, name, role, email, password_hash, account_status) VALUES ($1, 'Concurrent Worker', 'outside_worker', $2, 'unused fixture', 'active')", [$worker, $worker.'@example.test']);
-        pg_query_params($writer, "INSERT INTO iomdms.company_staff (user_id, employee_code, status) VALUES ($1, $2, 'active')", [$worker, 'T-'.$worker]);
+        pg_query_params($writer, "INSERT INTO iomdms.company_staff (user_id, employee_code, onboarding_status, onboarding_completed_at) VALUES ($1, $2, 'completed', CURRENT_TIMESTAMP)", [$worker, 'T-'.$worker]);
         pg_query_params($writer, "INSERT INTO iomdms.outside_workers (user_id, zone_id, address) VALUES ($1, $2, 'Fixture address')", [$worker, $zone]);
         if ($replacement) {
             pg_query_params($writer, $insertStock, [$worker]);

@@ -11,8 +11,8 @@ function routeDeliveryFixture(int $quantity = 3): array
 {
     $f = workerManufacturingFixture($quantity);
     $driver = User::factory()->create(['role' => UserRole::Driver]);
-    DB::table('iomdms.company_staff')->insert(['user_id' => $driver->user_id, 'employee_code' => 'D-'.Str::uuid(), 'status' => 'active']);
-    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->user_id]);
+    DB::table('iomdms.company_staff')->insert(['user_id' => $driver->user_id, 'employee_code' => 'D-'.Str::uuid(), 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
+    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->user_id, 'zone_id' => $f['zone']]);
     $vehicle = DB::table('iomdms.vehicles')->insertGetId(['number' => (string) Str::uuid(), 'status' => 'available', 'owner_delivery_staff_id' => $driver->user_id], 'vehicle_id');
     $route = DB::table('iomdms.routes')->insertGetId(['zone_id' => $f['zone'], 'route_name' => 'Distribution route', 'status' => 'approved'], 'route_id');
     $stop = DB::table('iomdms.route_stops')->insertGetId(['route_id' => $route, 'outside_worker_id' => $f['worker']->user_id, 'stop_sequence' => 1], 'stop_id');

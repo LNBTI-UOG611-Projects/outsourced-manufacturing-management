@@ -1,6 +1,10 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Inertia\Testing\AssertableInertia;
 
 test('profile page is displayed', function () {
     $user = User::factory()->create();
@@ -10,6 +14,17 @@ test('profile page is displayed', function () {
         ->get(route('profile.edit'));
 
     $response->assertOk();
+});
+
+test('staff cannot read or edit the Admin description through personal profile', function () {
+    $user = completedStaffTestUser('manager');
+    DB::table('iomdms.company_staff')->where('user_id', $user->user_id)->update(['description' => 'Admin notes']);
+    $this->actingAs($user)->get(route('profile.edit'))
+        ->assertInertia(fn (AssertableInertia $page) => $page->missing('staff.description'));
+    $this->patch(route('profile.update'), [
+        'name' => $user->name, 'email' => $user->email, 'description' => 'Changed notes',
+    ])->assertSessionHasErrors('description');
+    $this->assertDatabaseHas('iomdms.company_staff', ['user_id' => $user->user_id, 'description' => 'Admin notes']);
 });
 
 test('profile information can be updated', function () {
@@ -50,36 +65,70 @@ test('email verification status is unchanged when the email address is unchanged
     expect($user->refresh()->email_verified_at)->not->toBeNull();
 });
 
-test('user can delete their account', function () {
+test('profile deletion is not exposed to authenticated users', function () {
     $user = User::factory()->create();
-
-    $response = $this
-        ->actingAs($user)
-        ->delete(route('profile.destroy'), [
-            'password' => 'password',
-        ]);
-
-    $response
-        ->assertSessionHasNoErrors()
-        ->assertRedirect(route('home'));
-
-    $this->assertGuest();
-    expect($user->fresh())->toBeNull();
+    $this->actingAs($user)->delete('/settings/profile', ['password' => 'password'])->assertMethodNotAllowed();
+    expect($user->fresh())->not->toBeNull();
 });
 
-test('correct password must be provided to delete account', function () {
+test('profile rejects database length violations and case-insensitive duplicate emails', function () {
     $user = User::factory()->create();
+    User::factory()->create(['email' => 'Existing@Example.test']);
 
-    $response = $this
-        ->actingAs($user)
-        ->from(route('profile.edit'))
-        ->delete(route('profile.destroy'), [
-            'password' => 'wrong-password',
-        ]);
+    $this->actingAs($user)->patch(route('profile.update'), [
+        'name' => str_repeat('N', 161),
+        'email' => 'EXISTING@example.test',
+    ])->assertSessionHasErrors(['name', 'email']);
 
-    $response
-        ->assertSessionHasErrors('password')
-        ->assertRedirect(route('profile.edit'));
+    $this->patch(route('profile.update'), [
+        'name' => 'Valid Name',
+        'email' => str_repeat('e', 250).'@example.test',
+    ])->assertSessionHasErrors('email');
 
-    expect($user->fresh())->not->toBeNull();
+    expect($user->fresh()->email_verified_at)->not->toBeNull();
+});
+
+test('profile email identity change clears verification and requests a new link', function () {
+    Notification::fake();
+    $user = User::factory()->create(['email' => 'Original@Example.test']);
+
+    $this->actingAs($user)->patch(route('profile.update'), [
+        'name' => 'Updated Name',
+        'email' => 'new@example.test',
+    ])->assertSessionHasNoErrors();
+
+    expect($user->fresh()->email_verified_at)->toBeNull();
+    Notification::assertSentTo($user, VerifyEmail::class);
+});
+
+test('profile email case change keeps verification', function () {
+    Notification::fake();
+    $user = User::factory()->create(['email' => 'Original@Example.test']);
+
+    $this->actingAs($user)->patch(route('profile.update'), [
+        'name' => $user->name,
+        'email' => 'original@example.test',
+    ])->assertSessionHasNoErrors();
+
+    expect($user->fresh()->email_verified_at)->not->toBeNull();
+    Notification::assertNothingSent();
+});
+
+test('profile reports a database email conflict after validation', function () {
+    $user = User::factory()->create();
+    $injected = false;
+    DB::listen(function ($query) use (&$injected): void {
+        if (! $injected && str_contains($query->sql, 'system_users') && str_contains($query->sql, 'for update')) {
+            $injected = true;
+            User::factory()->create(['email' => 'collision@example.test']);
+        }
+    });
+
+    $this->actingAs($user)->patch(route('profile.update'), [
+        'name' => 'Changed Name',
+        'email' => 'collision@example.test',
+    ])->assertSessionHasErrors('email');
+
+    expect($injected)->toBeTrue()
+        ->and($user->fresh()->email)->not->toBe('collision@example.test');
 });

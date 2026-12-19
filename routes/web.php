@@ -1,12 +1,21 @@
 <?php
 
+use App\Http\Controllers\Admin\AccountController;
+use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Distribution\StockHandoverController;
+use App\Http\Controllers\DistributionSpikeController;
+use App\Http\Controllers\DriverRouteWorkspaceController;
+use App\Http\Controllers\JourneyAssignmentController;
 use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
 use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
+use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
+use App\Http\Controllers\StaffOnboardingController;
+use App\Http\Controllers\VehicleRegistryController;
+use App\Http\Middleware\AllowDistributionSpike;
 use App\Http\Middleware\EnableManufacturingVerification;
 use App\Http\Middleware\EnableStockHandover;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
@@ -14,15 +23,42 @@ use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'welcome')->name('home');
+Route::get('/', fn () => to_route('login'))->name('home');
 Route::get('session-status', SessionStatusController::class)->name('session.status');
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(AllowDistributionSpike::class)->prefix('distribution-spike')->name('distribution-spike.')->group(function () {
+    Route::get('/', [DistributionSpikeController::class, 'show'])->name('show');
+    Route::get('manifest.webmanifest', [DistributionSpikeController::class, 'manifest'])->name('manifest');
+    Route::get('worker.js', [DistributionSpikeController::class, 'worker'])->name('worker');
+    Route::get('icon/{size}.png', [DistributionSpikeController::class, 'icon'])->whereIn('size', ['192', '512'])->name('icon');
+    Route::post('sample', [DistributionSpikeController::class, 'sample'])->middleware('throttle:12,1')->name('sample');
+    Route::middleware(['auth', 'verified', 'throttle:12,1'])->group(function () {
+        Route::post('routes', [DistributionSpikeController::class, 'computeRoute'])->name('routes');
+        Route::post('channel', [DistributionSpikeController::class, 'authorizeChannel'])->name('channel');
+        Route::post('event', [DistributionSpikeController::class, 'publishLocation'])->name('event');
+    });
+});
+
+Route::middleware('auth')->prefix('complete-account')->name('onboarding.')->group(function () {
+    Route::get('/', [StaffOnboardingController::class, 'show'])->name('show');
+    Route::get('photo', [StaffOnboardingController::class, 'photo'])->name('photo');
+    Route::post('photo', [StaffOnboardingController::class, 'upload'])->middleware('throttle:10,1,onboarding-photo')->name('upload');
+    Route::post('location', [StaffOnboardingController::class, 'location'])->middleware('throttle:20,1,onboarding-location')->name('location');
+    Route::post('finish', [StaffOnboardingController::class, 'complete'])->middleware('throttle:10,1,onboarding-finish')->name('complete');
+});
+
+Route::middleware('auth')->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
     Route::inertia('admin/dashboard', 'admin/dashboard')->middleware('role:'.UserRole::Admin->value)->name('admin.dashboard');
     Route::middleware('role:'.UserRole::Admin->value)->prefix('admin')->name('admin.')->group(function () {
-        Route::inertia('user-accounts', 'admin/user-accounts')->name('accounts');
+        Route::get('user-accounts', [AccountController::class, 'index'])->name('accounts');
+        Route::post('user-accounts', [AccountController::class, 'store'])->name('accounts.store');
+        Route::put('user-accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+        Route::get('user-accounts/{account}/photo', [AccountController::class, 'photo'])->name('accounts.photo');
+        Route::post('user-accounts/{account}/setup-link', [AccountController::class, 'resendSetup'])->name('accounts.setup-link');
+        Route::get('user-accounts/{account}/responsibilities', [AccountLifecycleController::class, 'show'])->name('accounts.responsibilities');
+        Route::put('user-accounts/{account}/status', [AccountLifecycleController::class, 'update'])->name('accounts.status');
         Route::inertia('roles-access', 'admin/roles-access')->name('roles');
         Route::inertia('system-settings', 'admin/system-settings')->name('settings');
         Route::inertia('audit-history', 'admin/audit-history')->name('audit');
@@ -77,7 +113,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::patch('{stockId}', [WeeklyStockController::class, 'update'])->whereUuid('stockId')->name('update');
         Route::post('{stockId}/cancel', [WeeklyStockController::class, 'cancel'])->whereUuid('stockId')->name('cancel');
     });
-    Route::inertia('driver/dashboard', 'driver/dashboard')->middleware('role:'.UserRole::Driver->value)->name('driver.dashboard');
     Route::middleware('role:'.UserRole::Driver->value)->prefix('driver/stock-route')->name('driver.stock-route.')->group(function () {
         Route::get('/', [StockHandoverController::class, 'index'])->name('index');
         Route::middleware(EnableStockHandover::class)->group(function () {
@@ -88,6 +123,37 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::post('{assignmentId}/visits/{visitId}/collection', [StockHandoverController::class, 'collection'])
                 ->whereUuid(['assignmentId', 'visitId'])->name('collect');
         });
+    });
+    Route::get('manager/vehicles', [VehicleRegistryController::class, 'index'])
+        ->middleware('role:'.UserRole::Manager->value)->name('manager.vehicles.index');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/vehicles')->name('supervisor.vehicles.')->group(function () {
+        Route::get('/', [VehicleRegistryController::class, 'index'])->name('index');
+        Route::patch('{vehicle}/availability', [VehicleRegistryController::class, 'updateAvailability'])->whereUuid('vehicle')->name('availability.update');
+    });
+    Route::get('manager/routes', [RouteRegistryController::class, 'index'])
+        ->middleware('role:'.UserRole::Manager->value)->name('manager.routes.index');
+    Route::get('manager/routes/{route}/stops', [RouteRegistryController::class, 'stops'])
+        ->middleware('role:'.UserRole::Manager->value)->whereUuid('route')->name('manager.routes.stops');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/routes')->name('supervisor.routes.')->group(function () {
+        Route::get('/', [RouteRegistryController::class, 'index'])->name('index');
+        Route::post('/', [RouteRegistryController::class, 'store'])->name('store');
+        Route::patch('{route}', [RouteRegistryController::class, 'update'])->whereUuid('route')->name('update');
+        Route::get('{route}/stops', [RouteRegistryController::class, 'stops'])->whereUuid('route')->name('stops');
+        Route::put('{route}/stops', [RouteRegistryController::class, 'updateStops'])->whereUuid('route')->name('update-stops');
+    });
+    Route::get('manager/journeys', [JourneyAssignmentController::class, 'index'])
+        ->middleware('role:'.UserRole::Manager->value)->name('manager.journeys.index');
+    Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/journeys')->name('supervisor.journeys.')->group(function () {
+        Route::get('/', [JourneyAssignmentController::class, 'index'])->name('index');
+        Route::get('options', [JourneyAssignmentController::class, 'options'])->name('options');
+        Route::post('/', [JourneyAssignmentController::class, 'store'])->name('store');
+        Route::patch('{assignment}', [JourneyAssignmentController::class, 'update'])->whereUuid('assignment')->name('update');
+        Route::post('{assignment}/cancel', [JourneyAssignmentController::class, 'cancel'])->whereUuid('assignment')->name('cancel');
+    });
+    Route::middleware('role:'.UserRole::Driver->value)->prefix('driver')->name('driver.')->group(function () {
+        Route::get('dashboard', [DriverRouteWorkspaceController::class, 'dashboard'])->name('dashboard');
+        Route::get('routes', [DriverRouteWorkspaceController::class, 'index'])->name('routes.index');
+        Route::get('routes/{assignment}', [DriverRouteWorkspaceController::class, 'show'])->whereUuid('assignment')->name('routes.show');
     });
     Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {

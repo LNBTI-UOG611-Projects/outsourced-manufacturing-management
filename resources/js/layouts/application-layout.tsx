@@ -1,3 +1,4 @@
+import AccountVerificationWarning from '@/components/account-verification-warning';
 import { useState, useSyncExternalStore, type PropsWithChildren } from 'react';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
 import { cn } from '@/lib/utils';
@@ -88,8 +89,13 @@ export default function ApplicationLayout({ children, navigation }: Props) {
                         'w-full min-w-0 flex-1 p-5 outline-none md:p-8 xl:p-10',
                         viewport === 'tablet' &&
                             'md:pb-[calc(6rem_+_env(safe-area-inset-bottom))]',
+                        viewport === 'tablet' &&
+                            navigation.flatMap((group) => group.items).length >
+                                11 &&
+                            'md:pb-[calc(9rem_+_env(safe-area-inset-bottom))] lg:pb-[calc(6rem_+_env(safe-area-inset-bottom))]',
                     )}
                 >
+                    <AccountVerificationWarning />
                     {children}
                 </main>
             </div>

@@ -205,7 +205,7 @@ test('worker authorization and route exposure fail closed', function (string $sc
         'missing profile' => $actor = User::factory()->create(['role' => UserRole::Worker]),
         'unverified' => $actor->forceFill(['email_verified_at' => null])->save(),
         'inactive account' => $actor->forceFill(['account_status' => 'deactivated'])->save(),
-        'inactive staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['status' => 'inactive']),
+        'inactive staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),
         'other worker' => $actor = workerManufacturingFixture(1)['worker'],
         'disabled' => config(['manufacturing.worker_progress' => false]),
         'production' => app()->instance('env', 'production'),
@@ -224,7 +224,7 @@ test('worker authorization and route exposure fail closed', function (string $sc
     }
 })->with([
     ['guest', 401], ['supervisor', 403], ['missing profile', 403], ['unverified', 403],
-    ['inactive account', 403], ['inactive staff', 403], ['other worker', 404], ['disabled', 404], ['production', 404],
+    ['inactive account', 401], ['inactive staff', 403], ['other worker', 404], ['disabled', 404], ['production', 404],
 ]);
 
 test('audit failure rolls back the progress and parent writes', function () {

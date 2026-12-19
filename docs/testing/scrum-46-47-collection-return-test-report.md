@@ -6,13 +6,13 @@
 
 SCRUM-46, originally worded as completed-stock collection, covers all legitimately Worker-held allocated nets after the production week under the developer-approved refinement. SCRUM-47 authorizes zone-scoped Supervisors to receive stock physically held by the relevant Driver. Managers have company-wide read-only access. Outside Workers can update progress only with valid current Worker custody. [SCRUM-46](https://vismal2004.atlassian.net/browse/SCRUM-46) · [SCRUM-47](https://vismal2004.atlassian.net/browse/SCRUM-47)
 
-| Operation | Physical transfer | Authenticated actor | Authorization boundary |
-| --- | --- | --- | --- |
-| Dispatch or unused redispatch | Company → Driver | Zone-authorized Supervisor | Active same-day journey and open Worker stop |
-| Delivery or redelivery | Driver → Worker | Assigned Driver | Correct Arrived stop and active dispatch cycle |
-| Collection | Worker → Driver | Assigned collecting Driver | Correct Arrived stop, genuine Worker custody and an open collection window |
-| Receipt | Driver → company | Zone-authorized Supervisor | Holding Driver's active same-day journey with every stop terminal |
-| Continuation dispatch | Company → Driver | Zone-authorized Supervisor | Explicit decision and reason for the original net and Worker |
+| Operation                     | Physical transfer | Authenticated actor        | Authorization boundary                                                     |
+| ----------------------------- | ----------------- | -------------------------- | -------------------------------------------------------------------------- |
+| Dispatch or unused redispatch | Company → Driver  | Zone-authorized Supervisor | Active same-day journey and open Worker stop                               |
+| Delivery or redelivery        | Driver → Worker   | Assigned Driver            | Correct Arrived stop and active dispatch cycle                             |
+| Collection                    | Worker → Driver   | Assigned collecting Driver | Correct Arrived stop, genuine Worker custody and an open collection window |
+| Receipt                       | Driver → company  | Zone-authorized Supervisor | Holding Driver's active same-day journey with every stop terminal          |
+| Continuation dispatch         | Company → Driver  | Zone-authorized Supervisor | Explicit decision and reason for the original net and Worker               |
 
 Normal collection opens on the Monday after the production week. The workspace distinguishes due and overdue collection for Worker-held nets. Early approval applies to one Stock, assignment and Sri Lanka business day. An extension applies through the review date, inclusive. A later authorization replaces the effective earlier one and preserves its audit history. Actual custody changes only after a successful transfer line. A partial or failed submission requires an operational reason. The same authorized submission can be replayed without writing another transfer or audit event.
 
@@ -38,13 +38,13 @@ Pint, PHPStan, TypeScript, Vite Plus formatting and lint, and the production bui
 
 Twenty separate loopback PHP processes used authenticated sessions on PostgreSQL `iomdms_test`. Server-side request timestamps verified 20 overlapping requests. The dataset comprised 21 Stocks and 630 nets including the separate browser fixture. Each timed mutation attempted 15 nets. Timing spans request dispatch through JSON decoding.
 
-| Operation | HTTP 200 samples | P50 | P95 | Max |
-| --- | ---: | ---: | ---: | ---: |
-| Driver workspace | 40 | 1,186.65 ms | 1,318.03 ms | 1,360.80 ms |
-| Supervisor workspace | 40 | 1,230.04 ms | 1,334.69 ms | 1,349.29 ms |
-| Collection | 40 | 1,180.40 ms | 1,280.14 ms | 1,346.32 ms |
-| Receipt | 40 | 1,335.32 ms | 1,477.86 ms | 1,540.04 ms |
-| Continuation | 40 | 1,348.90 ms | 1,491.64 ms | 1,510.60 ms |
+| Operation            | HTTP 200 samples |         P50 |         P95 |         Max |
+| -------------------- | ---------------: | ----------: | ----------: | ----------: |
+| Driver workspace     |               40 | 1,186.65 ms | 1,318.03 ms | 1,360.80 ms |
+| Supervisor workspace |               40 | 1,230.04 ms | 1,334.69 ms | 1,349.29 ms |
+| Collection           |               40 | 1,180.40 ms | 1,280.14 ms | 1,346.32 ms |
+| Receipt              |               40 | 1,335.32 ms | 1,477.86 ms | 1,540.04 ms |
+| Continuation         |               40 | 1,348.90 ms | 1,491.64 ms | 1,510.60 ms |
 
 All 80 measured reads met the proposal's three-second threshold for this 20-session local workload. All 120 measured mutations met the adopted five-second engineering target. Production-scale performance remains unmeasured. [Earlier report citing proposal page 10](scrum-34-35-manufacturing-verification-monitoring-test-report.md)
 
@@ -56,12 +56,12 @@ The preservation check matched all pre-existing rows in all 35 domain tables aft
 
 Colombo's new Stock is `21bf32f7-acde-485b-8733-96a11011a7ab` for the week of 7–13 December. All four Standard Fishing Nets have an applied rate of 125.50.
 
-| Net | Starting position | Acceptance use |
-| --- | --- | --- |
-| NET-000051 | Kavindi Fernando, Completed 100% | Completed collection, company receipt and separate verification |
-| NET-000052 | Kavindi, In Progress 40% | Failed retry, incomplete receipt, continuation and later completion |
-| NET-000053 | Kavindi, Planned 0% | Delivered and not started, unattempted, failed and retried collection |
-| NET-000054 | Suresh Fernando, Planned 0% | Unused return and redispatch |
+| Net        | Starting position                | Acceptance use                                                        |
+| ---------- | -------------------------------- | --------------------------------------------------------------------- |
+| NET-000051 | Kavindi Fernando, Completed 100% | Completed collection, company receipt and separate verification       |
+| NET-000052 | Kavindi, In Progress 40%         | Failed retry, incomplete receipt, continuation and later completion   |
+| NET-000053 | Kavindi, Planned 0%              | Delivered and not started, unattempted, failed and retried collection |
+| NET-000054 | Suresh Fernando, Planned 0%      | Unused return and redispatch                                          |
 
 - First active assignment `63b458c6-1ab5-4039-9418-94cf05b92079`, Suresh Fernando, with visit `3cadb0dc-d2e0-4d69-b697-ed967b6a195e` Arrived. [Driver route](http://127.0.0.1:8019/driver/stock-route?assignment=63b458c6-1ab5-4039-9418-94cf05b92079&stock=21bf32f7-acde-485b-8733-96a11011a7ab) · [Supervisor office](http://127.0.0.1:8019/supervisor/stock-dispatch?assignment=63b458c6-1ab5-4039-9418-94cf05b92079&stock=21bf32f7-acde-485b-8733-96a11011a7ab)
 - Second active assignment `26d6687b-f420-48e2-8e08-923d814fe833`, Kasun Silva, with the same Worker stop pending. [Continuation and redispatch](http://127.0.0.1:8019/supervisor/stock-dispatch?assignment=26d6687b-f420-48e2-8e08-923d814fe833&stock=21bf32f7-acde-485b-8733-96a11011a7ab)
@@ -72,28 +72,28 @@ Colombo's new Stock is `21bf32f7-acde-485b-8733-96a11011a7ab` for the week of 7�
 
 **28/28 developer-confirmed guided checks passed.** This records the actual sequence. The original fixture checklist also proposed scenarios that were outside the guided run.
 
-| Stage | Checks passed | Actual evidence |
-| --- | ---: | --- |
-| A · Supervisor authorization | 4/4 | A01 verified the isolated connection. A02 opened the Supervisor collection workspace. A03 authorized early collection. A04 confirmed it persisted after reload. |
-| B · Driver collection | 5/5 | B01 confirmed all three manufacturing states were eligible. B02 recorded partial collection and verified reason validation. B03 retried the unsuccessful item. B04 confirmed custody and progress. B05 completed the visit while preserving Driver custody. |
-| C · Company receipt | 6/6 | C01 confirmed Supervisor receipt eligibility. C02 received three attempted items, preserved the unattempted item and verified blank-reason rejection. C03.1 recorded a failed receipt without moving custody. C03.2 retried successfully. C04 confirmed progress preservation. C05 confirmed HTTP 404 for an out-of-zone Supervisor workspace. |
-| D · Manufacturing verification | 4/4 | D01 confirmed NET-000051 became eligible. D02 confirmed NET-000052 and NET-000053 were blocked. D03 confirmed NET-000054 was blocked with no Worker delivery or collection. D04 separately verified NET-000051 as Avishka. |
-| E · Continuation | 7/7 | E01 confirmed company custody blocked Worker updates. E02 confirmed continuation eligibility. E03 dispatched NET-000052 at 40%. E04 confirmed progress was blocked before redelivery. E05 redelivered it through Kasun to Kavindi. E06 advanced it to 60%. E07 completed it at 100% and confirmed the old receipt could not establish verification. |
-| F · Monitoring | 2/2 | F01 completed Kasun's visit with zero outstanding custody and NET-000052 still with Kavindi. F02 confirmed the Manager could read both assignments and their history without write controls. |
+| Stage                          | Checks passed | Actual evidence                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------ | ------------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A · Supervisor authorization   |           4/4 | A01 verified the isolated connection. A02 opened the Supervisor collection workspace. A03 authorized early collection. A04 confirmed it persisted after reload.                                                                                                                                                                                     |
+| B · Driver collection          |           5/5 | B01 confirmed all three manufacturing states were eligible. B02 recorded partial collection and verified reason validation. B03 retried the unsuccessful item. B04 confirmed custody and progress. B05 completed the visit while preserving Driver custody.                                                                                         |
+| C · Company receipt            |           6/6 | C01 confirmed Supervisor receipt eligibility. C02 received three attempted items, preserved the unattempted item and verified blank-reason rejection. C03.1 recorded a failed receipt without moving custody. C03.2 retried successfully. C04 confirmed progress preservation. C05 confirmed HTTP 404 for an out-of-zone Supervisor workspace.      |
+| D · Manufacturing verification |           4/4 | D01 confirmed NET-000051 became eligible. D02 confirmed NET-000052 and NET-000053 were blocked. D03 confirmed NET-000054 was blocked with no Worker delivery or collection. D04 separately verified NET-000051 as Avishka.                                                                                                                          |
+| E · Continuation               |           7/7 | E01 confirmed company custody blocked Worker updates. E02 confirmed continuation eligibility. E03 dispatched NET-000052 at 40%. E04 confirmed progress was blocked before redelivery. E05 redelivered it through Kasun to Kavindi. E06 advanced it to 60%. E07 completed it at 100% and confirmed the old receipt could not establish verification. |
+| F · Monitoring                 |           2/2 | F01 completed Kasun's visit with zero outstanding custody and NET-000052 still with Kavindi. F02 confirmed the Manager could read both assignments and their history without write controls.                                                                                                                                                        |
 
 C02 transferred NET-000051, NET-000052 and NET-000054. NET-000053 was unattempted and had no line for that receipt. The result was Completed because all attempted items transferred. The developer confirmed blank-reason rejection. A separate Failed receipt and successful retry for NET-000053 are documented in the audit below. The collection itself was Partial with NET-000051 and NET-000052 transferred and NET-000053 unsuccessful, followed by a retry of NET-000053. The guided sequence stopped after renewed completion of NET-000052, before another collection and receipt.
 
 ### Scenarios outside manual acceptance
 
-| Scenario | Automated coverage or limitation |
-| --- | --- |
-| Manufacturing extension | The current-week test covers authorization, blocking collection during the extension, the inclusive expiration boundary and replacement by early approval. |
-| Actual unused redispatch | The multi-Driver functional test executes unused receipt and regular redispatch. An independent-session case pairs unused redispatch with receipt replay. |
-| Mixed-outcome partial company receipt | The mixed collection and receipt test submits transferred and unsuccessful items together, asserts Partial and checks exact replay and later receipt. |
-| Direct crafted cross-zone receipt mutation | The mixed test posts to the receipt route as another zone's Supervisor and asserts HTTP 404. |
-| Undelivered continuation return | The dedicated test requires an operational reason, preserves 60% progress and blocks verification. |
-| Fresh completed collection and receipt after continuation | The multi-cycle functional test completes the net, checks verification is blocked, records the new collection and receipt and verifies it separately. |
-| Delayed cross-day recovery | Outside the approved workflow. Existing date guards reject past-day journeys. A separate recovery procedure remains pending. |
+| Scenario                                                  | Automated coverage or limitation                                                                                                                           |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manufacturing extension                                   | The current-week test covers authorization, blocking collection during the extension, the inclusive expiration boundary and replacement by early approval. |
+| Actual unused redispatch                                  | The multi-Driver functional test executes unused receipt and regular redispatch. An independent-session case pairs unused redispatch with receipt replay.  |
+| Mixed-outcome partial company receipt                     | The mixed collection and receipt test submits transferred and unsuccessful items together, asserts Partial and checks exact replay and later receipt.      |
+| Direct crafted cross-zone receipt mutation                | The mixed test posts to the receipt route as another zone's Supervisor and asserts HTTP 404.                                                               |
+| Undelivered continuation return                           | The dedicated test requires an operational reason, preserves 60% progress and blocks verification.                                                         |
+| Fresh completed collection and receipt after continuation | The multi-cycle functional test completes the net, checks verification is blocked, records the new collection and receipt and verifies it separately.      |
+| Delayed cross-day recovery                                | Outside the approved workflow. Existing date guards reject past-day journeys. A separate recovery procedure remains pending.                               |
 
 [Functional tests](../../tests/Feature/Distribution/StockCollectionReceiptTest.php) · [Contention tests](../../tests/Feature/Distribution/RouteDeliveryConcurrencyTest.php) · [Journey authorization tests](../../tests/Feature/Distribution/RouteDeliveryTest.php)
 
@@ -107,12 +107,12 @@ Both assignment links show the same route name and scheduled date. The selected 
 
 Verified at the live loopback application on port 8019 and in a PostgreSQL read-only transaction on 8 December 2026 in Asia/Colombo. Kavindi's Stock remains In Progress for 7–13 December. Four nets are allocated, two are manufactured, two remain and one is Verified. The average progress is 50% across all four nets. The manufacturing completion rate is 2/4 or 50%, and the verification rate among manufactured nets is 1/2 or 50%.
 
-| Net | Final state and disposition | Verified evidence |
-| --- | --- | --- |
-| NET-000051 | Verified 100%, company custody | Original completion 10:48:32, collected 16:13:26, received 16:33:39, verified by Avishka 16:54:09. |
+| Net        | Final state and disposition              | Verified evidence                                                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| NET-000051 | Verified 100%, company custody           | Original completion 10:48:32, collected 16:13:26, received 16:33:39, verified by Avishka 16:54:09.                                                                                                                                                                                                                                                                  |
 | NET-000052 | Completed 100%, with Kavindi, unverified | Original collection and receipt snapshots remain In Progress at 40% with a null completion timestamp. Avishka dispatched continuation at 20:57:58 and Kasun redelivered at 21:03:02, both at 40%. Kavindi recorded exactly two post-redelivery updates, 40% → 60% at 21:06:45 and 60% → 100% at 21:10:40. The latest cycle has no collection or qualifying receipt. |
-| NET-000053 | Planned 0%, company custody | Unsuccessful collection 16:13:26, retry 16:20:02, unattempted in first receipt, failed receipt 16:36:41 and successful retry 16:39:28. No continuation. |
-| NET-000054 | Planned 0%, company custody | Unused stock received 16:33:39. No Worker delivery, Worker collection or unused redispatch. Verification remains blocked. |
+| NET-000053 | Planned 0%, company custody              | Unsuccessful collection 16:13:26, retry 16:20:02, unattempted in first receipt, failed receipt 16:36:41 and successful retry 16:39:28. No continuation.                                                                                                                                                                                                             |
+| NET-000054 | Planned 0%, company custody              | Unused stock received 16:33:39. No Worker delivery, Worker collection or unused redispatch. Verification remains blocked.                                                                                                                                                                                                                                           |
 
 NET-000052 retained item ID `6775d5ba-edd2-4df0-ac32-2e9d11460d1a`, net number, original Worker and Stock, production week, Standard Fishing Net type and applied price of 125.50. The other three fixture nets also retained their allocations and applied rates.
 
@@ -122,15 +122,15 @@ Suresh completed Kavindi's visit at 16:21:43. Kasun recorded arrival at 21:02:07
 
 All times below are Asia/Colombo on 8 December. The physical parties, authenticated actor, timestamp, assignment, Worker, visit or null company visit, outcomes and per-item snapshot keys matched the headers and lines for all seven manual handovers. The canonical replay payload was checked against saved evidence without sending a mutation.
 
-| Time | Actor and operation | Result and reason evidence |
-| --- | --- | --- |
-| 16:13:26 | Suresh, Worker collection | Partial. NET-000051 and NET-000052 transferred. NET-000053 could not be located and was unsuccessful. |
-| 16:20:02 | Suresh, Worker collection retry | Completed. NET-000053 transferred. |
-| 16:33:39 | Avishka, company receipt | Completed. NET-000051, NET-000052 and NET-000054 transferred. NET-000053 was left unattempted pending package identification. |
-| 16:36:41 | Avishka, company receipt | Failed. NET-000053 was unsuccessful while package identification was pending. |
-| 16:39:28 | Avishka, company receipt retry | Completed. NET-000053 transferred. |
-| 20:57:58 | Avishka, continuation dispatch | Completed. NET-000052 transferred to Kasun, with a reason specifying the original Worker and retained 40% progress. |
-| 21:03:02 | Kasun, Worker redelivery | Completed. NET-000052 transferred to Kavindi, with a 40% snapshot. |
+| Time     | Actor and operation             | Result and reason evidence                                                                                                    |
+| -------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 16:13:26 | Suresh, Worker collection       | Partial. NET-000051 and NET-000052 transferred. NET-000053 could not be located and was unsuccessful.                         |
+| 16:20:02 | Suresh, Worker collection retry | Completed. NET-000053 transferred.                                                                                            |
+| 16:33:39 | Avishka, company receipt        | Completed. NET-000051, NET-000052 and NET-000054 transferred. NET-000053 was left unattempted pending package identification. |
+| 16:36:41 | Avishka, company receipt        | Failed. NET-000053 was unsuccessful while package identification was pending.                                                 |
+| 16:39:28 | Avishka, company receipt retry  | Completed. NET-000053 transferred.                                                                                            |
+| 20:57:58 | Avishka, continuation dispatch  | Completed. NET-000052 transferred to Kasun, with a reason specifying the original Worker and retained 40% progress.           |
+| 21:03:02 | Kasun, Worker redelivery        | Completed. NET-000052 transferred to Kavindi, with a 40% snapshot.                                                            |
 
 The guided run added seven handovers and 11 attempted lines, nine transferred and two unsuccessful. The fixture has 19 audit rows in all, five from preparation and 14 from manual acceptance. The manual rows comprise seven handovers, early authorization by Avishka at 16:01:57, two visit completions, Kasun's arrival, separate verification and the two Worker progress updates.
 
@@ -144,12 +144,12 @@ The five original NET-000042 through NET-000046 remain with Nuwan, and NET-00005
 
 New gated POST routes use the existing `STOCK_HANDOVER_ENABLED` gate for explicitly enabled local and testing environments.
 
-| Route | Role |
-| --- | --- |
-| `/driver/stock-route/{assignmentId}/visits/{visitId}/collection` | Driver |
-| `/supervisor/stock-dispatch/{assignmentId}/receipt` | Supervisor |
-| `/supervisor/stock-dispatch/{assignmentId}/continuation` | Supervisor |
-| `/supervisor/stock-dispatch/{assignmentId}/collection-window` | Supervisor |
+| Route                                                            | Role       |
+| ---------------------------------------------------------------- | ---------- |
+| `/driver/stock-route/{assignmentId}/visits/{visitId}/collection` | Driver     |
+| `/supervisor/stock-dispatch/{assignmentId}/receipt`              | Supervisor |
+| `/supervisor/stock-dispatch/{assignmentId}/continuation`         | Supervisor |
+| `/supervisor/stock-dispatch/{assignmentId}/collection-window`    | Supervisor |
 
 Existing Driver, Supervisor and Manager workspace GETs show the new read model. Existing dispatch and delivery POSTs retain their URLs and use explicit operation semantics. The Manager workspace has no write routes.
 

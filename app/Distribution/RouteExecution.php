@@ -25,7 +25,7 @@ final class RouteExecution
             ->join('iomdms.system_users as account', 'account.user_id', '=', 'p.user_id')
             ->where('p.user_id', $id)->where('account.role', $role->value)
             ->where('account.account_status', 'active')->whereNotNull('account.email_verified_at')
-            ->where('staff.status', 'active');
+            ->where('staff.onboarding_status', 'completed')->whereNotNull('account.password_set_at');
         if ($lock) {
             $query->lock('FOR SHARE OF p, staff, account');
         }

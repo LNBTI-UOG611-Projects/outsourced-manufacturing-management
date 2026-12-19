@@ -2,7 +2,6 @@ import {
     Bell,
     History,
     LayoutDashboard,
-    LockKeyhole,
     Settings,
     ShieldCheck,
     UserRound,
@@ -18,7 +17,6 @@ import {
     settings,
 } from '@/routes/admin';
 import { edit as profile } from '@/routes/profile';
-import { edit as security } from '@/routes/security';
 
 export const adminNavigation: ApplicationNavigationGroup[] = [
     {
@@ -48,9 +46,6 @@ export const adminNavigation: ApplicationNavigationGroup[] = [
     },
     {
         label: 'Account',
-        items: [
-            { title: 'My Profile', href: profile.url(), icon: UserRound },
-            { title: 'Security', href: security.url(), icon: LockKeyhole },
-        ],
+        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];

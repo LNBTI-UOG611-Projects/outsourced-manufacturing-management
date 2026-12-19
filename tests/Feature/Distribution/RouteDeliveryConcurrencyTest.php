@@ -55,7 +55,7 @@ test('independent route operations serialize and recheck committed state', funct
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:01:00', Stock::BUSINESS_TIMEZONE));
         if (in_array($scenario, ['different stops'], true)) {
             $second = User::factory()->create(['role' => UserRole::Worker]);
-            $db->table('iomdms.company_staff')->insert(['user_id' => $second->user_id, 'employee_code' => 'D-'.Str::uuid(), 'status' => 'active']);
+            $db->table('iomdms.company_staff')->insert(['user_id' => $second->user_id, 'employee_code' => 'D-'.Str::uuid(), 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
             $db->table('iomdms.outside_workers')->insert(['user_id' => $second->user_id, 'zone_id' => $f['zone'], 'address' => 'Workshop']);
             $next = $db->table('iomdms.route_stops')->insertGetId(['route_id' => $f['route'], 'outside_worker_id' => $second->user_id, 'stop_sequence' => 2], 'stop_id');
         }

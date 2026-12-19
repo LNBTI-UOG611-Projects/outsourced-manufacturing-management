@@ -2,6 +2,7 @@
 
 namespace Tests\Concerns;
 
+use App\Actions\IomdmsDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -39,16 +40,9 @@ trait RefreshIomdmsDatabase
         $connection->unprepared($schema);
 
         $this->artisan('migrate', [
-            '--path' => [
-                'database/migrations/2026_11_17_135029_add_fortify_columns_to_system_users_table.php',
-                'database/migrations/2026_11_17_164143_create_password_reset_tokens_table.php',
-                'database/migrations/2026_12_04_000000_add_status_to_net_types_table.php',
-                'database/migrations/2026_12_04_000001_add_unique_name_index_to_net_types_table.php',
-                'database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php',
-                'database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php',
-                'database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php',
-            ],
+            '--path' => IomdmsDatabase::migrations(),
             '--force' => true,
         ])->assertExitCode(0);
+
     }
 }

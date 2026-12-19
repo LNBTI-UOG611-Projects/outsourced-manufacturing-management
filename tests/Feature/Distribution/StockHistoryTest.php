@@ -50,9 +50,9 @@ test('history validates filters and office role eligibility', function () {
     $this->actingAs(User::factory()->create(['role' => UserRole::Admin]))->get(route('manager.stock-history.index'))->assertForbidden();
     $f['manager']->forceFill(['email_verified_at' => null])->save();
     $this->actingAs($f['manager'])->get(route('manager.stock-history.index'))->assertRedirect(route('verification.notice'));
-    DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id)->update(['status' => 'inactive']);
-    $this->actingAs($f['supervisor'])->get(route('supervisor.stock-history.index'))->assertForbidden();
-    DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id)->update(['status' => 'active']);
+    DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]);
+    $this->actingAs($f['supervisor'])->get(route('supervisor.stock-history.index'))->assertRedirect(route('onboarding.show'));
+    DB::table('iomdms.company_staff')->where('user_id', $f['supervisor']->user_id)->update(['onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     $other = verificationFixture();
     DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $other['assignment'])->update(['supervisor_id' => $f['supervisor']->user_id]);
     $this->get(route('supervisor.stock-history.index'))->assertForbidden();
