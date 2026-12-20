@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Manager;
 
 use App\Accounts\ManagerStaffAccess;
+use App\Actions\StaffOnboarding;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Zones\AssignmentPeriod;
@@ -55,7 +56,7 @@ final class ZoneController extends Controller
                 'last_assignment' => $latest,
                 'assignment_state' => $rows->isNotEmpty() ? 'active' : ($latest === null || $latest->effective_from > AssignmentPeriod::today() ? 'unassigned' : AssignmentPeriod::status($latest))];
         });
-        $candidates = User::query()->where('role', 'supervisor')->where('account_status', 'active')->whereNotNull('email_verified_at')->whereNotNull('password_set_at')->whereNotNull('profile_pic')
+        $candidates = User::query()->where('role', 'supervisor')->where('account_status', 'active')->whereNotNull('email_verified_at')->whereNotNull('password_set_at')->when(StaffOnboarding::photoRequired(), fn ($query) => $query->whereNotNull('profile_pic'))
             ->whereNotExists(fn ($assignments) => $assignments->selectRaw('1')->from('iomdms.supervisor_zone_assignments as assignment')
                 ->whereColumn('assignment.supervisor_id', 'system_users.user_id')
                 ->whereRaw("assignment.occupancy_period && daterange(?::date, NULL, '[)')", [AssignmentPeriod::today()]))

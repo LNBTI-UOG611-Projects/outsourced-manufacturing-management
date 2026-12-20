@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\StaffOnboarding;
 use App\UserRole;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
@@ -114,7 +115,8 @@ class DriverRouteWorkspaceController extends Controller
         $driver = $request->user();
         abort_unless($driver->supportedRole() === UserRole::Driver && $driver->account_status === 'active'
             && DB::table('iomdms.delivery_staff as d')->join('iomdms.company_staff as s', 's.user_id', '=', 'd.user_id')
-                ->where('d.user_id', $driver->getKey())->where('s.onboarding_status', 'completed')->exists(), 403);
+                ->join('iomdms.system_users as u', 'u.user_id', '=', 'd.user_id')
+                ->where('d.user_id', $driver->getKey())->whereRaw(StaffOnboarding::completedStatusSql('s', 'u'))->exists(), 403);
 
         return DB::table('iomdms.route_assignments as a')
             ->join('iomdms.delivery_staff as d', 'd.user_id', '=', 'a.delivery_staff_id')
@@ -123,7 +125,7 @@ class DriverRouteWorkspaceController extends Controller
             ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
             ->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
             ->join('iomdms.vehicles as v', 'v.vehicle_id', '=', 'a.vehicle_id')
-            ->where('a.delivery_staff_id', $driver->getKey())->where('staff.onboarding_status', 'completed')
+            ->where('a.delivery_staff_id', $driver->getKey())->whereRaw(StaffOnboarding::completedStatusSql())
             ->where('account.role', UserRole::Driver->value)->where('account.account_status', 'active')
             ->whereNotNull('account.email_verified_at');
     }

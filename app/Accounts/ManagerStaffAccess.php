@@ -34,9 +34,9 @@ final class ManagerStaffAccess
         if ($role === null || ! in_array($role->value, self::ROLES, true)) {
             return false;
         }
-        $staff = DB::table('iomdms.company_staff')->where('user_id', $account->getKey())
-            ->where('onboarding_status', 'completed')->whereNotNull('onboarding_completed_at')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->first();
+        $staff = DB::table('iomdms.company_staff as staff')->join('iomdms.system_users as account', 'account.user_id', '=', 'staff.user_id')
+            ->where('staff.user_id', $account->getKey())->whereRaw(StaffOnboarding::completedStatusSql('staff', 'account', true))
+            ->when($lock, fn ($query) => $query->lock('FOR UPDATE OF staff'))->first(['staff.user_id']);
         $profile = DB::table('iomdms.'.WriteStaffProfile::table($role))->where('user_id', $account->getKey())
             ->when($lock, fn ($query) => $query->lockForUpdate())->first();
 

@@ -1,4 +1,5 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import type { Auth } from '@/types/auth';
 import {
     Check,
     Circle,
@@ -156,6 +157,8 @@ export default function AccountManagement({
         );
         return () => window.clearInterval(interval);
     }, []);
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const photoRequired = auth.profile_photo_required;
     const [search, setSearch] = useState(filters.search);
     const [role, setRole] = useState(filters.role);
     const [status, setStatus] = useState(filters.status);
@@ -586,11 +589,15 @@ export default function AccountManagement({
                                     done: Boolean(account.password_set_at),
                                     reason: 'The user has not established their password.',
                                 },
-                                {
-                                    label: 'Photo',
-                                    done: account.has_profile_photo,
-                                    reason: 'A profile picture has not been uploaded.',
-                                },
+                                ...(photoRequired || account.role === 'admin'
+                                    ? [
+                                          {
+                                              label: 'Photo',
+                                              done: account.has_profile_photo,
+                                              reason: 'A profile picture has not been uploaded.',
+                                          },
+                                      ]
+                                    : []),
                                 ...(account.role === 'outside_worker'
                                     ? [
                                           {

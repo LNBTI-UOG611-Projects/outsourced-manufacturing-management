@@ -43,6 +43,7 @@ class HandleInertiaRequests extends Middleware
             ...parent::share($request),
             'name' => config('app.name'),
             'auth' => [
+                'profile_photo_required' => StaffOnboarding::photoRequired(),
                 'user' => $user instanceof User && $user->supportedRole() !== null ? [
                     ...$user->toArray(),
                     'account_verification_required' => ! StaffOnboarding::verified($user),

@@ -132,7 +132,7 @@ class RouteRegistryController extends Controller
             ->select('w.user_id', 'u.name', 'w.address', 'w.latitude', 'w.longitude', 'stop.stop_sequence')
             ->selectRaw("(w.zone_id = ? and u.role = ? and u.account_status = 'active'
                 and u.email_verified_at is not null and u.password_set_at is not null
-                and s.onboarding_status = 'completed') as eligible", [$current->zone_id, UserRole::Worker->value])
+                and ".StaffOnboarding::completedStatusSql('s', 'u').') as eligible', [$current->zone_id, UserRole::Worker->value])
             ->get();
         $workers = $reason === null ? $this->eligibleWorkers($current->zone_id)
             ->whereNotIn('w.user_id', $stops->pluck('user_id'))
@@ -229,7 +229,7 @@ class RouteRegistryController extends Controller
     {
         return $this->workerRecords()->where('w.zone_id', $zone)->where('u.role', UserRole::Worker->value)
             ->where('u.account_status', 'active')->whereNotNull('u.email_verified_at')
-            ->whereNotNull('u.password_set_at')->where('s.onboarding_status', 'completed');
+            ->whereNotNull('u.password_set_at')->whereRaw(StaffOnboarding::completedStatusSql('s', 'u'));
     }
 
     /**

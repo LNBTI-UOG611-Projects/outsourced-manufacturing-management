@@ -9,12 +9,51 @@ use Illuminate\Support\Facades\Storage;
 
 class StaffOnboarding
 {
+    public static function photoRequired(?User $user = null): bool
+    {
+        return $user?->supportedRole() === UserRole::Admin || config('onboarding.profile_photo_required', true) === true;
+    }
+
+    /**
+     * @param  literal-string  $staff
+     * @param  literal-string  $account
+     * @return literal-string
+     */
+    public static function completedStatusSql(string $staff = 'staff', string $account = 'account', bool $requireTimestamp = false): string
+    {
+        foreach ([$staff, $account] as $alias) {
+            if (! preg_match('/\A[a-z_]+\z/D', $alias)) {
+                throw new \InvalidArgumentException('Onboarding SQL aliases must be internal identifiers.');
+            }
+        }
+        $completed = "$staff.onboarding_status = 'completed'".($requireTimestamp ? " AND $staff.onboarding_completed_at IS NOT NULL" : '');
+        if (self::photoRequired()) {
+            return "($completed)";
+        }
+
+        return "(($completed) OR ($staff.onboarding_status = 'pending'
+            AND $account.account_status = 'active' AND $account.email_verified_at IS NOT NULL
+            AND $account.password_set_at IS NOT NULL AND btrim($staff.employee_code) <> ''
+            AND btrim($staff.contact_no) <> '' AND btrim($staff.nic) <> ''
+            AND (
+                ($account.role = 'manager' AND EXISTS (SELECT 1 FROM iomdms.managers op WHERE op.user_id = $account.user_id))
+                OR ($account.role = 'supervisor' AND EXISTS (SELECT 1 FROM iomdms.supervisors op WHERE op.user_id = $account.user_id))
+                OR ($account.role = 'outside_worker' AND EXISTS (SELECT 1 FROM iomdms.outside_workers op
+                    JOIN iomdms.zones oz ON oz.zone_id = op.zone_id WHERE op.user_id = $account.user_id
+                    AND btrim(op.address) <> '' AND op.latitude BETWEEN -90 AND 90 AND op.longitude BETWEEN -180 AND 180))
+                OR ($account.role = 'delivery_staff' AND EXISTS (SELECT 1 FROM iomdms.delivery_staff op
+                    JOIN iomdms.zones oz ON oz.zone_id = op.zone_id
+                    JOIN iomdms.vehicles ov ON ov.owner_delivery_staff_id = op.user_id
+                    WHERE op.user_id = $account.user_id AND btrim(op.licence_no) <> '' AND btrim(ov.number) <> ''))
+            )))";
+    }
+
     public static function verified(User $user): bool
     {
         if (! $user->hasVerifiedEmail() || $user->password_set_at === null) {
             return false;
         }
-        if (! self::hasPhoto($user)) {
+        if (self::photoRequired($user) && ! self::hasPhoto($user)) {
             return false;
         }
         if ($user->supportedRole() !== UserRole::Worker) {
@@ -57,8 +96,13 @@ class StaffOnboarding
         $query = DB::table('iomdms.company_staff as staff')
             ->join('iomdms.'.WriteStaffProfile::table($role).' as profile', 'profile.user_id', '=', 'staff.user_id')
             ->where('staff.user_id', $user->user_id)
-            ->whereRaw("btrim(staff.employee_code) <> ''")
-            ->when($requiredStatus !== null, fn ($query) => $query->where('staff.onboarding_status', $requiredStatus));
+            ->whereRaw("btrim(staff.employee_code) <> ''");
+        if ($requiredStatus === 'completed') {
+            $query->join('iomdms.system_users as onboarding_account', 'onboarding_account.user_id', '=', 'staff.user_id')
+                ->whereRaw(self::completedStatusSql('staff', 'onboarding_account'));
+        } elseif ($requiredStatus !== null) {
+            $query->where('staff.onboarding_status', $requiredStatus);
+        }
 
         if ($role === UserRole::Worker || $role === UserRole::Driver) {
             $query->join('iomdms.zones as zone', 'zone.zone_id', '=', 'profile.zone_id');

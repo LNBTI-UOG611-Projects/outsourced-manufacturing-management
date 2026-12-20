@@ -49,7 +49,8 @@ test('Supervisor lists only their zone staff and supports search and the two rol
     }
 });
 
-test('hidden staff cannot be listed or accessed through details or photo URLs', function (string $reason) {
+test('hidden staff cannot be listed or accessed through details or photo URLs with the required photo policy', function (string $reason) {
+    config(['onboarding.profile_photo_required' => true]);
     $target = zoneStaffTestTarget('outside_worker', $this->zone);
     match ($reason) {
         'zone' => DB::table('iomdms.outside_workers')->where('user_id', $target->getKey())->update([

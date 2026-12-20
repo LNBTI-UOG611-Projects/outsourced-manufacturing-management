@@ -19,5 +19,6 @@ export type User = {
 };
 
 export type Auth = {
+    profile_photo_required: boolean;
     user: User;
 };

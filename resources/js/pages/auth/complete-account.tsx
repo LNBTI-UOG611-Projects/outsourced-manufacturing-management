@@ -1,4 +1,5 @@
-import { Form, Head, Link, useForm } from '@inertiajs/react';
+import { Form, Head, Link, useForm, usePage } from '@inertiajs/react';
+import type { Auth } from '@/types/auth';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -31,6 +32,8 @@ export default function CompleteAccount({
     const [locating, setLocating] = useState(false);
     const [locationError, setLocationError] = useState('');
     const [verificationSent, setVerificationSent] = useState(false);
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const photoRequired = auth.profile_photo_required;
     const [photoVersion, setPhotoVersion] = useState(0);
     const { photoError, validatePhoto, handlePhotoHttpException } =
         useProfilePhotoUpload();
@@ -145,7 +148,10 @@ export default function CompleteAccount({
                     )}
                 </section>
                 <section className="space-y-3 border-t pt-4">
-                    <h2 className="font-semibold">Profile picture</h2>
+                    <h2 className="font-semibold">
+                        Profile picture (
+                        {photoRequired ? 'Required' : 'Optional'})
+                    </h2>
                     {hasPhoto && (
                         <img
                             className="size-16 rounded-full object-cover"
@@ -266,7 +272,7 @@ export default function CompleteAccount({
                                 className="w-full"
                                 disabled={
                                     !canEdit ||
-                                    !hasPhoto ||
+                                    (photoRequired && !hasPhoto) ||
                                     (isWorker && !hasLocation) ||
                                     processing
                                 }

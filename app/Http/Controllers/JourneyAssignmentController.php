@@ -272,7 +272,7 @@ class JourneyAssignmentController extends Controller
         $eligible = DB::table('iomdms.outside_workers as w')->join('iomdms.company_staff as s', 's.user_id', '=', 'w.user_id')
             ->join('iomdms.system_users as u', 'u.user_id', '=', 'w.user_id')
             ->whereIn('w.user_id', $ids)->where('w.zone_id', DB::table('iomdms.routes')->where('route_id', $route)->select('zone_id'))
-            ->where('s.onboarding_status', 'completed')->where('u.account_status', 'active')->where('u.role', UserRole::Worker->value)
+            ->whereRaw(StaffOnboarding::completedStatusSql('s', 'u'))->where('u.account_status', 'active')->where('u.role', UserRole::Worker->value)
             ->whereNotNull('u.email_verified_at')->whereNotNull('u.password_set_at')
             ->whereNotNull('w.latitude')->whereNotNull('w.longitude')->orderBy('w.user_id')
             ->when($lock, fn (Builder $q) => $q->lock('FOR SHARE OF s, u'))->pluck('w.user_id')->all();
@@ -285,7 +285,7 @@ class JourneyAssignmentController extends Controller
         return DB::table('iomdms.delivery_staff as d')->join('iomdms.system_users as u', 'u.user_id', '=', 'd.user_id')
             ->join('iomdms.company_staff as s', 's.user_id', '=', 'd.user_id')
             ->where('u.role', UserRole::Driver->value)->where('u.account_status', 'active')->whereNotNull('u.email_verified_at')
-            ->whereNotNull('u.password_set_at')->where('s.onboarding_status', 'completed');
+            ->whereNotNull('u.password_set_at')->whereRaw(StaffOnboarding::completedStatusSql('s', 'u'));
     }
 
     private function conflicts(string $route, string $driver, string $vehicle, string $date, ?string $exclude): bool

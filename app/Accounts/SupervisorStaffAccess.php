@@ -36,9 +36,8 @@ final class SupervisorStaffAccess
     public function query(User $actor): Builder
     {
         return AccountDirectory::query()->whereIn('system_users.role', self::ROLES)
-            ->where('system_users.account_status', 'active')->where('staff.onboarding_status', 'completed')
-            ->whereNotNull('staff.onboarding_completed_at')->whereNotNull('system_users.email_verified_at')
-            ->whereNotNull('system_users.password_set_at')->whereNotNull('system_users.profile_pic')
+            ->where('system_users.account_status', 'active')->whereRaw(StaffOnboarding::completedStatusSql('staff', 'system_users', true))->whereNotNull('system_users.email_verified_at')
+            ->whereNotNull('system_users.password_set_at')->when(StaffOnboarding::photoRequired(), fn ($query) => $query->whereNotNull('system_users.profile_pic'))
             ->where(fn (Builder $zones) => $zones
                 ->where(fn (Builder $workers) => $workers->where('system_users.role', 'outside_worker')
                     ->whereIn('worker_profile.zone_id', $this->currentAssignments($actor)->select('zone_id')))

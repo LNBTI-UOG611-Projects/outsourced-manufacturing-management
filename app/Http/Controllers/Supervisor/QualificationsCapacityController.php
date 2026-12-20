@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Supervisor;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\Actions\StaffOnboarding;
 use App\Http\Controllers\Controller;
 use App\Manufacturing\WorkerQualifications;
 use App\Models\NetType;
@@ -35,7 +36,7 @@ class QualificationsCapacityController extends Controller
             ->get(['skill.qualification_id', 'skill.outside_worker_id', 'skill.net_type_id', 'skill.weekly_capacity', 'skill.status', 'net.type_name', 'net.status as net_type_status'])->groupBy('outside_worker_id');
         $workers->through(fn (User $worker): array => [
             'user_id' => $worker->getKey(), 'name' => $worker->name, 'employee_code' => $worker->getAttribute('employee_code'),
-            'profile_pic' => route('supervisor.zone-staff.photo', $worker->getKey(), absolute: false).'?v='.hash('sha256', (string) $worker->profile_pic),
+            'profile_pic' => StaffOnboarding::hasPhoto($worker) ? route('supervisor.zone-staff.photo', $worker->getKey(), absolute: false).'?v='.hash('sha256', (string) $worker->profile_pic) : null,
             'qualifications' => ($skills->get($worker->getKey()) ?? collect())->map(static fn ($skill): array => [
                 'qualification_id' => $skill->qualification_id, 'net_type_id' => $skill->net_type_id,
                 'type_name' => $skill->type_name, 'weekly_capacity' => (int) $skill->weekly_capacity, 'status' => $skill->status, 'net_type_status' => $skill->net_type_status,
