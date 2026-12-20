@@ -12,6 +12,7 @@ function Toaster({ ...props }: ToasterProps) {
             theme={appearance}
             className="toaster group"
             position="bottom-right"
+            toastOptions={{ classNames: { success: 'application-success-toast' } }}
             style={
                 {
                     '--normal-bg': 'var(--popover)',

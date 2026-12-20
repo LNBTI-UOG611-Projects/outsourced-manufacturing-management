@@ -34,7 +34,7 @@ function routeRegistryAssignment(User $supervisor, string $zone, array $override
     return DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
         'supervisor_id' => $supervisor->getKey(), 'zone_id' => $zone,
         'manager_id' => routeRegistryStaff('manager')->getKey(),
-        'status' => 'active', 'effective_from' => now()->toDateString(), ...$overrides,
+        'status' => 'active', 'effective_from' => now()->toDateString(), 'effective_to' => '2099-12-31', ...$overrides, ...(($overrides['status'] ?? '') === 'cancelled' ? assignmentTestCancellation(routeRegistryStaff('manager')->getKey(), $overrides['effective_from'] ?? now()->toDateString()) : []),
     ], 'assignment_id');
 }
 
@@ -71,6 +71,7 @@ test('route workspace and mutation permissions are enforced for every role', fun
 });
 
 test('supervisor scope survives pagination and search and manager sees all zones', function () {
+    legacyAssignmentConflicts();
     $supervisor = routeRegistryStaff('supervisor');
     $zone = routeRegistryZone('North');
     $other = routeRegistryZone('South');
@@ -91,14 +92,15 @@ test('supervisor scope survives pagination and search and manager sees all zones
         ->assertInertia(fn (Assert $page) => $page->component('manager/routes')->has('zones', 2)->where('routes.total', 18)->missing('routes.data.0.version'));
 });
 
-test('only active and currently effective assignments grant access', function () {
+test('terminal and non-effective assignments do not grant access', function () {
+    legacyAssignmentConflicts();
     $supervisor = routeRegistryStaff('supervisor');
     $this->actingAs($supervisor);
     foreach ([
         ['effective_from' => now()->addDay()->toDateString()],
         ['effective_from' => now()->subDays(2)->toDateString(), 'effective_to' => now()->subDay()->toDateString()],
         ['status' => 'cancelled'],
-        ['status' => 'scheduled'],
+        ['status' => 'active', 'effective_from' => now()->addDay()->toDateString()],
         ['status' => 'ended'],
     ] as $index => $overrides) {
         $zone = routeRegistryZone("Restricted $index");
@@ -185,9 +187,9 @@ test('assignment loss and a revoked or inactive actor prevent registry writes', 
     $data = ['route_name' => 'Denied', 'version' => routeRegistryVersion($id)];
     $url = route('supervisor.routes.update', $id);
     $this->actingAs($supervisor)->get(route('supervisor.routes.index'))->assertOk();
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)->update(['status' => 'cancelled']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)->update(assignmentTestCancellation());
     $this->patchJson($url, $data)->assertNotFound();
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)->update(['status' => 'active']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)->update(assignmentTestReactivation());
     $this->withoutMiddleware(EnforceActiveAccountSession::class)
         ->withSession([EnforceActiveAccountSession::FINGERPRINT_KEY => 'revoked'])
         ->patchJson($url, $data)->assertForbidden();

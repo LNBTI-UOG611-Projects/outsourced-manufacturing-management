@@ -6,6 +6,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Password;
 
+beforeEach(function () {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+});
+
 function lifecyclePayload(string $expected = 'active', string $target = 'deactivated'): array
 {
     return ['expected_status' => $expected, 'target_status' => $target, 'confirmed' => true, 'reason' => 'Access change approved by administration'];

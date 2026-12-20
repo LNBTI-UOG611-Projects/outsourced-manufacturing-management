@@ -64,7 +64,7 @@ class AppServiceProvider extends ServiceProvider
         );
 
         Password::defaults(function (): Password {
-            $rule = Password::min(12)->mixedCase()->numbers()->symbols();
+            $rule = Password::min(8)->mixedCase()->numbers()->symbols();
 
             return app()->isProduction() ? $rule->uncompromised() : $rule;
         });

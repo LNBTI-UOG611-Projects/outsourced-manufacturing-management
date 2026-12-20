@@ -3,6 +3,7 @@
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 dataset('dashboard roles', [
@@ -16,6 +17,7 @@ test('verified users are redirected to their role dashboard', function (string $
 })->with('dashboard roles');
 
 test('each role can access only its own dashboard', function (string $role, string $page) {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $user = completedStaffTestUser($role);
     $this->actingAs($user)->get(route($page.'.dashboard'))->assertOk()
         ->assertInertia(fn (Assert $response) => $response->component($page.'/dashboard')->where('auth.user.user_id', $user->user_id)->where('auth.user.role', $role));

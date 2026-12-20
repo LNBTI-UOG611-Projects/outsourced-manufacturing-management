@@ -1,23 +1,8 @@
-import {
-    Bell,
-    CalendarDays,
-    ChartNoAxesCombined,
-    Factory,
-    FileSignature,
-    LayoutDashboard,
-    MapPinned,
-    ReceiptText,
-    Route,
-    Truck,
-    UserRound,
-    UsersRound,
-    Wallet,
-} from 'lucide-react';
+import { LayoutDashboard, MapPinned, Package, UsersRound } from 'lucide-react';
 import { dashboard } from '@/routes/manager';
-import { index as journeys } from '@/routes/manager/journeys';
-import { index as routes } from '@/routes/manager/routes';
-import { index as vehicles } from '@/routes/manager/vehicles';
-import { edit as profile } from '@/routes/profile';
+import { index as netTypes } from '@/routes/manager/net-types';
+import { index as staffAccounts } from '@/routes/manager/staff-accounts';
+import { index as zones } from '@/routes/manager/zones';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
 export const managerNavigation: ApplicationNavigationGroup[] = [
     {
@@ -33,37 +18,13 @@ export const managerNavigation: ApplicationNavigationGroup[] = [
     {
         label: 'Operations',
         items: [
-            { title: 'Supervisors & Zones', icon: UsersRound },
-            { title: 'Production Overview', icon: Factory },
-            { title: 'Distribution Overview', icon: Truck },
             {
-                title: 'Journey Assignments',
-                href: journeys.url(),
-                icon: CalendarDays,
+                title: 'Company Staff Account',
+                href: staffAccounts.url(),
+                icon: UsersRound,
             },
-            { title: 'Routes', href: routes.url(), icon: Route },
-            { title: 'Vehicles', href: vehicles.url(), icon: Truck },
-            { title: 'Live Route Monitoring', icon: MapPinned },
+            { title: 'Zone Management', href: zones.url(), icon: MapPinned },
+            { title: 'Net Types', href: netTypes.url(), icon: Package },
         ],
-    },
-    {
-        label: 'Finance',
-        items: [
-            { title: 'Monthly Earnings', icon: Wallet },
-            { title: 'Driver Agreements', icon: FileSignature },
-            { title: 'Distance Approvals', icon: Route },
-            { title: 'Payment Records', icon: ReceiptText },
-        ],
-    },
-    {
-        label: 'Monitoring',
-        items: [
-            { title: 'Reports', icon: ChartNoAxesCombined },
-            { title: 'Notifications', icon: Bell },
-        ],
-    },
-    {
-        label: 'Account',
-        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];

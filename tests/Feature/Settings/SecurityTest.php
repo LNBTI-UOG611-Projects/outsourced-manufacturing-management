@@ -13,13 +13,13 @@ test('current password is checked without changing credentials', function () {
     expect($user->fresh()->password_hash)->toBe($hash);
 });
 
-test('password changes require twelve characters and every character category', function (string $password) {
+test('password changes require eight characters and every character category', function (string $password) {
     $user = User::factory()->create();
     $this->actingAs($user)->put(route('user-password.update'), [
         'current_password' => 'password', 'password' => $password, 'password_confirmation' => $password,
     ])->assertSessionHasErrors('password');
     expect(Hash::check('password', $user->fresh()->password_hash))->toBeTrue();
-})->with(['Ab1!', 'Short123!', 'lowercase12!', 'UPPERCASE12!', 'MissingNumbers!', 'MissingSymbol123']);
+})->with(['Ab1!', 'Short1!', 'lowercase12!', 'UPPERCASE12!', 'MissingNumbers!', 'MissingSymbol123']);
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 
