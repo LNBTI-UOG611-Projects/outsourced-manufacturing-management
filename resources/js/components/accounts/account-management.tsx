@@ -15,6 +15,7 @@ import SearchOptions from '@/components/accounts/search-options';
 import AccountController from '@/actions/App/Http/Controllers/Admin/AccountController';
 import AccountLifecycleController from '@/actions/App/Http/Controllers/Admin/AccountLifecycleController';
 import StaffAccountController from '@/actions/App/Http/Controllers/Manager/StaffAccountController';
+import ZoneStaffController from '@/actions/App/Http/Controllers/Supervisor/ZoneStaffController';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import {
     Tooltip,
@@ -48,6 +49,7 @@ type Account = {
     address: string | null;
     zone_id: string | null;
     driver_zone_name: string | null;
+    supervisor_zone_name?: string | null;
     vehicle_number: string | null;
     vehicle_status: string | null;
     password_set_at: string | null;
@@ -119,6 +121,7 @@ export type AccountManagementProps = {
     roles: Role[];
     zones: { zone_id: string; zone_name: string }[];
     notice?: string;
+    emptyMessage?: string;
 };
 
 export default function AccountManagement({
@@ -127,13 +130,22 @@ export default function AccountManagement({
     roles,
     zones,
     notice,
+    emptyMessage,
     scope = 'admin',
-}: AccountManagementProps & { scope?: 'admin' | 'manager' }) {
+}: AccountManagementProps & { scope?: 'admin' | 'manager' | 'supervisor' }) {
+    const admin = scope === 'admin';
     const manager = scope === 'manager';
-    const indexUrl = manager
-        ? StaffAccountController.index.url()
-        : AccountController.index.url();
-    const title = manager ? 'Company Staff Account' : 'User Accounts';
+    const readOnly = scope === 'supervisor';
+    const indexUrl = readOnly
+        ? ZoneStaffController.index.url()
+        : manager
+          ? StaffAccountController.index.url()
+          : AccountController.index.url();
+    const title = readOnly
+        ? 'Zone Staff'
+        : manager
+          ? 'Company Staff Account'
+          : 'User Accounts';
     const [clock, setClock] = useState(() => Date.now() / 1000);
     const [resending, setResending] = useState<string | null>(null);
     const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
@@ -214,9 +226,15 @@ export default function AccountManagement({
             {
                 search,
                 role: selectedRole,
-                status,
-                zone_id:
-                    manager || zoneRoles.includes(selectedRole) ? zone : '',
+                ...(!readOnly
+                    ? {
+                          status,
+                          zone_id:
+                              manager || zoneRoles.includes(selectedRole)
+                                  ? zone
+                                  : '',
+                      }
+                    : {}),
             },
             {
                 preserveState: true,
@@ -250,7 +268,7 @@ export default function AccountManagement({
     }
 
     function openCreate() {
-        if (manager) return;
+        if (!admin) return;
         setCreateStep(1);
         setEditing(null);
         setConfirmEdit(false);
@@ -266,7 +284,7 @@ export default function AccountManagement({
     }
 
     function openEdit(account: Account) {
-        if (manager) return;
+        if (!admin) return;
         setDetailsId(null);
         setCreateStep(2);
         setEditing(account);
@@ -349,6 +367,7 @@ export default function AccountManagement({
     }
 
     async function openLifecycle(account: Account) {
+        if (readOnly) return;
         setDetailsId(null);
         setLifecycleAccount(account);
         setWarnings([]);
@@ -387,6 +406,7 @@ export default function AccountManagement({
 
     function submitLifecycle(event: FormEvent) {
         event.preventDefault();
+        if (readOnly) return;
         if (!lifecycleAccount) return;
         lifecycleForm.put(
             manager
@@ -416,12 +436,14 @@ export default function AccountManagement({
                             {title}
                         </h1>
                         <p className="mt-1 text-sm text-muted-foreground">
-                            {manager
-                                ? 'Review verified staff profiles and manage account access.'
-                                : 'Manage identity details and account invitations. Operational staff profiles are managed separately.'}
+                            {readOnly
+                                ? 'View verified Workers and Delivery Staff in your current zone.'
+                                : manager
+                                  ? 'Review verified staff profiles and manage account access.'
+                                  : 'Manage identity details and account invitations. Operational staff profiles are managed separately.'}
                         </p>
                     </div>
-                    {!manager && (
+                    {admin && (
                         <Button onClick={openCreate}>
                             <Plus aria-hidden="true" /> Create user
                         </Button>
@@ -447,37 +469,39 @@ export default function AccountManagement({
                                 className="bg-white"
                             />
                         </div>
-                        <div className="min-w-36 space-y-1">
-                            <Label htmlFor="status-filter">Status</Label>
-                            <SearchOptions
-                                id="status-filter"
-                                value={status}
-                                onChange={setStatus}
-                                placeholder="All statuses"
-                                floating
-                                options={[
-                                    { value: '', label: 'All statuses' },
-                                    { value: 'active', label: 'Active' },
-                                    {
-                                        value: 'deactivated',
-                                        label: 'Deactivated',
-                                    },
-                                    ...(!manager
-                                        ? [
-                                              {
-                                                  value: 'verified',
-                                                  label: 'Verified',
-                                              },
-                                              {
-                                                  value: 'not_verified',
-                                                  label: 'Not verified',
-                                              },
-                                          ]
-                                        : []),
-                                ]}
-                            />
-                        </div>
-                        {(manager || zoneRoles.includes(role)) && (
+                        {!readOnly && (
+                            <div className="min-w-36 space-y-1">
+                                <Label htmlFor="status-filter">Status</Label>
+                                <SearchOptions
+                                    id="status-filter"
+                                    value={status}
+                                    onChange={setStatus}
+                                    placeholder="All statuses"
+                                    floating
+                                    options={[
+                                        { value: '', label: 'All statuses' },
+                                        { value: 'active', label: 'Active' },
+                                        {
+                                            value: 'deactivated',
+                                            label: 'Deactivated',
+                                        },
+                                        ...(!manager
+                                            ? [
+                                                  {
+                                                      value: 'verified',
+                                                      label: 'Verified',
+                                                  },
+                                                  {
+                                                      value: 'not_verified',
+                                                      label: 'Not verified',
+                                                  },
+                                              ]
+                                            : []),
+                                    ]}
+                                />
+                            </div>
+                        )}
+                        {!readOnly && (manager || zoneRoles.includes(role)) && (
                             <div className="min-w-44 space-y-1">
                                 <Label htmlFor="zone-filter">Zone</Label>
                                 <SearchOptions
@@ -585,6 +609,15 @@ export default function AccountManagement({
                                 ['Contact number', account.contact_no],
                                 ['NIC', account.nic],
                                 ['Description', account.description],
+                                ...(admin && account.role === 'supervisor'
+                                    ? [
+                                          [
+                                              'Assigned Zone',
+                                              account.supervisor_zone_name ??
+                                                  'Unassigned',
+                                          ],
+                                      ]
+                                    : []),
                                 [
                                     'Zone',
                                     account.worker_zone_name ||
@@ -624,17 +657,25 @@ export default function AccountManagement({
                                         <p className="text-sm break-all text-ash-600">
                                             {account.email}
                                         </p>
-                                        <p className="mt-1 text-sm font-medium text-brand-blue">
+                                        <p className="mt-1 text-sm font-medium break-words text-brand-blue">
                                             {roles.find(
                                                 (item) =>
                                                     item.value === account.role,
                                             )?.label ?? account.role}
+                                            {admin &&
+                                                account.role ===
+                                                    'supervisor' && (
+                                                    <span className="ml-2 inline-block rounded-md bg-brand-blue-light px-2 py-0.5 align-middle text-xs font-medium text-brand-blue">
+                                                        {account.supervisor_zone_name ??
+                                                            'Unassigned'}
+                                                    </span>
+                                                )}
                                         </p>
                                     </div>
                                 </header>
                             );
                             const needsLinks =
-                                !manager &&
+                                admin &&
                                 account.account_status === 'active' &&
                                 (!account.email_verified_at ||
                                     !account.password_set_at);
@@ -656,159 +697,172 @@ export default function AccountManagement({
                                     />
                                 </Button>
                             );
-                            const accountActions = (showDetails = true) => (
-                                <>
-                                    <div className="flex flex-wrap gap-2 border-t border-ash-100 pt-3">
-                                        {!manager && (
-                                            <Button
-                                                size="sm"
-                                                className="bg-brand-blue text-white hover:bg-brand-blue-hover"
-                                                onClick={() =>
-                                                    openEdit(account)
-                                                }
-                                                aria-label={`Edit ${account.name}`}
-                                            >
-                                                <Pencil
-                                                    aria-hidden="true"
-                                                    className="size-4"
-                                                />
-                                                Edit
-                                            </Button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            aria-checked={
-                                                account.account_status ===
-                                                'active'
-                                            }
-                                            aria-label={
-                                                'Account active for ' +
-                                                account.name
-                                            }
-                                            onClick={() =>
-                                                void openLifecycle(account)
-                                            }
-                                            className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm focus-visible:outline-2 focus-visible:outline-brand-blue"
-                                        >
-                                            <span
-                                                className={
-                                                    'flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ' +
-                                                    (account.account_status ===
+                            const accountActions = (showDetails = true) =>
+                                readOnly ? (
+                                    showDetails ? (
+                                        <div className="flex border-t border-ash-100 pt-3">
+                                            {seeMore}
+                                        </div>
+                                    ) : null
+                                ) : (
+                                    <>
+                                        <div className="flex flex-wrap gap-2 border-t border-ash-100 pt-3">
+                                            {admin && (
+                                                <Button
+                                                    size="sm"
+                                                    className="bg-brand-blue text-white hover:bg-brand-blue-hover"
+                                                    onClick={() =>
+                                                        openEdit(account)
+                                                    }
+                                                    aria-label={`Edit ${account.name}`}
+                                                >
+                                                    <Pencil
+                                                        aria-hidden="true"
+                                                        className="size-4"
+                                                    />
+                                                    Edit
+                                                </Button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={
+                                                    account.account_status ===
                                                     'active'
-                                                        ? 'bg-green-700'
-                                                        : 'bg-brand-red')
                                                 }
+                                                aria-label={
+                                                    'Account active for ' +
+                                                    account.name
+                                                }
+                                                onClick={() =>
+                                                    void openLifecycle(account)
+                                                }
+                                                className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm focus-visible:outline-2 focus-visible:outline-brand-blue"
                                             >
                                                 <span
                                                     className={
-                                                        'size-5 rounded-full bg-white shadow transition-transform ' +
+                                                        'flex h-6 w-11 items-center rounded-full p-0.5 transition-colors ' +
                                                         (account.account_status ===
                                                         'active'
-                                                            ? 'translate-x-5'
-                                                            : 'translate-x-0')
+                                                            ? 'bg-green-700'
+                                                            : 'bg-brand-red')
                                                     }
-                                                />
-                                            </span>
-                                            {account.account_status === 'active'
-                                                ? 'Active'
-                                                : 'Deactivated'}
-                                        </button>
-                                        {showDetails && !needsLinks && seeMore}
-                                    </div>
-                                    {!manager &&
-                                        account.account_status === 'active' &&
-                                        (!account.email_verified_at ||
-                                            !account.password_set_at) && (
-                                            <div className="flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
-                                                <p className="w-full text-xs text-ash-600">
-                                                    {!account.password_set_at &&
-                                                    !account.email_verified_at
-                                                        ? 'Password setup pending. Email is verified when setup is completed.'
-                                                        : !account.password_set_at
-                                                          ? 'Password setup pending.'
-                                                          : 'Email verification pending.'}
-                                                </p>
-                                                <Button
-                                                    type="button"
-                                                    variant="secondary"
-                                                    size="sm"
-                                                    disabled={
-                                                        resending ===
-                                                            account.user_id ||
-                                                        Math.max(
+                                                >
+                                                    <span
+                                                        className={
+                                                            'size-5 rounded-full bg-white shadow transition-transform ' +
+                                                            (account.account_status ===
+                                                            'active'
+                                                                ? 'translate-x-5'
+                                                                : 'translate-x-0')
+                                                        }
+                                                    />
+                                                </span>
+                                                {account.account_status ===
+                                                'active'
+                                                    ? 'Active'
+                                                    : 'Deactivated'}
+                                            </button>
+                                            {showDetails &&
+                                                !needsLinks &&
+                                                seeMore}
+                                        </div>
+                                        {admin &&
+                                            account.account_status ===
+                                                'active' &&
+                                            (!account.email_verified_at ||
+                                                !account.password_set_at) && (
+                                                <div className="flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
+                                                    <p className="w-full text-xs text-ash-600">
+                                                        {!account.password_set_at &&
+                                                        !account.email_verified_at
+                                                            ? 'Password setup pending. Email is verified when setup is completed.'
+                                                            : !account.password_set_at
+                                                              ? 'Password setup pending.'
+                                                              : 'Email verification pending.'}
+                                                    </p>
+                                                    <Button
+                                                        type="button"
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        disabled={
+                                                            resending ===
+                                                                account.user_id ||
+                                                            Math.max(
+                                                                account.setup_resend_available_at,
+                                                                resendUntil[
+                                                                    account
+                                                                        .user_id
+                                                                ] ?? 0,
+                                                            ) > clock
+                                                        }
+                                                        onClick={() => {
+                                                            setResending(
+                                                                account.user_id,
+                                                            );
+                                                            router.post(
+                                                                AccountController.resendSetup.url(
+                                                                    account.user_id,
+                                                                ),
+                                                                {},
+                                                                {
+                                                                    preserveScroll: true,
+                                                                    onSuccess: (
+                                                                        page,
+                                                                    ) => {
+                                                                        setResendUntil(
+                                                                            (
+                                                                                previous,
+                                                                            ) => ({
+                                                                                ...previous,
+                                                                                [account.user_id]:
+                                                                                    Date.now() /
+                                                                                        1000 +
+                                                                                    180,
+                                                                            }),
+                                                                        );
+                                                                        showAccountNotice(
+                                                                            page
+                                                                                .props
+                                                                                .notice,
+                                                                        );
+                                                                    },
+                                                                    onFinish:
+                                                                        () =>
+                                                                            setResending(
+                                                                                null,
+                                                                            ),
+                                                                },
+                                                            );
+                                                        }}
+                                                    >
+                                                        {Math.max(
                                                             account.setup_resend_available_at,
                                                             resendUntil[
                                                                 account.user_id
                                                             ] ?? 0,
                                                         ) > clock
-                                                    }
-                                                    onClick={() => {
-                                                        setResending(
-                                                            account.user_id,
-                                                        );
-                                                        router.post(
-                                                            AccountController.resendSetup.url(
-                                                                account.user_id,
-                                                            ),
-                                                            {},
-                                                            {
-                                                                preserveScroll: true,
-                                                                onSuccess: (
-                                                                    page,
-                                                                ) => {
-                                                                    setResendUntil(
-                                                                        (
-                                                                            previous,
-                                                                        ) => ({
-                                                                            ...previous,
-                                                                            [account.user_id]:
-                                                                                Date.now() /
-                                                                                    1000 +
-                                                                                180,
-                                                                        }),
-                                                                    );
-                                                                    showAccountNotice(
-                                                                        page
-                                                                            .props
-                                                                            .notice,
-                                                                    );
-                                                                },
-                                                                onFinish: () =>
-                                                                    setResending(
-                                                                        null,
-                                                                    ),
-                                                            },
-                                                        );
-                                                    }}
-                                                >
-                                                    {Math.max(
-                                                        account.setup_resend_available_at,
-                                                        resendUntil[
-                                                            account.user_id
-                                                        ] ?? 0,
-                                                    ) > clock
-                                                        ? 'Resend in ' +
-                                                          Math.ceil(
-                                                              Math.max(
-                                                                  account.setup_resend_available_at,
-                                                                  resendUntil[
-                                                                      account
-                                                                          .user_id
-                                                                  ] ?? 0,
-                                                              ) - clock,
-                                                          ) +
-                                                          's'
-                                                        : resending ===
-                                                            account.user_id
-                                                          ? 'Sending...'
-                                                          : 'Resend links'}
-                                                </Button>
-                                                {showDetails && seeMore}
-                                            </div>
-                                        )}
-                                </>
-                            );
+                                                            ? 'Resend in ' +
+                                                              Math.ceil(
+                                                                  Math.max(
+                                                                      account.setup_resend_available_at,
+                                                                      resendUntil[
+                                                                          account
+                                                                              .user_id
+                                                                      ] ?? 0,
+                                                                  ) - clock,
+                                                              ) +
+                                                              's'
+                                                            : resending ===
+                                                                account.user_id
+                                                              ? 'Sending...'
+                                                              : 'Resend links'}
+                                                    </Button>
+                                                    {showDetails && seeMore}
+                                                </div>
+                                            )}
+                                    </>
+                                );
                             return (
                                 <article
                                     key={account.user_id}
@@ -1012,7 +1066,8 @@ export default function AccountManagement({
                         })}
                         {accounts.data.length === 0 && (
                             <p className="col-span-full py-10 text-center text-sm text-ash-500">
-                                No accounts match these filters.
+                                {emptyMessage ??
+                                    'No accounts match these filters.'}
                             </p>
                         )}
                     </section>
@@ -1061,7 +1116,7 @@ export default function AccountManagement({
                     </div>
                 </nav>
             </div>
-            {!manager && (
+            {admin && (
                 <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
                     <DialogContent className="application-shell max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-2xl [&>button]:text-ash-500">
                         <DialogHeader>

@@ -27,7 +27,7 @@ trait RefreshIomdmsDatabase
         }
 
         $schema = file_get_contents(
-            database_path('sql/IOMDMS_confirmed_schema.sql')
+            database_path('sql/IOMDMS_bootstrap_schema_v1.sql')
         );
 
         if ($schema === false) {

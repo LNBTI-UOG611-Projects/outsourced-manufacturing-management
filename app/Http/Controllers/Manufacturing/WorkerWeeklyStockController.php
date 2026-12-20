@@ -38,8 +38,14 @@ final class WorkerWeeklyStockController extends Controller
         abort_unless($worker instanceof User, 403);
         $filters = $this->filters($request);
         $current = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE)->startOfWeek(CarbonInterface::MONDAY);
+        $deliveryDay = (int) (DB::table('iomdms.outside_workers as worker')->join('iomdms.zones as zone', 'zone.zone_id', '=', 'worker.zone_id')->where('worker.user_id', $worker->getKey())->value('zone.delivery_day') ?? 1);
+        $deliveryMode = Stock::query()->where('outside_worker_id', $worker->getKey())->whereNotNull('net_type_id')->exists();
+        if ($deliveryMode) {
+            $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
+            $current = $today->subDays(($today->isoWeekday() - $deliveryDay + 7) % 7);
+        }
         $week = isset($filters['week']) ? CarbonImmutable::parse($filters['week'], Stock::BUSINESS_TIMEZONE) : $current;
-        abort_unless($week->isMonday(), 404);
+        abort_unless($week->isMonday() || ($deliveryMode && $week->isoWeekday() === $deliveryDay) || Stock::query()->where('outside_worker_id', $worker->getKey())->where('week_start_date', $week->toDateString())->exists(), 404);
 
         $props = DB::transaction(function (Connection $db) use ($worker, $filters, $week, $current): array {
             if ($db->transactionLevel() === 1) {
@@ -48,14 +54,15 @@ final class WorkerWeeklyStockController extends Controller
                 throw new LogicException('Worker assignments require a consistent snapshot.');
             }
             abort_unless($this->workforce->activeVerifiedWorker($worker->user_id), 403);
-            $header = Stock::query()->where('outside_worker_id', $worker->user_id)
+            $headers = Stock::query()->where('outside_worker_id', $worker->user_id)
                 ->where('week_start_date', $week->toDateString())->whereNot('status', StockStatus::Cancelled)
-                ->whereHas('items')->first();
+                ->whereHas('items')->get()->keyBy('stock_id');
             $assigned = 0;
             $completed = 0;
             $items = null;
-            if ($header !== null) {
-                $base = DB::table('iomdms.stock_items as item')->where('item.stock_id', $header->getKey());
+            if ($headers->isNotEmpty()) {
+                $base = DB::table('iomdms.stock_items as item')->whereIn('item.stock_id', $headers->keys());
+                $counts = (clone $base)->select('item.stock_id')->selectRaw('count(*) AS quantity')->groupBy('item.stock_id')->pluck('quantity', 'stock_id');
                 $assigned = (clone $base)->count();
                 $completed = (clone $base)->whereIn('item.status', ['completed', 'verified'])->count();
                 if (isset($filters['search'])) {
@@ -65,18 +72,22 @@ final class WorkerWeeklyStockController extends Controller
                     $base->where('item.status', $filters['status']);
                 }
                 $items = $base->join('iomdms.net_types as type', 'type.net_type_id', '=', 'item.net_type_id')
-                    ->select('item.item_id', 'item.unique_net_no', 'type.type_name', 'item.status', 'item.progress_percent')
+                    ->select('item.item_id', 'item.stock_id', 'item.unique_net_no', 'type.type_name', 'item.status', 'item.progress_percent')
                     ->orderByRaw('length(item.unique_net_no)')->orderBy('item.unique_net_no')->paginate(20);
-                $itemIds = array_values($items->getCollection()->map(fn ($item): string => $item->item_id)->all());
-                $states = $this->custody->states($worker->user_id, $header->getKey(), $itemIds);
-                $items->through(function ($item) use ($states, $header, $assigned): array {
+                $states = [];
+                foreach ($items->getCollection()->groupBy('stock_id') as $stockId => $rows) {
+                    $states += $this->custody->states($worker->user_id, $stockId, array_values($rows->map(fn ($item): string => $item->item_id)->all()));
+                }
+                $items->through(function ($item) use ($states, $headers, $counts): array {
+                    $header = $headers->get($item->stock_id);
+                    $count = (int) $counts->get($item->stock_id);
                     $custody = $states[$item->item_id];
+                    unset($item->stock_id);
 
                     return [
                         ...(array) $item, 'custody' => $custody,
                         'can_update' => EnableWorkerManufacturingProgress::enabled() && $custody === 'with_worker'
-                            && $header->status !== StockStatus::Completed
-                            && $assigned === (int) $header->getRawOriginal('planned_quantity')
+                            && $header->status !== StockStatus::Completed && $count === (int) $header->getRawOriginal('planned_quantity')
                             && in_array($item->status, ['planned', 'in_progress'], true),
                     ];
                 })->appends(array_diff_key($filters, ['page' => true]));
@@ -135,7 +146,6 @@ final class WorkerWeeklyStockController extends Controller
         ]);
         abort_if($validator->fails(), 404);
         $filters = $validator->validated();
-        abort_if(isset($filters['week']) && ! CarbonImmutable::parse($filters['week'], Stock::BUSINESS_TIMEZONE)->isMonday(), 404);
 
         return array_filter($filters, fn ($value): bool => $value !== null && $value !== '');
     }

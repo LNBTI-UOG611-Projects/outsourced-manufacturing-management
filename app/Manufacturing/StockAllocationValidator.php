@@ -4,6 +4,7 @@ namespace App\Manufacturing;
 
 use App\Models\Stock;
 use App\StockStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -50,7 +51,7 @@ final class StockAllocationValidator
     /** @param array<string, int> $quantities */
     public function enforce(Stock $stock, array $quantities): void
     {
-        $limits = $this->limits($stock->outside_worker_id, $stock->getRawOriginal('week_start_date'), lock: true);
+        $limits = $this->limits($stock->outside_worker_id, $stock->getRawOriginal('week_start_date'), lock: true, excludeStockId: $stock->getKey());
         $errors = $this->errors($limits, $quantities);
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
@@ -62,9 +63,9 @@ final class StockAllocationValidator
      *
      * @return Limits
      */
-    public function limits(string $workerId, string $week, bool $lock = false): array
+    public function limits(string $workerId, string $week, bool $lock = false, ?string $excludeStockId = null): array
     {
-        $qualifications = DB::table('iomdms.worker_qualifications')->where('outside_worker_id', $workerId)->orderBy('net_type_id');
+        $qualifications = DB::table('iomdms.worker_qualifications')->where('outside_worker_id', $workerId)->where('status', 'qualified')->orderBy('net_type_id');
         $requests = DB::table('iomdms.availability_requests')->where('outside_worker_id', $workerId)
             ->where('week_start_date', $week)->where('status', 'approved')->orderBy('request_id');
         if ($lock) {
@@ -85,7 +86,7 @@ final class StockAllocationValidator
 
         $commitments = DB::table('iomdms.stocks as stock')
             ->join('iomdms.stock_items as item', 'item.stock_id', '=', 'stock.stock_id')
-            ->where('stock.outside_worker_id', $workerId)->where('stock.week_start_date', $week)
+            ->where('stock.outside_worker_id', $workerId)->where('stock.week_start_date', '<', CarbonImmutable::parse($week)->addWeek()->toDateString())->whereRaw('stock.week_start_date + 7 > ?::date', [$week])
             ->select('stock.stock_id', 'stock.status', 'stock.planned_quantity', 'item.net_type_id')
             ->selectRaw('COUNT(*) AS quantity')
             ->groupBy('stock.stock_id', 'stock.status', 'stock.planned_quantity', 'item.net_type_id')->get();
@@ -100,6 +101,17 @@ final class StockAllocationValidator
                     $usage[$item->net_type_id] = ($usage[$item->net_type_id] ?? 0) + (int) $item->quantity;
                 }
             }
+        }
+
+        $reserved = DB::table('iomdms.stocks as draft')->where('draft.outside_worker_id', $workerId)
+            ->whereNotNull('draft.net_type_id')->where('draft.status', 'planned')
+            ->where('draft.week_start_date', '<', CarbonImmutable::parse($week)->addWeek()->toDateString())
+            ->whereRaw('draft.week_start_date + 7 > ?::date', [$week])
+            ->when($excludeStockId !== null, fn ($query) => $query->where('draft.stock_id', '<>', $excludeStockId))
+            ->whereNotExists(fn ($items) => $items->selectRaw('1')->from('iomdms.stock_items as allocated')->whereColumn('allocated.stock_id', 'draft.stock_id'))
+            ->get(['draft.net_type_id', 'draft.planned_quantity']);
+        foreach ($reserved as $draft) {
+            $usage[$draft->net_type_id] = ($usage[$draft->net_type_id] ?? 0) + (int) $draft->planned_quantity;
         }
 
         $used = array_sum($usage);

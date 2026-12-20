@@ -2,6 +2,29 @@
 
 @import 'tw-animate-css';
 
+@keyframes application-taskbar-label-pan {
+    0%,
+    20% {
+        transform: translateX(0);
+    }
+    80%,
+    100% {
+        transform: translateX(var(--taskbar-label-shift));
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .application-taskbar-label[data-overflow='true'][data-expanded='true']
+        > span,
+    .group:hover .application-taskbar-label[data-overflow='true'] > span,
+    .group:focus-visible
+        .application-taskbar-label[data-overflow='true']
+        > span {
+        animation: application-taskbar-label-pan var(--taskbar-label-duration)
+            ease-in-out infinite alternate;
+    }
+}
+
 @source '../views';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 

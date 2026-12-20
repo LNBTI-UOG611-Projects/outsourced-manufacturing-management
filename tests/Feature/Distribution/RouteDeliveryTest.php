@@ -100,8 +100,9 @@ test('invalid active journeys fail closed', function (string $fault) {
     $this->assertDatabaseCount('iomdms.route_stop_visits', 0);
 })->with(['past', 'future', 'scheduled', 'cancelled', 'finished', 'future start', 'unapproved', 'unordered', 'wrong vehicle', 'conflicting journeys']);
 
-test('real dispatch and mixed deliveries gate Worker progress without changing manufacturing data', function () {
+test('real dispatch and mixed deliveries gate Worker progress without changing manufacturing data', function (string $status) {
     $f = routeDeliveryFixture();
+    $f['stock']->forceFill(['status' => $status])->save();
     [$one, $two, $three] = $f['items'];
     $source = DB::table('iomdms.stock_items')->where('stock_id', $f['stock']->getKey());
     $before = $source->orderBy('item_id')->get()->toJson();
@@ -125,7 +126,7 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
         ->assertOk()->assertJson(['status' => 'failed']);
     $mixed = routeTransferPayload($f, [$one => 'transferred', $two => 'not_transferred'], 'One net remains on the loading rack.');
     $this->postJson($delivery, $mixed)->assertOk()->assertJson(['status' => 'partial']);
-    expect($source->get()->toJson())->toBe($before)->and($f['stock']->fresh()->status->value)->toBe('planned');
+    expect($source->get()->toJson())->toBe($before)->and($f['stock']->fresh()->status->value)->toBe($status);
     $this->actingAs($f['worker'])->patchJson($percent($two), $change)->assertUnprocessable();
     $this->patchJson($percent($three), $change)->assertUnprocessable();
     routeTestClock('12:03:00');
@@ -140,7 +141,7 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
     $this->assertDatabaseCount('iomdms.stock_handover_items', 7);
     $this->assertDatabaseCount('iomdms.audit_logs', 7);
     $this->assertDatabaseCount('iomdms.monthly_earnings', 0);
-});
+})->with(['planned', 'nets_assigned']);
 
 test('partial and failed company dispatch require reasons and preserve initial eligibility of unsuccessful lines', function () {
     $f = routeDeliveryFixture();

@@ -2,7 +2,13 @@
 
 ## Versioned architecture
 
-The confirmed SQL is the immutable SQL-first domain bootstrap. It contains 35 domain tables and remains aligned with the accepted D2 snapshot. The ten migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+`IOMDMS_bootstrap_schema_v1.sql` preserves the historical SQL-first domain bootstrap (35 domain tables) byte-for-byte. Fresh initialization imports **only this versioned bootstrap**, then runs the migration manifest.
+
+`IOMDMS_confirmed_schema.sql` is now the readable, complete latest schema reference/full-install snapshot. `IOMDMS_current_schema.sql` is the PostgreSQL schema-only export of the same final structure. Both include the revised identity, assignment, qualification and stock structure, plus framework migration/password-reset tables. They contain no application data or migration ledger rows.
+
+**Do not import either final snapshot before the existing migrations.** Doing so applies structural changes twice. Do not import these references into existing databases. Use the initializer for a fresh installation and versioned migrations for upgrades; the final snapshots are not a replacement for migration-ledger initialization.
+
+The thirteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -14,8 +20,77 @@ The confirmed SQL is the immutable SQL-first domain bootstrap. It contains 35 do
 8. `2026_12_19_050618_upgrade_identity_to_shared_foundation`.
 9. `2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle`.
 10. `2026_12_20_070000_restore_scheduled_supervisor_renewals`.
+11. `2026_12_20_080000_add_status_to_worker_qualifications_table`.
+12. `2026_12_20_090000_add_planned_net_type_to_stocks_table`.
+13. `2026_12_20_105451_enforce_stock_assignment_lifecycle`.
 
-Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, ten migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, thirteen migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+
+## Delivery-week Stock Assignment
+
+Migration 12 adds a nullable `stocks.net_type_id` with a restrictive Net Type
+foreign key and index. Existing stock records remain unchanged and may retain a
+null Net Type as legacy history. Migration 13 enforces one non-cancelled stock per Worker/week for **all** headers,
+including typed plans. It refuses duplicate existing headers without altering them;
+resolve any such conflict explicitly before upgrading. The Worker dropdown omits
+occupied upcoming weeks, while editing may retain the current plan's Worker.
+The Worker lock and PostgreSQL unique index protect concurrent requests.
+No legacy Net Type is guessed or backfilled, and no NET/employee sequence is reset.
+
+Stock Assignment computes the next zone delivery date strictly after today.
+The current viewing week begins on the most recent delivery day, including today;
+the upcoming viewing week is the following seven-day period. That date starts a seven-day period with an exclusive end.
+Planning accepts only that server-calculated upcoming period; assignment accepts
+the already-planned current or upcoming period, never an expired or arbitrary
+future period. The Supervisor assignment must cover the whole period.
+
+One typed stock has one Worker, one qualified active Net Type and one delivery
+week. Drafts reserve quantity; overlapping assigned legacy items and approved
+availability restrictions also count. Cancelled empty drafts release their
+reservation. Ambiguous overlapping legacy drafts require review rather than an
+invented Net Type. Each stock retains the established 1,000-item generation limit.
+
+Assign Nets reuses the PostgreSQL NET sequence and transactional allocation
+writer, snapshots the current price, and creates exactly the planned quantity.
+The parent changes atomically from `planned` to `nets_assigned` after all NETs
+are inserted, then follows existing production progress to `in_progress` and
+`completed`. Cancellation is allowed only for an empty `planned` stock. Assigned
+NETs open in a scoped list popup; typed legacy batch/NET URLs return to Stock
+Assignment. The presence of items also fixes the stock against editing/cancellation,
+including through legacy batch endpoints. Sequence gaps on rollback remain valid;
+no partial item set or assignment audit is committed. Existing custody, progress,
+verification and earnings continue to reference the original stock/item UUIDs.
+The Worker reader retains historical headers and non-Monday delivery weeks, and
+calendar production summaries include stock start dates within their calendar week.
+
+The current schema reference is a schema-only export after migration 13. Apply
+this forward-only migration through the approved upgrade command after a verified
+backup; do not use destructive reset helpers on an existing manual database.
+
+## Worker qualification lifecycle
+
+Migration 11 adds a required `status` to `iomdms.worker_qualifications`, defaulting
+to `qualified`, with a database check allowing only `qualified` or `disqualified`.
+Existing UUIDs, Net Type/Worker relationships and weekly capacities are preserved.
+The migration is forward-only because dropping this status would erase lifecycle
+information. No additional tables or employee/NET sequence changes are required.
+
+Future allocation and alternative-Worker selection require both a qualified
+qualification and an active Net Type. Disqualification retains the record and its
+capacity; existing StockItems and completed production are not rewritten. The
+Supervisor editor saves the complete qualification set transactionally, validates
+current status/capacity versions, and records non-secret audits. Capacity cannot
+be reduced below an existing weekly allocation.
+
+For an authorized existing target, back up and verify its actual connection, then
+use the documented `iomdms:database --database=<target> --upgrade` process. The
+local demo additionally requires `--authorize-demo-upgrade`; never run reset
+helpers as an upgrade or target the preserved `iomdms`. The migration manifest
+also initializes guarded automated tests through that same ordered manifest.
+
+`IOMDMS_current_schema.sql` was regenerated schema-only from the authorized local
+demo after migration 13 on 20 December 2026. It contains no table data and remains
+a reference, not an alternative bootstrap. The historical versioned bootstrap remains unchanged; the readable confirmed reference matches this final schema.
 
 ## Scheduled renewal status correction
 
@@ -45,8 +120,8 @@ records were verified unchanged. The preserved `iomdms` was not accessed.
 ## Supervisor assignment lifecycle upgrade
 
 `2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle.php` follows
-all eight existing migrations. It does not edit the confirmed SQL bootstrap.
-Fresh installations import that bootstrap and apply the ten ordered migrations
+all eight existing migrations. It does not edit the historical versioned bootstrap.
+Fresh installations import the historical versioned bootstrap and apply the thirteen ordered migrations
 from `IomdmsDatabase::migrations()`. Automated initialization uses the same order
 and remains guarded to `iomdms_test`.
 
@@ -97,7 +172,9 @@ An unmigrated target must be upgraded explicitly before acceptance testing.
 ## Current schema reference
 
 `IOMDMS_current_schema.sql` is a schema-only PostgreSQL dump of the verified
-`iomdms_avishka_manual` structure after all ten ordered migrations. It includes the whole
+`iomdms_vismal_demo` structure after all thirteen ordered migrations. The earlier
+ten-migration reference came from the accepted Avishka integration; this update
+reflects the new qualification lifecycle contract. It includes the whole
 domain structure, identity changes, extensions, public migration-ledger table,
 sequences, indexes and constraints. It contains no rows, credentials, password
 hashes, migration ledger entries or live sequence values. A schema-only dump is
@@ -109,16 +186,16 @@ test runner is performing schema changes, after verifying `current_database()`
 is exactly the explicitly approved target and its migration ledger is complete:
 
 ```powershell
-pg_dump --host=127.0.0.1 --port=5432 --username=postgres --dbname=iomdms_avishka_manual --schema-only --no-owner --no-privileges --no-tablespaces --no-security-labels --restrict-key=IOMDMSCurrentSchema --file=database/sql/IOMDMS_current_schema.sql
+pg_dump --host=127.0.0.1 --port=5432 --username=<configured-role> --dbname=<explicitly-authorized-target> --schema-only --no-owner --no-privileges --no-tablespaces --no-security-labels --restrict-key=IOMDMSCurrentSchema --file=database/sql/IOMDMS_current_schema.sql
 ```
 
 Supply the configured test role and credentials securely; never commit a
 password environment file. The fixed psql restrict key makes structural
 comparison reproducible and is not an authentication secret. Verification uses
-a second schema-only dump and compares it byte-for-byte after normalizing only
+a second schema-only dump and compares it byte-for-byte after normalizing the reference-only header and
 terminal empty lines to one final LF newline, then checks the live
 required columns, validated constraints, indexes and migration ledger. Keep
-`IOMDMS_confirmed_schema.sql` immutable. The current reference remains separate.
+`IOMDMS_bootstrap_schema_v1.sql` immutable. Both final schema references describe the same structure; neither initializes the migration ledger.
 
 ## Fresh installation
 
@@ -132,6 +209,24 @@ php artisan iomdms:database --database=iomdms_tempmain_dev --no-interaction
 Use an authorized PostgreSQL role and enter credentials securely when prompted. The command prints the actual connected database name, verifies that it matches the requested target, refuses preserved database names and refuses existing application tables or sequences. It imports the SQL transaction and then invokes Laravel's migrator with the explicit ordered paths. An unexpected migration failure is reported; it never resets the target. Once SQL import has succeeded, resume with explicit `--upgrade` after resolving the reported issue.
 
 Running fresh initialization a second time fails safely. Running upgrade again after completion reports that nothing needs migrating. No default user, password, zone or business record is seeded. Provision the initial Admin through a separately approved secure process.
+
+## Explicitly authorized local demo upgrade
+
+Fresh initialization of `iomdms_vismal_demo` remains forbidden. After explicit
+developer authorization, stop its writers, verify a full backup and review the
+existing schema, records and any required backfill mappings. In the local
+environment, use:
+
+```powershell
+php artisan iomdms:database --database=iomdms_vismal_demo --upgrade --authorize-demo-upgrade --no-interaction
+```
+
+This exception requires the actual PostgreSQL database to match the target on
+`127.0.0.1:5432`. It applies only to upgrades of this demo and is scoped to the
+command process; normal migration execution still refuses the demo. It never
+permits initialization, resets, another protected database or production use.
+The original `iomdms` and guarded `iomdms_test` remain forbidden command targets.
+Do not supply invented backfill values or bypass legacy-assignment conflicts.
 
 ## Revised identity contract
 
@@ -212,7 +307,7 @@ Production shared-session storage is still deferred to SCRUM-82. The excluded st
 
 ## Historical baseline verification
 
-Avishka's original SQL-first rehearsal created 34 domain tables. The synchronized confirmed snapshot includes StockItem discrepancies and creates 35. The December 14 testing-overlay report records the earlier seven-migration local state; the ordered initialization now produces a ten-entry ledger on new integration databases.
+Avishka's original SQL-first rehearsal created 34 domain tables. The versioned bootstrap includes StockItem discrepancies and creates 35. The December 14 testing-overlay report records the earlier seven-migration local state; the ordered initialization now produces a thirteen-entry ledger on new integration databases.
 
 ## Manufacturing feature migration references
 
@@ -244,7 +339,7 @@ php artisan migrate --path=database/migrations/2026_12_04_000001_add_unique_name
 
 The status migration is forward-only because removing the column would erase lifecycle data. During the index migration, PostgreSQL briefly blocks writes to the catalog while it checks for duplicate names and builds the index. If duplicate groups exist, the migration stops and reports their normalized names and counts. Review those records with the team before rerunning. The migration preserves all records and foreign keys.
 
-For a fresh installation, import the updated confirmed SQL and follow the targeted migration paths in the [repository setup guide](../../README.md#local-postgresql-setup). The SQL already defines both changes. The targeted migrations accept that schema and record both changes in Laravel's migration ledger. Automated tests cover fresh and existing schemas in `iomdms_test`.
+For a fresh installation, use `iomdms:database` as documented above. It imports the historical bootstrap and records the ordered migration chain. Never import the final confirmed snapshot before this chain. Automated tests cover fresh and existing schemas in `iomdms_test`.
 
 ## SCRUM-29 workforce integration contract
 
@@ -271,7 +366,7 @@ Weekly Stock lets Supervisors list Stock headers and create, edit or cancel Plan
 
 `uq_stocks_worker_week_active` enforces one Planned, In Progress or Completed Stock per worker and week. Cancelled rows remain visible in history and allow a replacement. Keep `idx_stocks_worker_week` for worker/week lookups that include cancelled history.
 
-Fresh installations get the index from the confirmed SQL. Run the targeted migration to validate its definition and record it in Laravel's ledger. For an existing database, confirm the configured target and obtain approval before running this command. Apply any outstanding SCRUM-28 migrations separately using the order above.
+Fresh installations receive the final index through the historical bootstrap and ordered migrations, including migration 13. Use the initializer to establish the complete ledger. For an existing database, confirm the configured target and obtain approval before running this command. Apply any outstanding SCRUM-28 migrations separately using the order above.
 
 ```cmd
 php artisan migrate --path=database/migrations/2026_12_06_000000_add_unique_worker_week_index_to_stocks_table.php
@@ -283,7 +378,7 @@ The transactional migration locks `iomdms.stocks` against writes while checking 
 
 `iomdms.stock_item_net_no_seq` is a standalone PostgreSQL `BIGINT` sequence with a minimum of 1, increment of 1, `NO CYCLE`, and `CACHE 1`. The server issues `NET-` numbers globally with a minimum of six digits. `NET-999999` advances to `NET-1000000` when there is no intervening issuance. The sequence never resets by worker, zone, week or year. The existing `stock_items.unique_net_no` constraint remains the final authority. Preserve existing serials exactly and keep issued numbers permanent.
 
-Fresh installations receive the sequence from the confirmed SQL. After obtaining the approved schema changes, each developer should verify the database target and migration ledger, apply outstanding targeted migrations in the documented order, then run this targeted migration only after approval for that database.
+Fresh installations receive the sequence through the historical bootstrap and ordered migration chain. After obtaining the approved schema changes, each developer should verify the database target and migration ledger, apply outstanding targeted migrations in the documented order, then run this targeted migration only after approval for that database.
 
 ```cmd
 php artisan migrate --path=database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php
@@ -301,12 +396,41 @@ D3's qualification, capacity and availability writers must share the worker seri
 
 ## SCRUM-34 StockItem discrepancies
 
-The confirmed SQL now contains 35 domain tables. It adds only `iomdms.stock_item_discrepancies` and its indexes for item history and open issues. The table protects its StockItem, reporter and resolver references with restrictive foreign keys. Category, nonblank description, resolution completeness and chronology are enforced in PostgreSQL. The final decision and its evidence stay independent of manufacturing progress and finance.
+The historical seven-migration bootstrap contains 35 domain tables, including `iomdms.stock_item_discrepancies` and its indexes for item history and open issues. The table protects its StockItem, reporter and resolver references with restrictive foreign keys. Category, nonblank description, resolution completeness and chronology are enforced in PostgreSQL. The final decision and its evidence stay independent of manufacturing progress and finance.
 
-After verifying the database target and obtaining approval, upgrade an existing database by applying this targeted migration after its earlier targeted migrations. A fresh install imports the confirmed SQL first. Run the same command to recognize its existing table and record the migration. Reapplying the path preserves discrepancy history. The migration is forward-only.
+After verifying the database target and obtaining approval, upgrade an existing database by applying this targeted migration after its earlier targeted migrations. A fresh install uses the initializer and historical bootstrap first, then the complete migration manifest. Reapplying the path preserves discrepancy history. The migration is forward-only.
 
 ```cmd
 php artisan migrate --path=database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php
 ```
 
 SCRUM-35 dashboard reads require this table. Before the update, authorized office users see an unavailable dashboard state. SCRUM-34 writes also require `MANUFACTURING_VERIFICATION_ENABLED=true` and a `local` or `testing` environment. Manager monitoring remains read-only. Production continues to block the SCRUM-34 writes when the flag is enabled.
+
+## Retained historical eight-migration reference notes
+
+The following local notes describe the 19 December eight-migration snapshot, not the current thirteen-migration shared schema. The original local SQL snapshot is preserved in the verified pre-merge backup; the current reference file follows TempMain. These historical counts and regeneration provenance do not supersede the shared migration manifest above.
+
+Three separate artifacts have different purposes:
+
+| Artifact                         | Purpose                                                                                             | Execution rule                                                                                               |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `IOMDMS_confirmed_schema.sql`    | Readable final schema snapshot with inline table constraints.                                       | Read/review only; never import before the existing migrations or into a populated database.                  |
+| `IOMDMS_bootstrap_schema_v1.sql` | Original versioned SQL-first domain bootstrap, preserved unchanged.                                 | Imported only by the documented fresh initialization process into an empty authorized database.              |
+| Eight Laravel migrations         | Authoritative versioned changes, including the revised identity contract and safe legacy backfills. | Applied in the explicit manifest order by `php artisan iomdms:database`; do not rewrite existing migrations. |
+| `IOMDMS_current_schema.sql`      | Schema-only reference of the resulting fresh database, including public support structures.         | Read/review only; not an alternative bootstrap, upgrade path, seed or rollback mechanism.                    |
+
+The reference was generated on **19 December 2026** from TempMain commit `4821b5a5371a3126a34a560058cb053a8ea8e374`, using PostgreSQL and pg_dump **18.3**. A newly created and owner-verified disposable database, `iomdms_schema_ref_20261219_7660658`, was initialized through the documented command and all eight migrations. It contained zero domain records and eight migration ledger rows before export. The schema-only export contains no table rows, including no migration ledger rows, password hashes, reset-token values, credentials or runtime data. Column names such as password_hash/token are schema definitions, not secret values.
+
+| Namespace | Tables | Sequences | Constraints | Indexes |
+| --------- | -----: | --------: | ----------: | ------: |
+| `iomdms`  |     35 |         5 |         344 |      92 |
+| `public`  |      2 |         1 |           7 |       2 |
+| Total     |     37 |         6 |         351 |      94 |
+
+The two public tables are migrations and password_reset_tokens. The six sequences comprise four employee-code sequences, the domain NET sequence and the migrations identity sequence. PostgreSQL 18 catalogs include 171 NOT NULL constraints in the total; the remainder are 75 checks, 54 foreign keys, 37 primary keys and 14 unique constraints. Index counts include primary/unique backing indexes. Sequence definitions and ownership dependencies are exported, but runtime sequence positions are not.
+
+The reference was produced with `pg_dump --schema-only --no-owner --no-privileges --no-tablespaces --schema=iomdms --schema=public` against that verified fresh target. Only a reference-only header was added and ephemeral psql restrict/unrestrict markers removed; schema objects were not invented or manually redesigned. Database-role ownership and ACL statements are deliberately excluded. The PostgreSQL 18 export is a reference, not a claim of direct restore compatibility with older PostgreSQL clients. After export and validation, only this owner-verified disposable database was removed, with no forced connection termination.
+
+These are historical export notes. Current references were regenerated read-only from the explicitly authorized demo after migration 13; no snapshot was executed against that database. Verify the actual connection and complete migration ledger before export. Keep the pinned historical bootstrap and migration history unchanged; never use a final snapshot to bypass the initializer or ledger.
+
+The accompanying [permission catalogue](../../docs/architecture/permission-catalogue.md), [role matrix](../../docs/architecture/role-permission-matrix.md) and [dynamic permissions proposal](../../docs/architecture/dynamic-permissions-design.md) distinguish existing behavior from planned authorization work. No permissions or role_permissions tables exist in the snapshot or were created by that analysis.

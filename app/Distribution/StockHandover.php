@@ -190,8 +190,8 @@ final class StockHandover
             abort_unless($items->count() === count($outcomes), 404);
             $summary = $rows->selectRaw("count(*) as allocated, count(*) FILTER (WHERE status <> 'planned') as started, count(*) FILTER (WHERE status IN ('completed','verified')) as manufactured")->firstOrFail();
             if ((int) $summary->allocated !== (int) $stock->getRawOriginal('planned_quantity')
-                || ! in_array($stock->status->value, ['planned', 'in_progress', 'completed'], true)
-                || ($stock->status->value === 'planned' && (int) $summary->started !== 0)
+                || ! in_array($stock->status->value, ['planned', 'nets_assigned', 'in_progress', 'completed'], true)
+                || (in_array($stock->status->value, ['planned', 'nets_assigned'], true) && (int) $summary->started !== 0)
                 || ($stock->status->value === 'in_progress' && ((int) $summary->started === 0 || $summary->manufactured === $summary->allocated))
                 || ($stock->status->value === 'completed' && $summary->manufactured !== $summary->allocated)) {
                 $this->routes->invalid('The Stock is cancelled or the allocation is inconsistent.');

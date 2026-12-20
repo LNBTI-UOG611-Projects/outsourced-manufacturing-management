@@ -58,6 +58,6 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($Action -eq 'start') {
     if ((Test-Path public/hot) -or !(Test-Path public/build/manifest.json)) { throw 'Stop Vite dev and build the frontend first.' }
     Set-Location public
-    php -S 127.0.0.1:8020 $router
+    php -d upload_max_filesize=4M -d post_max_size=8M -S 127.0.0.1:8020 $router
     exit $LASTEXITCODE
 }

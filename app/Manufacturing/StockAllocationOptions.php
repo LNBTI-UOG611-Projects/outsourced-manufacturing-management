@@ -26,7 +26,7 @@ final class StockAllocationOptions
     public function forStock(User $supervisor, string $stockId): array
     {
         $stock = $this->context($supervisor, $stockId);
-        ['types' => $types, 'limits' => $limits, 'blocked' => $capacityBlocks] = $this->capacity($stock->outside_worker_id, $stock->week_start_date, $stock->planned_quantity);
+        ['types' => $types, 'limits' => $limits, 'blocked' => $capacityBlocks] = $this->capacity($stock->outside_worker_id, $stock->week_start_date, $stock->planned_quantity, $stock->stock_id);
         $blocked = $this->stockBlocks($stock) + $capacityBlocks;
         unset($stock->worker_eligible, $stock->week_eligible, $stock->zone_id);
 
@@ -52,9 +52,9 @@ final class StockAllocationOptions
     }
 
     /** @return array{types: list<array{net_type_id: string, type_name: string, unit_mfg_price: string, weekly_capacity: int, used: int, remaining: int}>, limits: Limits, blocked: array<string, string>} */
-    private function capacity(string $workerId, string $week, int $quantity): array
+    private function capacity(string $workerId, string $week, int $quantity, ?string $exclude = null): array
     {
-        $limits = $this->validator->limits($workerId, $week);
+        $limits = $this->validator->limits($workerId, $week, excludeStockId: $exclude);
         $types = NetType::query()->whereIn('net_type_id', array_keys($limits['capacities']))
             ->where('status', NetTypeStatus::Active->value)->orderBy('type_name')->orderBy('net_type_id')->get()
             ->map(fn (NetType $type): array => [
@@ -104,7 +104,7 @@ final class StockAllocationOptions
         $candidates = $this->workforce->eligibleWorkersInZone($stock->zone_id)
             ->where('worker.user_id', '<>', $stock->outside_worker_id)
             ->whereExists(fn ($query) => $query->selectRaw('1')->from('iomdms.worker_qualifications as skill')
-                ->whereColumn('skill.outside_worker_id', 'worker.user_id')
+                ->whereColumn('skill.outside_worker_id', 'worker.user_id')->where('skill.status', 'qualified')
                 ->whereIn('skill.net_type_id', array_keys($quantities))
                 ->groupBy('skill.outside_worker_id')->havingRaw('COUNT(*) = ?', [count($quantities)]))
             ->select('worker.user_id as worker_id', 'account.name')

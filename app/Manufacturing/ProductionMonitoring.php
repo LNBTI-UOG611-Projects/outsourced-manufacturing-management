@@ -82,7 +82,7 @@ final class ProductionMonitoring
         $zonePage = (int) ($filters['zone_page'] ?? 1);
         $total = 0;
 
-        $batches = $this->batches()->where('b.week_start_date', $week);
+        $batches = $this->batches()->whereBetween('b.week_start_date', [$week, CarbonImmutable::parse($week)->addDays(6)->toDateString()]);
         if (! $manager) {
             $batches->where('w.zone_id', $zoneId);
         }
@@ -100,7 +100,7 @@ final class ProductionMonitoring
             }
         };
         $batches->select('b.stock_id', 'b.outside_worker_id', 'b.planned_quantity', 'b.status', 'w.zone_id', 'z.zone_name', 'account.name as worker_name')
-            ->selectRaw('counts.item_count, (counts.item_count = b.planned_quantity AND CASE b.status WHEN ? THEN counts.started = 0 WHEN ? THEN counts.started > 0 AND counts.manufactured < counts.item_count ELSE counts.manufactured = counts.item_count END) AS batch_consistent', ['planned', 'in_progress'])
+            ->selectRaw('counts.item_count, (counts.item_count = b.planned_quantity AND CASE WHEN b.status IN (?, ?) THEN counts.started = 0 WHEN b.status = ? THEN counts.started > 0 AND counts.manufactured < counts.item_count ELSE counts.manufactured = counts.item_count END) AS batch_consistent', ['planned', 'nets_assigned', 'in_progress'])
             ->joinLateral(DB::table('iomdms.stock_items as i')->whereColumn('i.stock_id', 'b.stock_id')->selectRaw(
                 "count(*) AS item_count, count(*) FILTER (WHERE status <> 'planned') AS started, count(*) FILTER (WHERE status IN ('completed', 'verified')) AS manufactured"
             ), 'counts')
@@ -110,7 +110,7 @@ final class ProductionMonitoring
                 }
             }, 'b.stock_id', 'stock_id');
 
-        $items = $this->items()->where('b.week_start_date', $week);
+        $items = $this->items()->whereBetween('b.week_start_date', [$week, CarbonImmutable::parse($week)->addDays(6)->toDateString()]);
         if (! $manager) {
             $items->where('w.zone_id', $zoneId);
         }

@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 /**
  * @property string $outside_worker_id
  * @property CarbonImmutable $week_start_date
+ * @property string|null $net_type_id
  * @property StockStatus $status
  */
 #[Fillable(['outside_worker_id', 'week_start_date', 'planned_quantity'])]

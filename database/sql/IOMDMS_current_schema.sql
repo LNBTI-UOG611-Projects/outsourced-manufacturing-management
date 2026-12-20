@@ -1,3 +1,5 @@
+-- Reference-only PostgreSQL snapshot after all 13 versioned migrations.
+-- Do not import before running migrations; use the documented versioned initializer.
 --
 -- PostgreSQL database dump
 --
@@ -552,8 +554,9 @@ CREATE TABLE iomdms.stocks (
     week_start_date date NOT NULL,
     planned_quantity integer NOT NULL,
     status character varying(40) NOT NULL,
+    net_type_id uuid,
     CONSTRAINT ck_stocks_1 CHECK ((planned_quantity > 0)),
-    CONSTRAINT ck_stocks_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'cancelled'::character varying])::text[])))
+    CONSTRAINT ck_stocks_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'nets_assigned'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'cancelled'::character varying])::text[])))
 );
 
 
@@ -679,7 +682,9 @@ CREATE TABLE iomdms.worker_qualifications (
     outside_worker_id uuid NOT NULL,
     net_type_id uuid NOT NULL,
     weekly_capacity integer NOT NULL,
-    CONSTRAINT ck_worker_qualifications_capacity CHECK ((weekly_capacity >= 0))
+    status character varying(20) DEFAULT 'qualified'::character varying NOT NULL,
+    CONSTRAINT ck_worker_qualifications_capacity CHECK ((weekly_capacity >= 0)),
+    CONSTRAINT ck_worker_qualifications_status CHECK (((status)::text = ANY ((ARRAY['qualified'::character varying, 'disqualified'::character varying])::text[])))
 );
 
 
@@ -1407,6 +1412,13 @@ CREATE INDEX idx_stock_items_verifier ON iomdms.stock_items USING btree (verifie
 
 
 --
+-- Name: idx_stocks_net_type; Type: INDEX; Schema: iomdms; Owner: -
+--
+
+CREATE INDEX idx_stocks_net_type ON iomdms.stocks USING btree (net_type_id);
+
+
+--
 -- Name: idx_stocks_worker_week; Type: INDEX; Schema: iomdms; Owner: -
 --
 
@@ -1855,6 +1867,14 @@ ALTER TABLE ONLY iomdms.stock_items
 
 ALTER TABLE ONLY iomdms.stocks
     ADD CONSTRAINT fk_stocks_1 FOREIGN KEY (outside_worker_id) REFERENCES iomdms.outside_workers(user_id) ON DELETE RESTRICT;
+
+
+--
+-- Name: stocks fk_stocks_planned_net_type; Type: FK CONSTRAINT; Schema: iomdms; Owner: -
+--
+
+ALTER TABLE ONLY iomdms.stocks
+    ADD CONSTRAINT fk_stocks_planned_net_type FOREIGN KEY (net_type_id) REFERENCES iomdms.net_types(net_type_id) ON DELETE RESTRICT;
 
 
 --

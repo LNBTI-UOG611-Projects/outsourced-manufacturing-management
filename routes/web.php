@@ -16,6 +16,9 @@ use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Controllers\StaffOnboardingController;
+use App\Http\Controllers\Supervisor\QualificationsCapacityController;
+use App\Http\Controllers\Supervisor\StockAssignmentController;
+use App\Http\Controllers\Supervisor\ZoneStaffController;
 use App\Http\Controllers\VehicleRegistryController;
 use App\Http\Middleware\AllowDistributionSpike;
 use App\Http\Middleware\EnableManufacturingVerification;
@@ -93,6 +96,18 @@ Route::middleware('auth')->group(function () {
         Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
     });
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor')->name('supervisor.')->group(function () {
+        Route::get('zone-staff', [ZoneStaffController::class, 'index'])->name('zone-staff.index');
+        Route::get('stock-assignment', [StockAssignmentController::class, 'index'])->name('stock-assignment.index');
+        Route::post('stock-assignment', [StockAssignmentController::class, 'store'])->name('stock-assignment.store');
+        Route::patch('stock-assignment/{stockId}', [StockAssignmentController::class, 'update'])->whereUuid('stockId')->name('stock-assignment.update');
+        Route::post('stock-assignment/{stockId}/cancel', [StockAssignmentController::class, 'cancel'])->whereUuid('stockId')->name('stock-assignment.cancel');
+        Route::post('stock-assignment/{stockId}/assign', [StockAssignmentController::class, 'assign'])->whereUuid('stockId')->name('stock-assignment.assign');
+        Route::get('stock-assignment/{stockId}/nets', [StockAssignmentController::class, 'nets'])->whereUuid('stockId')->name('stock-assignment.nets');
+        Route::get('zone-staff/{account}', [ZoneStaffController::class, 'show'])->whereUuid('account')->name('zone-staff.show');
+        Route::get('zone-staff/{account}/photo', [ZoneStaffController::class, 'photo'])->whereUuid('account')->name('zone-staff.photo');
+        Route::get('qualifications-capacity', [QualificationsCapacityController::class, 'index'])->name('qualifications-capacity.index');
+        Route::post('qualifications-capacity/{worker}/qualifications', [QualificationsCapacityController::class, 'store'])->whereUuid('worker')->name('qualifications-capacity.store');
+        Route::patch('qualifications-capacity/{worker}/qualifications', [QualificationsCapacityController::class, 'update'])->whereUuid('worker')->name('qualifications-capacity.update');
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
         Route::get('stock-history', [ManufacturingProductionController::class, 'history'])->name('stock-history.index');
         Route::post('stock-dispatch/{assignmentId}', [StockHandoverController::class, 'dispatch'])->whereUuid('assignmentId')

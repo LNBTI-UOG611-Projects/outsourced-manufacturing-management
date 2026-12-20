@@ -11,16 +11,21 @@ use Throwable;
 
 class IomdmsDatabaseCommand extends Command
 {
-    protected $signature = 'iomdms:database {--database= : Exact target PostgreSQL database name} {--upgrade : Apply versioned migrations to an existing SQL-first database} {--backfill= : Reviewed legacy identity backfill JSON file}';
+    protected $signature = 'iomdms:database {--database= : Exact target PostgreSQL database name} {--upgrade : Apply versioned migrations to an existing SQL-first database} {--authorize-demo-upgrade : Explicitly authorize an existing local iomdms_vismal_demo upgrade only} {--backfill= : Reviewed legacy identity backfill JSON file}';
 
     protected $description = 'Initialize or upgrade an explicitly named isolated integration database without resetting data';
 
     public function handle(): int
     {
         $original = DB::getDefaultConnection();
+        $originalDemoAuthorization = config('iomdms.authorized_demo_upgrade');
         try {
             $target = (string) $this->option('database');
-            IomdmsDatabase::assertTarget($target);
+            $authorizeDemo = (bool) $this->option('authorize-demo-upgrade');
+            if ($authorizeDemo && ! $this->option('upgrade')) {
+                throw new RuntimeException('Demo authorization requires --upgrade; initialization remains forbidden.');
+            }
+            IomdmsDatabase::assertUpgradeTarget($target, $authorizeDemo);
             $settings = config('database.connections.pgsql');
             if (! is_array($settings)) {
                 throw new RuntimeException('A PostgreSQL connection must be configured.');
@@ -30,6 +35,10 @@ class IomdmsDatabaseCommand extends Command
             $connection = DB::connection();
             if ($connection->getDriverName() !== 'pgsql' || $connection->scalar('SELECT current_database()') !== $target) {
                 throw new RuntimeException('The connected database does not match the requested target.');
+            }
+            config(['iomdms.authorized_demo_upgrade' => $authorizeDemo]);
+            if ($authorizeDemo) {
+                IomdmsDatabase::assertIdentityMigrationTarget($connection);
             }
             $this->info('Connected database: '.$target);
             $path = $this->option('backfill');
@@ -59,6 +68,7 @@ class IomdmsDatabaseCommand extends Command
             DB::setDefaultConnection($original);
             DB::purge('iomdms_install');
             config(['iomdms.identity_backfill' => null]);
+            config(['iomdms.authorized_demo_upgrade' => $originalDemoAuthorization]);
         }
     }
 }

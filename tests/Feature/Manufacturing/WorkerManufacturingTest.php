@@ -1,7 +1,9 @@
 <?php
 
+use App\Models\NetType;
 use App\Models\Stock;
 use App\Models\User;
+use App\StockStatus;
 use App\UserRole;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +30,24 @@ function workerItem(string $id): object
 
 describe('SCRUM-32 assignments', function () {
     beforeEach(fn () => DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ'));
+
+    test('assigned typed stock remains visible on non Monday delivery weeks', function () {
+        $this->withoutVite();
+        $worker = completedStaffTestUser('outside_worker');
+        $zone = DB::table('iomdms.outside_workers')->where('user_id', $worker->getKey())->value('zone_id');
+        DB::table('iomdms.zones')->where('zone_id', $zone)->update(['delivery_day' => 2]);
+        $net = NetType::query()->create(['type_name' => 'Delivery Week Type', 'unit_mfg_price' => '10.00']);
+        $serial = 0;
+        foreach ([5] as $quantity) {
+            $stock = new Stock;
+            $stock->forceFill(['outside_worker_id' => $worker->getKey(), 'net_type_id' => $net->getKey(), 'week_start_date' => '2026-12-08', 'planned_quantity' => $quantity, 'status' => StockStatus::NetsAssigned])->saveOrFail();
+            for ($i = 0; $i < $quantity; $i++) {
+                DB::table('iomdms.stock_items')->insert(['stock_id' => $stock->getKey(), 'net_type_id' => $net->getKey(), 'unique_net_no' => 'DELIVERY-TEST-'.(++$serial), 'applied_unit_price' => '10.00']);
+            }
+        }
+        $this->actingAs($worker);
+        $this->get(route('worker.weekly-stock.index', ['week' => '2026-12-08']))->assertOk()->assertInertia(fn (Assert $p) => $p->where('assigned', 5)->where('items.total', 5));
+    });
 
     test('lists owned items by Colombo week, shows historical types and omits empty and cancelled headers', function () {
         $fixture = workerManufacturingFixture();

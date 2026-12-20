@@ -41,7 +41,18 @@ class AccountController extends Controller
             $filters['zone_id'] = '';
         }
 
-        $query = AccountDirectory::query();
+        $today = AssignmentPeriod::today();
+        $currentSupervisorZone = AssignmentPeriod::scope(
+            DB::table('iomdms.supervisor_zone_assignments as current_assignment'),
+            $today,
+            $today,
+            'current_assignment',
+        )->join('iomdms.zones as assigned_zone', 'assigned_zone.zone_id', '=', 'current_assignment.zone_id')
+            ->whereColumn('current_assignment.supervisor_id', 'system_users.user_id')
+            ->where('current_assignment.status', 'active')
+            ->select('assigned_zone.zone_name')
+            ->limit(1);
+        $query = AccountDirectory::query()->selectSub($currentSupervisorZone, 'supervisor_zone_name');
         if (filled($filters['search'] ?? null)) {
             $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search']));
             $query->where(fn ($accounts) => $accounts

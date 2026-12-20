@@ -21,6 +21,9 @@ class IomdmsDatabase
             'database/migrations/2026_12_19_050618_upgrade_identity_to_shared_foundation.php',
             'database/migrations/2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle.php',
             'database/migrations/2026_12_20_070000_restore_scheduled_supervisor_renewals.php',
+            'database/migrations/2026_12_20_080000_add_status_to_worker_qualifications_table.php',
+            'database/migrations/2026_12_20_090000_add_planned_net_type_to_stocks_table.php',
+            'database/migrations/2026_12_20_105451_enforce_stock_assignment_lifecycle.php',
         ];
     }
 
@@ -43,10 +46,42 @@ class IomdmsDatabase
             || (int) $connection->scalar("SELECT count(*) FROM information_schema.sequences WHERE sequence_schema NOT IN ('pg_catalog', 'information_schema')") !== 0) {
             throw new RuntimeException('Initialization requires an empty database. Use the explicit upgrade mode for an existing SQL-first database.');
         }
-        $schema = file_get_contents(database_path('sql/IOMDMS_confirmed_schema.sql'));
+        $schema = file_get_contents(database_path('sql/IOMDMS_bootstrap_schema_v1.sql'));
         if ($schema === false) {
-            throw new RuntimeException('The versioned confirmed domain schema is missing.');
+            throw new RuntimeException('The versioned historical bootstrap schema is missing.');
         }
         $connection->getPdo()->exec($schema);
+    }
+
+    public static function assertUpgradeTarget(string $database, bool $authorizeDemo = false): void
+    {
+        if (! $authorizeDemo) {
+            self::assertTarget($database);
+
+            return;
+        }
+        if ($database !== 'iomdms_vismal_demo' || ! app()->runningInConsole() || ! app()->environment('local')) {
+            throw new RuntimeException('Demo authorization requires a local console upgrade of iomdms_vismal_demo only.');
+        }
+    }
+
+    public static function assertIdentityMigrationTarget(Connection $connection): void
+    {
+        if ($connection->getDriverName() !== 'pgsql') {
+            throw new RuntimeException('Identity migration requires PostgreSQL.');
+        }
+        $database = $connection->scalar('SELECT current_database()');
+        if ($database === 'iomdms') {
+            throw new RuntimeException('Identity migration cannot alter the preserved development database.');
+        }
+        if ($database === 'iomdms_vismal_demo') {
+            self::assertUpgradeTarget($database, config('iomdms.authorized_demo_upgrade') === true);
+            if ($connection->getDatabaseName() !== $database
+                || $connection->getConfig('host') !== '127.0.0.1'
+                || (string) $connection->getConfig('port') !== '5432'
+                || $connection->scalar('SELECT host(inet_server_addr())') !== '127.0.0.1') {
+                throw new RuntimeException('Authorized demo upgrade requires the verified loopback PostgreSQL connection.');
+            }
+        }
     }
 }

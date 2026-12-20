@@ -11,6 +11,7 @@ use App\StockStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -30,7 +31,7 @@ final class GenerateStockItems
      * @param  array<array-key, mixed>  $lines  Submitted line values to validate.
      * @param  array<array-key, mixed>  $expectedRates  Displayed decimal rates keyed by Net Type UUID.
      */
-    public function generate(User $supervisor, string $stockId, array $expected, array $lines, array $expectedRates): void
+    public function generate(User $supervisor, string $stockId, array $expected, array $lines, array $expectedRates, ?Request $request = null): void
     {
         abort_unless($this->workforce->activeAllocationSupervisor($supervisor->user_id), 403);
 
@@ -50,7 +51,7 @@ final class GenerateStockItems
         $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
 
         try {
-            DB::transaction(function (Connection $connection) use ($supervisor, $stockId, $expected, $quantities, $rates, $total, $today): void {
+            DB::transaction(function (Connection $connection) use ($supervisor, $stockId, $expected, $quantities, $rates, $total, $today, $request): void {
                 if ($connection->transactionLevel() === 1) {
                     $connection->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                 } elseif ($connection->scalar('SHOW transaction_isolation') !== 'read committed') {
@@ -67,13 +68,19 @@ final class GenerateStockItems
                     $plannedQuantity !== $expected['planned_quantity']) {
                     throw ValidationException::withMessages(['stale_stock' => 'The weekly Stock changed. Reload it before allocating items.']);
                 }
+                if ($stock->status === StockStatus::NetsAssigned && $stock->items()->exists()) {
+                    throw ValidationException::withMessages(['already_allocated' => 'This Stock already contains items. Initial allocation requires no existing items.']);
+                }
                 if ($stock->status !== StockStatus::Planned) {
                     throw ValidationException::withMessages(['stock' => 'Only Planned Stocks with no existing items can receive an initial allocation.']);
                 }
                 if (! $this->workforce->lockAllocationWorkerEligibility($stock->outside_worker_id)) {
                     throw ValidationException::withMessages(['stock' => 'The outside worker is no longer eligible for allocation.']);
                 }
-                if (! $this->workforce->canAllocateWeek($supervisor->user_id, $zoneId, $today, $week)) {
+                if ($stock->net_type_id !== null) {
+                    abort_unless($request !== null && $request->user()?->getAuthIdentifier() === $supervisor->getKey(), 403);
+                    app(DeliveryStockPlanning::class)->checkAssignment($request, $stock, $zoneId, $quantities);
+                } elseif (! $this->workforce->canAllocateWeek($supervisor->user_id, $zoneId, $today, $week)) {
                     throw ValidationException::withMessages(['stock' => 'Allocation requires a current or future production week covered by your zone assignment without conflicts.']);
                 }
                 if ($stock->items()->exists()) {
@@ -120,6 +127,8 @@ final class GenerateStockItems
                 }
 
                 DB::table('iomdms.stock_items')->insert($rows);
+                $stock->status = StockStatus::NetsAssigned;
+                $stock->saveOrFail();
             }, 3);
         } catch (UniqueConstraintViolationException $exception) {
             if ($exception->index !== 'stock_items_unique_net_no_key') {

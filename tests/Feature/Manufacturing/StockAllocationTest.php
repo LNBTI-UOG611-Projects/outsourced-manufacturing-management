@@ -87,7 +87,7 @@ test('single and multiple qualified types allocate atomically at the exact limit
     $this->actingAs($fixture['supervisor'])->postJson($url, allocationBody($fixture, $lines))
         ->assertCreated()->assertExactJson(['status' => 'allocated', 'itemsUrl' => $itemsUrl]);
     $items = $stock->items()->orderBy('unique_net_no')->get();
-    expect($items)->toHaveCount(4)->and($stock->refresh()->status)->toBe(StockStatus::Planned);
+    expect($items)->toHaveCount(4)->and($stock->refresh()->status)->toBe(StockStatus::NetsAssigned);
     $first = (int) substr($items[0]->unique_net_no, 4);
     foreach ($items as $index => $item) {
         expect($item->unique_net_no)->toBe('NET-'.str_pad((string) ($first + $index), 6, '0', STR_PAD_LEFT))

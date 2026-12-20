@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Manufacturing;
 
+use App\Accounts\SupervisorStaffAccess;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\Http\Requests\Manufacturing\AllocateWeeklyStockRequest;
@@ -42,13 +43,20 @@ class WeeklyStockController extends Controller
         return Inertia::render('supervisor/weekly-stock/index', $this->readSnapshot(fn () => $this->listing($request)));
     }
 
-    public function items(Request $request, string $stockId): Response
+    public function items(Request $request, string $stockId): Response|RedirectResponse
     {
+        if ($this->isDeliveryPlan($request, $stockId)) {
+            return to_route('supervisor.stock-assignment.index');
+        }
+
         return Inertia::render('supervisor/weekly-stock/items', $this->readSnapshot(fn () => $this->itemDetails($request, $stockId)));
     }
 
-    public function allocationOptions(Request $request, string $stockId): JsonResponse|Response
+    public function allocationOptions(Request $request, string $stockId): JsonResponse|Response|RedirectResponse
     {
+        if ($this->isDeliveryPlan($request, $stockId)) {
+            return to_route('supervisor.stock-assignment.index');
+        }
         $supervisor = $this->supervisor($request);
         [$return, $back] = $this->returnContext($request);
 
@@ -77,6 +85,17 @@ class WeeklyStockController extends Controller
         )));
     }
 
+    private function isDeliveryPlan(Request $request, string $stockId): bool
+    {
+        $stock = Stock::query()->whereKey($stockId)->whereNotNull('net_type_id')->first();
+        if ($stock === null) {
+            return false;
+        }
+        app(SupervisorStaffAccess::class)->target($request, User::query()->findOrFail($stock->outside_worker_id));
+
+        return true;
+    }
+
     public function allocate(AllocateWeeklyStockRequest $request, string $stockId, GenerateStockItems $writer): JsonResponse
     {
         [$return] = $this->returnContext($request);
@@ -85,7 +104,7 @@ class WeeklyStockController extends Controller
         $itemsUrl = route('supervisor.weekly-stock.items', ['stockId' => $stockId, ...$return]);
 
         try {
-            $writer->generate($supervisor, $stockId, $data['expected'], $data['lines'], $data['expected_rates']);
+            $writer->generate($supervisor, $stockId, $data['expected'], $data['lines'], $data['expected_rates'], $request);
         } catch (ValidationException $exception) {
             $errors = $exception->errors();
             if (isset($errors['already_allocated'])) {
@@ -376,6 +395,9 @@ class WeeklyStockController extends Controller
 
     private function ensureManageable(Stock $stock, ?string $zoneId): void
     {
+        if ($stock->net_type_id !== null) {
+            throw ValidationException::withMessages(['batch' => 'Manage this plan through Stock Assignment.']);
+        }
         abort_unless($zoneId !== null && $this->workforce->lockWorkerZone($stock->outside_worker_id) === $zoneId, 404);
 
         if ($stock->status !== StockStatus::Planned ||

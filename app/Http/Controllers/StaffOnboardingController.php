@@ -58,6 +58,9 @@ class StaffOnboardingController extends Controller
         $request->validate([
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096', 'dimensions:max_width=4096,max_height=4096'],
             'user_id' => ['missing'],
+        ], [
+            'photo.max' => 'Choose a profile photo of 4 MB or smaller.',
+            'photo.uploaded' => 'The image could not be uploaded. Try a smaller image (up to 4 MB).',
         ]);
         $file = $request->file('photo');
         abort_unless($file instanceof UploadedFile, 422);
