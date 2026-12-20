@@ -27,7 +27,7 @@ function stockItemFixture(int $quantity = 3): array
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zone, 'address' => 'Synthetic fixture']);
     $assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
         'manager_id' => $manager->user_id, 'supervisor_id' => $supervisor->user_id,
-        'zone_id' => $zone, 'effective_from' => '2026-11-30', 'status' => 'active',
+        'zone_id' => $zone, 'effective_from' => '2026-11-30', 'effective_to' => '2099-12-31', 'status' => 'active',
     ], 'assignment_id');
     $stock = new Stock(['outside_worker_id' => $worker->user_id, 'week_start_date' => '2026-12-07', 'planned_quantity' => $quantity]);
     $stock->status = StockStatus::Planned;

@@ -7,6 +7,8 @@ use App\Http\Controllers\Distribution\StockHandoverController;
 use App\Http\Controllers\DistributionSpikeController;
 use App\Http\Controllers\DriverRouteWorkspaceController;
 use App\Http\Controllers\JourneyAssignmentController;
+use App\Http\Controllers\Manager\StaffAccountController;
+use App\Http\Controllers\Manager\ZoneController;
 use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
@@ -66,6 +68,17 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::middleware('role:'.UserRole::Manager->value)->prefix('manager')->name('manager.')->group(function () {
+        Route::get('zones', [ZoneController::class, 'index'])->name('zones.index');
+        Route::post('zones', [ZoneController::class, 'store'])->name('zones.store');
+        Route::get('zones/{zoneId}', [ZoneController::class, 'show'])->whereUuid('zoneId')->name('zones.show');
+        Route::put('zones/{zoneId}', [ZoneController::class, 'update'])->whereUuid('zoneId')->name('zones.update');
+        Route::post('zones/{zoneId}/assignments', [ZoneController::class, 'assign'])->whereUuid('zoneId')->name('zones.assign');
+        Route::post('zones/{zoneId}/assignments/{assignmentId}/renew', [ZoneController::class, 'renew'])->whereUuid(['zoneId', 'assignmentId'])->name('zones.renew');
+        Route::post('zones/{zoneId}/assignments/{assignmentId}/cancel', [ZoneController::class, 'cancel'])->whereUuid(['zoneId', 'assignmentId'])->name('zones.cancel');
+        Route::get('staff-accounts', [StaffAccountController::class, 'index'])->name('staff-accounts.index');
+        Route::get('staff-accounts/{account}/photo', [StaffAccountController::class, 'photo'])->whereUuid('account')->name('staff-accounts.photo');
+        Route::get('staff-accounts/{account}/responsibilities', [StaffAccountController::class, 'responsibilities'])->whereUuid('account')->name('staff-accounts.responsibilities');
+        Route::put('staff-accounts/{account}/status', [StaffAccountController::class, 'updateStatus'])->whereUuid('account')->name('staff-accounts.status');
         Route::get('dashboard', [ManufacturingProductionController::class, 'dashboard'])->name('dashboard');
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
         Route::get('stock-history', [ManufacturingProductionController::class, 'history'])->name('stock-history.index');

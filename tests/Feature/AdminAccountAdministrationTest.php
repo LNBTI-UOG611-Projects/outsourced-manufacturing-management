@@ -28,6 +28,7 @@ test('account zone filters use the selected driver or worker profile', function 
 })->with([['delivery_staff', 'delivery_staff'], ['outside_worker', 'outside_workers']]);
 
 test('supervisor account zone filtering includes only currently active assignments without duplicate cards', function () {
+    legacyAssignmentConflicts();
     $admin = User::factory()->create(['role' => 'admin']);
     $manager = completedStaffTestUser('manager');
     $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Filter zone', 'delivery_day' => 1], 'zone_id');
@@ -43,7 +44,7 @@ test('supervisor account zone filtering includes only currently active assignmen
         DB::table('iomdms.supervisor_zone_assignments')->insert([
             'manager_id' => $manager->getKey(), 'supervisor_id' => $supervisor->getKey(),
             'zone_id' => $zone, 'status' => $status, 'effective_from' => $from->toDateString(),
-            'effective_to' => $to?->toDateString(),
+            'effective_to' => $to?->toDateString() ?? '2099-12-31', ...($status === 'cancelled' ? assignmentTestCancellation($manager->getKey(), $from->toDateString()) : []),
         ]);
     }
 

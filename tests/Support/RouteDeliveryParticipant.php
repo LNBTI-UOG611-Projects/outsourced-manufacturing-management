@@ -59,7 +59,7 @@ try {
             DB::table('iomdms.zones')->where('zone_id', $zone)->lockForUpdate()->firstOrFail();
 
             return DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $assignment)
-                ->update(['status' => 'cancelled']) === 1;
+                ->update(['status' => 'cancelled', 'cancelled_by' => DB::raw('manager_id'), 'cancelled_at' => DB::raw("effective_from::timestamp AT TIME ZONE 'Asia/Colombo'"), 'cancellation_reason' => 'Synthetic concurrent assignment cancellation.']) === 1;
         })],
     };
     $result = $data['operation'] === 'read_history' ? $call : ['saved' => $call['saved']];

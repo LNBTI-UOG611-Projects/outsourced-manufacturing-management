@@ -48,7 +48,7 @@ beforeEach(function () {
     $this->actor = journeyStaff('supervisor', 'supervisors');
     $this->manager = journeyStaff('manager', 'managers');
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
-        'supervisor_id' => $this->actor->getKey(), 'manager_id' => $this->manager->getKey(), 'zone_id' => $this->zone, 'status' => 'active', 'effective_from' => $this->date,
+        'supervisor_id' => $this->actor->getKey(), 'manager_id' => $this->manager->getKey(), 'zone_id' => $this->zone, 'status' => 'active', 'effective_from' => $this->date, 'effective_to' => '2099-12-31',
     ], 'assignment_id');
     $this->worker = journeyStaff('outside_worker', 'outside_workers', ['zone_id' => $this->zone, 'address' => 'Synthetic address', 'latitude' => 0, 'longitude' => 0]);
     $this->driver = journeyStaff('delivery_staff', 'delivery_staff');
@@ -92,7 +92,7 @@ test('workspace, selection and mutations respect roles and zone assignments', fu
         ['effective_from' => now()->subDays(2)->toDateString(), 'effective_to' => now()->subDay()->toDateString()],
         ['status' => 'cancelled'],
     ] as $change) {
-        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update($change);
+        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(($change['status'] ?? '') === 'cancelled' ? assignmentTestCancellation() : $change);
         $this->postJson($this->url, $this->payload)->assertNotFound();
     }
     $this->assertDatabaseCount('iomdms.audit_logs', 0);

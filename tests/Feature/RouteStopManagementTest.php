@@ -42,7 +42,7 @@ beforeEach(function () {
     $this->manager = stopsFixtureUser('manager', 'managers');
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
         'supervisor_id' => $this->supervisor->getKey(), 'manager_id' => $this->manager->getKey(), 'zone_id' => $this->zone,
-        'status' => 'active', 'effective_from' => now()->toDateString(),
+        'status' => 'active', 'effective_from' => now()->toDateString(), 'effective_to' => '2099-12-31',
     ], 'assignment_id');
     $this->route = stopsFixtureRoute($this->zone);
     $this->url = route('supervisor.routes.stops', $this->route);
@@ -72,11 +72,11 @@ test('route detail and writes enforce role and current zone scopes', function ()
     $this->putJson($otherUrl, $payload)->assertNotFound();
     $this->getJson(route('supervisor.routes.stops', 'bad'))->assertNotFound();
     foreach ([
-        ['status' => 'active', 'effective_from' => now()->addDay()->toDateString(), 'effective_to' => null],
+        ['status' => 'active', 'effective_from' => now()->addDay()->toDateString(), 'effective_to' => '2099-12-31'],
         ['status' => 'active', 'effective_from' => now()->subDays(2)->toDateString(), 'effective_to' => now()->subDay()->toDateString()],
         ['status' => 'cancelled'],
     ] as $change) {
-        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update($change);
+        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(($change['status'] ?? '') === 'cancelled' ? assignmentTestCancellation() : $change);
         $this->getJson($this->url)->assertNotFound();
         $this->putJson($this->url, $payload)->assertNotFound();
     }

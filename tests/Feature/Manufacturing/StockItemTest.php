@@ -242,6 +242,7 @@ describe('StockItem details', function () {
     });
 
     test('item detail fails closed for out-of-zone, missing or conflicting assignments', function () {
+        legacyAssignmentConflicts();
         $fixture = $this->fixture;
         $other = stockItemFixture();
         $url = route('supervisor.weekly-stock.items', $fixture['stock']);
@@ -249,10 +250,10 @@ describe('StockItem details', function () {
         $this->actingAs($fixture['supervisor']);
         DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(['status' => 'ended']);
         $this->get($url)->assertNotFound();
-        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(['status' => 'active']);
+        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(assignmentTestReactivation());
         $conflict = [
             'manager_id' => $other['manager']->user_id, 'supervisor_id' => $other['supervisor']->user_id,
-            'zone_id' => $fixture['zone'], 'effective_from' => '2026-11-30', 'status' => 'active',
+            'zone_id' => $fixture['zone'], 'effective_from' => '2026-11-30', 'effective_to' => '2099-12-31', 'status' => 'active',
         ];
         $id = DB::table('iomdms.supervisor_zone_assignments')->insertGetId($conflict, 'assignment_id');
         $this->get($url)->assertNotFound();

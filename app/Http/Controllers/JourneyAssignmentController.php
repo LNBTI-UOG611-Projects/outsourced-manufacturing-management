@@ -8,6 +8,7 @@ use App\Distribution\DriverAvailabilityLookup;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
+use App\Zones\AssignmentPeriod;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -222,10 +223,9 @@ class JourneyAssignmentController extends Controller
 
     private function assignments(User $actor): Builder
     {
-        $today = now()->toDateString();
+        $today = AssignmentPeriod::today();
 
-        return DB::table('iomdms.supervisor_zone_assignments')->where('supervisor_id', $actor->getKey())->where('status', 'active')
-            ->where('effective_from', '<=', $today)->where(fn (Builder $q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $today));
+        return AssignmentPeriod::query($today, $today)->where('supervisor_id', $actor->getKey());
     }
 
     private function zones(User $actor): Builder

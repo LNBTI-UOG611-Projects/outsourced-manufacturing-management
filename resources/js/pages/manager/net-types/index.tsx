@@ -1,6 +1,7 @@
-import { Form, Head, Link, router } from '@inertiajs/react';
-import { Check, ChevronDown, Plus, Search } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { Form, Head, Link, router, useForm } from '@inertiajs/react';
+import { Expand, Package, Pencil, Plus, Search } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import SearchOptions from '@/components/accounts/search-options';
 import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { formatValue, rateInMinorUnits } from '@/lib/weekly-stock-allocation';
 import { index, store, update } from '@/routes/manager/net-types';
+import { update as updateStatus } from '@/routes/manager/net-types/status';
 import { netTypeStatuses, type NetTypeStatus } from './net-type-statuses';
 import RateHistoryDialog from './rate-history-dialog';
 
@@ -39,24 +41,53 @@ type Props = {
     };
 };
 
-const netTypeStatusValues = Object.keys(netTypeStatuses) as NetTypeStatus[];
-
 const editorFieldClass =
     'h-12 rounded-lg border-ash-300 bg-white px-4 text-base text-soft-black shadow-none hover:border-ash-400 focus-visible:border-brand-blue focus-visible:ring-2 focus-visible:ring-brand-blue/15 aria-invalid:border-brand-red aria-invalid:ring-brand-red/20 md:text-base dark:aria-invalid:ring-brand-red/20';
 
 export default function NetTypes({ search, status, netTypes }: Props) {
     const [editor, setEditor] = useState<NetType | 'create' | null>(null);
-    const [draftStatus, setDraftStatus] = useState<NetTypeStatus>('active');
     const [draftRate, setDraftRate] = useState('');
     const [history, setHistory] = useState<NetType | null>(null);
-    const [statusOpen, setStatusOpen] = useState(false);
-    const statusTrigger = useRef<HTMLButtonElement>(null);
+    const [statusChange, setStatusChange] = useState<{
+        netType: NetType;
+        target: NetTypeStatus;
+    } | null>(null);
+    const [confirmedStatusChange, setConfirmedStatusChange] = useState(false);
+    const statusForm = useForm<{ status: NetTypeStatus }>({
+        status: 'inactive',
+    });
+    const [searchDraft, setSearchDraft] = useState(search);
+    const [filterStatus, setFilterStatus] = useState<string>(status ?? '');
+    const [filterLoading, setFilterLoading] = useState(false);
     const opener = useRef<HTMLButtonElement>(null);
     const addButton = useRef<HTMLButtonElement>(null);
 
-    function closeStatusOptions() {
-        setStatusOpen(false);
-        statusTrigger.current?.focus();
+    useEffect(() => {
+        setSearchDraft(search);
+        setFilterStatus(status ?? '');
+    }, [search, status]);
+
+    function editNetType(netType: NetType, button: HTMLButtonElement) {
+        opener.current = button;
+        setDraftRate(netType.unit_mfg_price);
+        setEditor(netType);
+    }
+
+    function requestStatusChange(netType: NetType, target: NetTypeStatus) {
+        statusForm.clearErrors();
+        statusForm.setData('status', target);
+        setConfirmedStatusChange(false);
+        setStatusChange({ netType, target });
+    }
+
+    function saveStatusChange(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (!statusChange || !confirmedStatusChange || statusForm.processing)
+            return;
+        statusForm.patch(updateStatus.url(statusChange.netType.net_type_id), {
+            preserveScroll: true,
+            onSuccess: () => setStatusChange(null),
+        });
     }
 
     function searchNetTypes(event: FormEvent<HTMLFormElement>) {
@@ -66,14 +97,18 @@ export default function NetTypes({ search, status, netTypes }: Props) {
         const entry = data.get('search');
         const value = typeof entry === 'string' ? entry.trim() : '';
         const filter = data.get('status');
-        router.get(index.url(), {
-            ...(value && { search: value }),
-            ...(typeof filter === 'string' && filter && { status: filter }),
-        });
+        setFilterLoading(true);
+        router.get(
+            index.url(),
+            {
+                ...(value && { search: value }),
+                ...(typeof filter === 'string' && filter && { status: filter }),
+            },
+            { onFinish: () => setFilterLoading(false) },
+        );
     }
 
     const selected = editor === 'create' ? null : editor;
-    const statusChanged = selected !== null && draftStatus !== selected.status;
     const [whole, fraction = ''] = draftRate.trim().split('.');
     const priceChanged =
         selected !== null &&
@@ -82,13 +117,19 @@ export default function NetTypes({ search, status, netTypes }: Props) {
             rateInMinorUnits(selected.unit_mfg_price);
 
     return (
-        <div className="mx-auto max-w-5xl space-y-6">
+        <div className="space-y-6 p-5 md:p-8">
             <Head title="Net Types" />
 
-            <div className="flex items-center justify-between gap-4">
-                <h1 className="text-2xl font-bold tracking-tight text-brand-blue sm:text-3xl">
-                    Net Types
-                </h1>
+            <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <h1 className="text-2xl font-semibold tracking-tight text-brand-blue md:text-3xl">
+                        Net Types
+                    </h1>
+                    <p className="mt-1 text-sm text-ash-600">
+                        Manage manufacturing piece rates and availability for
+                        future allocations.
+                    </p>
+                </div>
                 <Button
                     ref={addButton}
                     type="button"
@@ -99,161 +140,217 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                     }}
                 >
                     <Plus aria-hidden="true" />
-                    Add net type
+                    Create net type
                 </Button>
             </div>
 
             <form
                 key={JSON.stringify([search, status])}
                 onSubmit={searchNetTypes}
-                className="flex flex-wrap items-end gap-3"
+                className="flex flex-wrap items-end gap-3 rounded-xl border border-ash-200 bg-white p-4"
             >
-                <div className="grid w-full max-w-sm gap-2">
+                <div className="grid min-w-48 flex-1 gap-2">
                     <Label htmlFor="net-type-search">Search by name</Label>
                     <Input
                         id="net-type-search"
                         type="search"
                         name="search"
-                        defaultValue={search}
+                        value={searchDraft}
+                        onChange={(event) => setSearchDraft(event.target.value)}
+                        placeholder="Search by net type name"
                         maxLength={150}
                     />
                 </div>
-                <div className="grid gap-2">
+                <div className="grid min-w-40 gap-2">
                     <Label htmlFor="net-type-status-filter">Status</Label>
-                    <select
+                    <SearchOptions
                         id="net-type-status-filter"
-                        name="status"
-                        defaultValue={status ?? ''}
-                        className="h-9 rounded-md border border-input bg-card px-3 text-sm text-card-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    >
-                        <option value="">All</option>
-                        {Object.entries(netTypeStatuses).map(
-                            ([value, item]) => (
-                                <option key={value} value={value}>
-                                    {item.label}
-                                </option>
+                        value={filterStatus}
+                        options={[
+                            { value: '', label: 'All statuses' },
+                            ...Object.entries(netTypeStatuses).map(
+                                ([value, item]) => ({
+                                    value,
+                                    label: item.label,
+                                }),
                             ),
-                        )}
-                    </select>
+                        ]}
+                        placeholder="All statuses"
+                        onChange={setFilterStatus}
+                        floating
+                    />
+                    <input type="hidden" name="status" value={filterStatus} />
                 </div>
-                <Button type="submit" variant="outline">
+                <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={filterLoading}
+                >
                     <Search aria-hidden="true" />
-                    Apply filters
+                    {filterLoading ? 'Loading...' : 'Apply filters'}
                 </Button>
-                {(search || status) && (
-                    <Button asChild variant="ghost">
-                        <Link href={index()}>Clear filters</Link>
-                    </Button>
-                )}
+                <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={filterLoading}
+                    onClick={() => {
+                        setSearchDraft('');
+                        setFilterStatus('');
+                        setFilterLoading(true);
+                        router.get(
+                            index.url(),
+                            {},
+                            { onFinish: () => setFilterLoading(false) },
+                        );
+                    }}
+                >
+                    Clear filters
+                </Button>
             </form>
 
-            <div className="overflow-hidden rounded-lg border bg-card text-card-foreground">
-                <table className="w-full table-fixed text-center text-sm">
-                    <caption className="sr-only">
-                        Net types, current manufacturing prices, and status
-                    </caption>
-                    <thead className="bg-brand-blue text-sm text-white">
-                        <tr>
-                            <th
-                                scope="col"
-                                className="px-4 py-3 text-left font-semibold"
-                            >
-                                Name
-                            </th>
-                            <th
-                                scope="col"
-                                className="w-40 px-4 py-3 font-semibold"
-                            >
-                                Unit price
-                            </th>
-                            <th
-                                scope="col"
-                                className="w-32 px-4 py-3 font-semibold"
-                            >
-                                Status
-                            </th>
-                            <th
-                                scope="col"
-                                className="w-28 px-4 py-3 font-semibold"
-                            >
-                                Actions
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                        {netTypes.data.map((netType) => (
-                            <tr key={netType.net_type_id}>
-                                <td className="px-4 py-3 text-left break-words">
-                                    {netType.type_name}
-                                </td>
-                                <td className="px-4 py-3 tabular-nums">
-                                    {formatValue(
-                                        rateInMinorUnits(
-                                            netType.unit_mfg_price,
-                                        ),
-                                    )}
-                                </td>
-                                <td className="px-4 py-3">
-                                    <Badge
-                                        variant="outline"
-                                        className={
-                                            netTypeStatuses[netType.status]
-                                                .badge
-                                        }
-                                    >
-                                        {netTypeStatuses[netType.status].label}
-                                    </Badge>
-                                </td>
-                                <td className="px-4 py-3">
-                                    <div className="flex flex-wrap justify-center gap-2">
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            size="sm"
-                                            aria-haspopup="dialog"
-                                            onClick={() => setHistory(netType)}
-                                        >
-                                            Rate history
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            variant="destructive"
-                                            size="sm"
-                                            className="bg-brand-red text-white hover:bg-brand-red-hover dark:bg-brand-red dark:hover:bg-brand-red-hover"
-                                            aria-label={`Edit ${netType.type_name}`}
-                                            aria-haspopup="dialog"
-                                            onClick={(event) => {
-                                                opener.current =
-                                                    event.currentTarget;
-                                                setDraftStatus(netType.status);
-                                                setDraftRate(
-                                                    netType.unit_mfg_price,
-                                                );
-                                                setStatusOpen(false);
-                                                setEditor(netType);
-                                            }}
-                                        >
-                                            Edit
-                                        </Button>
-                                    </div>
-                                </td>
-                            </tr>
-                        ))}
-                        {netTypes.data.length === 0 && (
-                            <tr>
-                                <td
-                                    colSpan={4}
-                                    className="px-4 py-8 text-center text-muted-foreground"
-                                >
-                                    {search || status
-                                        ? 'No net types match your filters.'
-                                        : 'No net types on this page.'}
-                                </td>
-                            </tr>
+            <section
+                aria-label="Net types"
+                className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3"
+            >
+                {netTypes.data.map((netType) => (
+                    <article
+                        key={netType.net_type_id}
+                        className={cn(
+                            'min-w-0 space-y-4 rounded-xl border border-ash-200 p-5 transition-colors',
+                            netType.status === 'discontinued'
+                                ? 'bg-ash-50'
+                                : 'bg-white',
                         )}
-                    </tbody>
-                </table>
-            </div>
+                    >
+                        <header className="flex min-w-0 gap-3">
+                            <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-brand-blue-light text-brand-blue">
+                                <Package
+                                    aria-hidden="true"
+                                    className="size-6"
+                                />
+                            </span>
+                            <div className="min-w-0 space-y-1">
+                                <h2 className="font-semibold break-words">
+                                    {netType.type_name}
+                                </h2>
+                                <Badge
+                                    variant="outline"
+                                    className={
+                                        netTypeStatuses[netType.status].badge
+                                    }
+                                >
+                                    {netTypeStatuses[netType.status].label}
+                                </Badge>
+                            </div>
+                        </header>
+                        <dl className="space-y-1">
+                            <dt className="text-xs text-ash-600">
+                                Unit manufacturing price
+                            </dt>
+                            <dd className="text-lg font-semibold text-brand-blue tabular-nums">
+                                {formatValue(
+                                    rateInMinorUnits(netType.unit_mfg_price),
+                                )}
+                            </dd>
+                        </dl>
+                        <div className="flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
+                            <Button
+                                type="button"
+                                size="sm"
+                                className="bg-brand-blue text-white hover:bg-brand-blue-hover"
+                                aria-label={'Edit ' + netType.type_name}
+                                aria-haspopup="dialog"
+                                onClick={(event) =>
+                                    editNetType(netType, event.currentTarget)
+                                }
+                            >
+                                <Pencil aria-hidden="true" className="size-4" />{' '}
+                                Edit
+                            </Button>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={netType.status === 'active'}
+                                aria-label={
+                                    'Net type active for ' + netType.type_name
+                                }
+                                disabled={
+                                    netType.status === 'discontinued' ||
+                                    statusForm.processing
+                                }
+                                onClick={() =>
+                                    requestStatusChange(
+                                        netType,
+                                        netType.status === 'active'
+                                            ? 'inactive'
+                                            : 'active',
+                                    )
+                                }
+                                className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm focus-visible:outline-2 focus-visible:outline-brand-blue disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                                <span
+                                    className={cn(
+                                        'flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors',
+                                        netType.status === 'active'
+                                            ? 'bg-green-700'
+                                            : netType.status === 'discontinued'
+                                              ? 'bg-ash-300'
+                                              : 'bg-brand-red',
+                                    )}
+                                >
+                                    <span
+                                        className={cn(
+                                            'size-5 rounded-full bg-white shadow transition-transform',
+                                            netType.status === 'active'
+                                                ? 'translate-x-5'
+                                                : 'translate-x-0',
+                                        )}
+                                    />
+                                </span>
+                                {netTypeStatuses[netType.status].label}
+                            </button>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="ml-auto gap-2 text-brand-blue hover:bg-brand-blue-light"
+                                aria-label={
+                                    'Price history for ' + netType.type_name
+                                }
+                                aria-haspopup="dialog"
+                                onClick={() => setHistory(netType)}
+                            >
+                                Price history{' '}
+                                <Expand aria-hidden="true" className="size-4" />
+                            </Button>
+                            {netType.status !== 'discontinued' && (
+                                <Button
+                                    type="button"
+                                    variant="destructive"
+                                    size="sm"
+                                    className="w-full"
+                                    disabled={statusForm.processing}
+                                    onClick={() =>
+                                        requestStatusChange(
+                                            netType,
+                                            'discontinued',
+                                        )
+                                    }
+                                >
+                                    Permanently deactivate
+                                </Button>
+                            )}
+                        </div>
+                    </article>
+                ))}
+            </section>
+            {netTypes.data.length === 0 && (
+                <p className="rounded-xl border border-ash-200 bg-white p-6 text-ash-600">
+                    {search || status
+                        ? 'No net types match your filters.'
+                        : 'No net types on this page.'}
+                </p>
+            )}
 
             {(netTypes.prev_page_url || netTypes.next_page_url) && (
                 <nav
@@ -265,7 +362,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                             <Link href={netTypes.prev_page_url}>Previous</Link>
                         </Button>
                     )}
-                    <span className="text-sm text-muted-foreground">
+                    <span className="text-sm text-ash-600">
                         Page {netTypes.current_page}
                     </span>
                     {netTypes.next_page_url && (
@@ -277,6 +374,98 @@ export default function NetTypes({ search, status, netTypes }: Props) {
             )}
 
             <Dialog
+                open={statusChange !== null}
+                onOpenChange={(open) => {
+                    if (!open && !statusForm.processing) setStatusChange(null);
+                }}
+            >
+                {statusChange && (
+                    <DialogContent
+                        className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-lg [&>button]:text-ash-500"
+                        onEscapeKeyDown={(event) => {
+                            if (statusForm.processing) event.preventDefault();
+                        }}
+                    >
+                        <DialogHeader>
+                            <DialogTitle className="pr-8 text-xl font-semibold text-brand-blue">
+                                {statusChange.target === 'discontinued'
+                                    ? 'Permanently deactivate net type'
+                                    : statusChange.target === 'inactive'
+                                      ? 'Deactivate net type'
+                                      : 'Reactivate net type'}
+                            </DialogTitle>
+                            <DialogDescription className="break-words text-ash-600">
+                                {statusChange.netType.type_name}
+                            </DialogDescription>
+                        </DialogHeader>
+                        <form onSubmit={saveStatusChange} className="space-y-4">
+                            <p className="text-sm text-ash-600">
+                                {statusChange.target === 'discontinued'
+                                    ? 'This permanently discontinues the net type. It cannot be reactivated or used for new allocations.'
+                                    : statusChange.target === 'inactive'
+                                      ? 'This net type will be unavailable for new allocations until reactivated.'
+                                      : 'This net type will become available for new allocations.'}{' '}
+                                Existing allocations and their applied prices
+                                remain unchanged.
+                            </p>
+                            <label className="flex items-start gap-2 text-sm">
+                                <input
+                                    type="checkbox"
+                                    checked={confirmedStatusChange}
+                                    onChange={(event) =>
+                                        setConfirmedStatusChange(
+                                            event.target.checked,
+                                        )
+                                    }
+                                    required
+                                    disabled={statusForm.processing}
+                                    className="mt-0.5 size-4 shrink-0 accent-brand-blue"
+                                />
+                                {statusChange.target === 'discontinued'
+                                    ? 'I understand this action is permanent and cannot be undone.'
+                                    : 'I confirm this availability change.'}
+                            </label>
+                            <InputError
+                                role="alert"
+                                className="text-brand-red"
+                                message={statusForm.errors.status}
+                            />
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={statusForm.processing}
+                                    onClick={() => setStatusChange(null)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button
+                                    type="submit"
+                                    variant={
+                                        statusChange.target === 'active'
+                                            ? 'default'
+                                            : 'destructive'
+                                    }
+                                    disabled={
+                                        !confirmedStatusChange ||
+                                        statusForm.processing
+                                    }
+                                >
+                                    {statusForm.processing
+                                        ? 'Saving...'
+                                        : statusChange.target === 'discontinued'
+                                          ? 'Permanently deactivate'
+                                          : statusChange.target === 'inactive'
+                                            ? 'Deactivate'
+                                            : 'Reactivate'}
+                                </Button>
+                            </DialogFooter>
+                        </form>
+                    </DialogContent>
+                )}
+            </Dialog>
+
+            <Dialog
                 open={editor !== null}
                 onOpenChange={(open) => {
                     if (!open) setEditor(null);
@@ -284,14 +473,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
             >
                 {editor !== null && (
                     <DialogContent
-                        className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border-0 bg-white p-6 text-soft-black shadow-2xl shadow-brand-blue/25 sm:max-w-md [&>button]:flex [&>button]:size-11 [&>button]:items-center [&>button]:justify-center [&>button]:text-ash-500"
-                        overlayClassName="bg-brand-blue/45 backdrop-blur-sm"
-                        onEscapeKeyDown={(event) => {
-                            if (statusOpen) {
-                                event.preventDefault();
-                                closeStatusOptions();
-                            }
-                        }}
+                        className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-xl [&>button]:text-ash-500"
                         onCloseAutoFocus={(event) => {
                             event.preventDefault();
                             (opener.current?.isConnected
@@ -301,12 +483,12 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                         }}
                     >
                         <DialogHeader>
-                            <DialogTitle className="pr-10 text-xl font-semibold tracking-tight">
-                                {selected ? 'Edit net type' : 'Add net type'}
+                            <DialogTitle className="pr-10 text-xl font-semibold tracking-tight text-brand-blue">
+                                {selected ? 'Edit net type' : 'Create net type'}
                             </DialogTitle>
                             <DialogDescription className="text-sm leading-relaxed text-ash-500">
-                                The current price and status apply to future
-                                allocations.
+                                The current manufacturing price applies to
+                                future allocations.
                             </DialogDescription>
                         </DialogHeader>
                         <Form
@@ -413,145 +595,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                                             </label>
                                         )}
                                     </div>
-                                    {selected && (
-                                        <div className="grid gap-2">
-                                            <Label
-                                                htmlFor="net-type-status"
-                                                className="text-ash-700"
-                                            >
-                                                Status
-                                            </Label>
-                                            <Button
-                                                id="net-type-status"
-                                                ref={statusTrigger}
-                                                type="button"
-                                                variant="outline"
-                                                className={cn(
-                                                    editorFieldClass,
-                                                    'w-full justify-between font-normal',
-                                                )}
-                                                disabled={
-                                                    selected.status ===
-                                                    'discontinued'
-                                                }
-                                                aria-expanded={statusOpen}
-                                                aria-controls="net-type-status-options"
-                                                aria-invalid={!!errors.status}
-                                                aria-describedby={
-                                                    errors.status
-                                                        ? 'net-type-status-error'
-                                                        : undefined
-                                                }
-                                                onClick={() =>
-                                                    setStatusOpen(
-                                                        (open) => !open,
-                                                    )
-                                                }
-                                            >
-                                                {
-                                                    netTypeStatuses[draftStatus]
-                                                        .label
-                                                }
-                                                <ChevronDown
-                                                    aria-hidden="true"
-                                                    className={cn(
-                                                        'text-ash-500',
-                                                        statusOpen &&
-                                                            'rotate-180',
-                                                    )}
-                                                />
-                                            </Button>
-                                            <div
-                                                id="net-type-status-options"
-                                                role="group"
-                                                aria-label="Status options"
-                                                hidden={!statusOpen}
-                                            >
-                                                <div className="grid gap-1 rounded-lg border border-ash-200 bg-white p-1">
-                                                    {netTypeStatusValues.map(
-                                                        (value) => (
-                                                            <Button
-                                                                key={value}
-                                                                type="button"
-                                                                variant="ghost"
-                                                                className={cn(
-                                                                    'justify-start text-soft-black',
-                                                                    value ===
-                                                                        draftStatus &&
-                                                                        'bg-brand-blue-light text-brand-blue',
-                                                                )}
-                                                                aria-pressed={
-                                                                    value ===
-                                                                    draftStatus
-                                                                }
-                                                                onClick={() => {
-                                                                    setDraftStatus(
-                                                                        value,
-                                                                    );
-                                                                    closeStatusOptions();
-                                                                }}
-                                                            >
-                                                                {
-                                                                    netTypeStatuses[
-                                                                        value
-                                                                    ].label
-                                                                }
-                                                                {value ===
-                                                                    draftStatus && (
-                                                                    <Check
-                                                                        aria-hidden="true"
-                                                                        className="ml-auto"
-                                                                    />
-                                                                )}
-                                                            </Button>
-                                                        ),
-                                                    )}
-                                                </div>
-                                            </div>
-                                            {statusChanged && (
-                                                <input
-                                                    type="hidden"
-                                                    name="status"
-                                                    value={draftStatus}
-                                                />
-                                            )}
-                                            <InputError
-                                                id="net-type-status-error"
-                                                role="alert"
-                                                className="text-brand-red dark:text-brand-red"
-                                                message={errors.status}
-                                            />
-                                            {statusChanged && (
-                                                <div
-                                                    key={draftStatus}
-                                                    className="flex items-start gap-2 rounded-lg bg-brand-blue-light p-3"
-                                                >
-                                                    <input
-                                                        id="confirm-net-type-status"
-                                                        type="checkbox"
-                                                        required
-                                                        className="mt-0.5 size-4 shrink-0 accent-brand-blue"
-                                                    />
-                                                    <label
-                                                        htmlFor="confirm-net-type-status"
-                                                        className="text-sm text-brand-blue"
-                                                    >
-                                                        {draftStatus ===
-                                                        'discontinued'
-                                                            ? 'I confirm this net type will be discontinued and cannot be reactivated.'
-                                                            : 'I confirm this status change for future allocations.'}
-                                                    </label>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                    <DialogFooter
-                                        className={
-                                            statusOpen
-                                                ? 'sticky bottom-0 z-10 bg-white py-2'
-                                                : undefined
-                                        }
-                                    >
+                                    <DialogFooter>
                                         <DialogClose asChild>
                                             <Button
                                                 variant="outline"

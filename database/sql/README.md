@@ -2,7 +2,7 @@
 
 ## Versioned architecture
 
-The confirmed SQL is the immutable SQL-first domain bootstrap. It contains 35 domain tables and remains aligned with the accepted D2 snapshot. The eight migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+The confirmed SQL is the immutable SQL-first domain bootstrap. It contains 35 domain tables and remains aligned with the accepted D2 snapshot. The ten migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -12,8 +12,113 @@ The confirmed SQL is the immutable SQL-first domain bootstrap. It contains 35 do
 6. NET number sequence.
 7. Stock item discrepancy constraints and indexes.
 8. `2026_12_19_050618_upgrade_identity_to_shared_foundation`.
+9. `2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle`.
+10. `2026_12_20_070000_restore_scheduled_supervisor_renewals`.
 
-The last migration introduces the shared revised identity contract. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, eight migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, ten migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+
+## Scheduled renewal status correction
+
+Migration 10 restores `scheduled` and adds a check requiring a renewal parent
+for that stored status. Ordinary assignments still must start today; the
+renewal service alone creates the linked next-day `scheduled` record on its
+parent's final day. The parent remains active through its inclusive end date.
+Permissions, cards and history derive active/ended status from Asia/Colombo
+dates, so effective scheduled renewals become active on read and expired
+assignments become ended without a background job. Stored scheduled history
+remains valid after its start date; no time-dependent CHECK constraint is used.
+Existing overlap constraints and all dates/history are retained.
+
+After verifying an explicitly authorized database and its preceding nine
+migrations, apply only:
+
+```powershell
+php artisan migrate --path=database/migrations/2026_12_20_070000_restore_scheduled_supervisor_renewals.php
+```
+
+On 20 December 2026 this path was applied to `iomdms_avishka_manual` only.
+Gampaha renewal `2288a02d-2add-4bb4-863c-9f2ff27710e8`, starting
+21 December 2026, was corrected from active to scheduled. Its parent remains
+active through 20 December. All other assignment fields and all other business
+records were verified unchanged. The preserved `iomdms` was not accessed.
+
+## Supervisor assignment lifecycle upgrade
+
+`2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle.php` follows
+all eight existing migrations. It does not edit the confirmed SQL bootstrap.
+Fresh installations import that bootstrap and apply the ten ordered migrations
+from `IomdmsDatabase::migrations()`. Automated initialization uses the same order
+and remains guarded to `iomdms_test`.
+
+The upgrade makes `effective_to` mandatory and adds description, cancellation
+timestamp/Manager/reason, a restrictive renewal parent foreign key, and a unique
+renewal-parent index. Migration 9 initially restricted status to active, ended
+and cancelled; migration 10 additionally permits scheduled linked renewals.
+The existing Manager index is retained; additional indexes support cancellation
+ownership and Supervisor/zone date queries. It installs PostgreSQL `btree_gist`
+and two GiST exclusion constraints, one per Supervisor and one per zone. The
+database role must have permission to install that extension, or a DBA must
+install it through the approved deployment procedure first.
+
+Planned dates remain inclusive and immutable through renewal/cancellation.
+Generated `occupancy_period` is `[effective_from, effective_to + 1 day)` for
+non-cancelled records. For cancelled records it ends exclusively on the
+Asia/Colombo cancellation date: earlier occupied dates remain protected, while
+the cancellation date is available for replacement. The exact timestamp and
+reason preserve the partial-day history; this date-granularity occupancy model
+does not claim that the original Supervisor never worked that morning.
+
+The migration takes the existing account/assignment advisory lock and an
+exclusive assignment-table lock. Before DDL it reports assignment IDs with
+missing end dates, legacy scheduled/cancelled states or overlapping periods.
+It stops without inventing historical dates, cancellation events, renaming,
+merging or deleting records. Resolve those cases through an explicitly reviewed
+data plan and a separately approved maintenance window. Rollback is forward-only
+because discarding renewal and cancellation evidence would lose history.
+
+The manual database's earlier open-ended sample assignment blocker was resolved
+through the developer's separately authorized assignment-table-only cleanup,
+then migration 9 was applied. No legacy end dates were invented. Other targets
+still require an explicit data review and deployment approval.
+
+For a **later explicitly authorized target**, verify Laravel's actual host,
+database and preceding eight ledger entries before running only:
+
+```powershell
+php artisan migrate --path=database/migrations/2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle.php
+```
+
+The ordinary local `.env` may point to the preserved `iomdms`; the command alone
+does not choose a safe target. Use the approved target's isolated runtime
+configuration. No unrestricted migration, reset or environment edit is required.
+The revised Zone Management UI and writers require these lifecycle migrations.
+An unmigrated target must be upgraded explicitly before acceptance testing.
+
+## Current schema reference
+
+`IOMDMS_current_schema.sql` is a schema-only PostgreSQL dump of the verified
+`iomdms_avishka_manual` structure after all ten ordered migrations. It includes the whole
+domain structure, identity changes, extensions, public migration-ledger table,
+sequences, indexes and constraints. It contains no rows, credentials, password
+hashes, migration ledger entries or live sequence values. A schema-only dump is
+not a data/sequence backup and is not a replacement for ordered initialization.
+
+The file did not exist before this feature. It is generated from the actual
+PostgreSQL catalog, not maintained as handwritten DDL. Generate it only when no
+test runner is performing schema changes, after verifying `current_database()`
+is exactly the explicitly approved target and its migration ledger is complete:
+
+```powershell
+pg_dump --host=127.0.0.1 --port=5432 --username=postgres --dbname=iomdms_avishka_manual --schema-only --no-owner --no-privileges --no-tablespaces --no-security-labels --restrict-key=IOMDMSCurrentSchema --file=database/sql/IOMDMS_current_schema.sql
+```
+
+Supply the configured test role and credentials securely; never commit a
+password environment file. The fixed psql restrict key makes structural
+comparison reproducible and is not an authentication secret. Verification uses
+a second schema-only dump and compares it byte-for-byte after normalizing only
+terminal empty lines to one final LF newline, then checks the live
+required columns, validated constraints, indexes and migration ledger. Keep
+`IOMDMS_confirmed_schema.sql` immutable. The current reference remains separate.
 
 ## Fresh installation
 
@@ -107,11 +212,11 @@ Production shared-session storage is still deferred to SCRUM-82. The excluded st
 
 ## Historical baseline verification
 
-Avishka's original SQL-first rehearsal created 34 domain tables. The synchronized confirmed snapshot includes StockItem discrepancies and creates 35. The December 14 testing-overlay report records the earlier seven-migration local state; the native identity migration now produces an eight-entry ledger on new integration databases.
+Avishka's original SQL-first rehearsal created 34 domain tables. The synchronized confirmed snapshot includes StockItem discrepancies and creates 35. The December 14 testing-overlay report records the earlier seven-migration local state; the ordered initialization now produces a ten-entry ledger on new integration databases.
 
 ## Manufacturing feature migration references
 
-The following feature-specific requirements remain applicable alongside the shared eight-migration initialization above.
+The following feature-specific requirements remain applicable alongside the shared ten-migration initialization above.
 
 ## Net Type lifecycle and name uniqueness
 
@@ -145,12 +250,12 @@ For a fresh installation, import the updated confirmed SQL and follow the target
 
 Weekly Stock lets Supervisors list Stock headers and create, edit or cancel Planned batches. Its manufacturing query layer reads the confirmed workforce tables so Avishka can test independently. During final integration, test registration, zone reassignment and worker relocation with Abishek's M02 implementation. Verify both overlapping assignments deny access and valid non-overlapping handovers work. Exercise StockItem creation alongside batch edits and cancellation and verify qualification, capacity and applied-price behavior across the integrated workflows.
 
-| Proposed shared model                                                          | Confirmed relationship and ownership                                                                                                                                                                                                                                               |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `App\Models\User`                                                              | Existing identity model for `iomdms.system_users` with UUID `user_id`. A verified `supervisor` account also requires a Supervisor profile.                                                                                                                                         |
-| `App\Models\CompanyStaff`, `App\Models\Supervisor`, `App\Models\OutsideWorker` | Proposed names to coordinate with M02. Profiles share the user UUID through `company_staff.user_id`. `outside_workers.zone_id` references the worker's current zone. A worker eligible for creation has role `outside_worker`, account status `active`, and staff status `active`. |
-| `App\Models\Zone`, `App\Models\SupervisorZoneAssignment`                       | Proposed M02 names. Zones use UUID `zone_id`. The `delivery_day` is independent of production weeks. Assignments use UUID `assignment_id` and connect Manager UUID, Supervisor UUID, and zone UUID. SQL statuses are `scheduled`, `active`, `ended`, and `cancelled`.              |
-| `App\Models\Stock`                                                             | M03 model for `iomdms.stocks` with UUID `stock_id`. The `outside_worker_id` references `outside_workers.user_id`. Each new header starts `planned` with a positive integer quantity. A worker can have one non-cancelled Stock per production week.                                |
+| Proposed shared model                                                          | Confirmed relationship and ownership                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `App\Models\User`                                                              | Existing identity model for `iomdms.system_users` with UUID `user_id`. A verified `supervisor` account also requires a Supervisor profile.                                                                                                                                                                                                                                          |
+| `App\Models\CompanyStaff`, `App\Models\Supervisor`, `App\Models\OutsideWorker` | Proposed names to coordinate with M02. Profiles share the user UUID through `company_staff.user_id`. `outside_workers.zone_id` references the worker's current zone. A worker eligible for creation has role `outside_worker`, account status `active`, and staff status `active`.                                                                                                  |
+| `App\Models\Zone`, `App\Models\SupervisorZoneAssignment`                       | Proposed M02 names. Zones use UUID `zone_id`. The `delivery_day` is independent of production weeks. Assignments use UUID `assignment_id` and connect Manager UUID, Supervisor UUID, and zone UUID. The immutable bootstrap includes legacy `scheduled`; migration 9 restricts current statuses to `active`, `ended`, and `cancelled` with mandatory end dates and linked renewals. |
+| `App\Models\Stock`                                                             | M03 model for `iomdms.stocks` with UUID `stock_id`. The `outside_worker_id` references `outside_workers.user_id`. Each new header starts `planned` with a positive integer quantity. A worker can have one non-cancelled Stock per production week.                                                                                                                                 |
 
 - The list uses the worker's current zone and the Supervisor's current access. Authorization requires an `active` assignment covering the action date. Creation additionally requires one matching assignment to cover the selected Monday through Sunday. Start and end dates are inclusive, and a null end date is open-ended. Dates use `Asia/Colombo`, and creation accepts the current Monday or a later Monday. Historical records in authorized zones can include workers who are no longer eligible for new batches. A date selected in the list filter is normalized to its production Monday.
 - The Supervisor-to-zone relationship is one-to-one at any point in time. A Supervisor can manage one zone, and a zone can have one Supervisor. Weekly Stock blocks access to workers and Stocks and disables creation when the current assignment is missing or either side conflicts. Create and Edit also reject overlaps on either side anywhere in the selected Monday–Sunday week. The checks use active assignments with inclusive effective dates. Historical and future reassignments can share an endpoint when their dates do not overlap. The list keeps the week and worker filters and ignores legacy zone values. Worker relocation can change historical visibility because the Stock header carries no zone snapshot.

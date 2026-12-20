@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Accounts\AccountDirectory;
 use App\Actions\LockAdministratorForAccountWrite;
 use App\Actions\StaffOnboarding;
 use App\Actions\WriteStaffProfile;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\UserRole;
+use App\Zones\AssignmentPeriod;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
@@ -39,34 +41,7 @@ class AccountController extends Controller
             $filters['zone_id'] = '';
         }
 
-        $query = User::query()
-            ->leftJoin('iomdms.company_staff as staff', 'staff.user_id', '=', 'system_users.user_id')
-            ->leftJoin('iomdms.managers as manager_profile', 'manager_profile.user_id', '=', 'system_users.user_id')
-            ->leftJoin('iomdms.supervisors as supervisor_profile', 'supervisor_profile.user_id', '=', 'system_users.user_id')
-            ->leftJoin('iomdms.delivery_staff as driver_profile', 'driver_profile.user_id', '=', 'system_users.user_id')
-            ->leftJoin('iomdms.outside_workers as worker_profile', 'worker_profile.user_id', '=', 'system_users.user_id')
-            ->leftJoin('iomdms.zones as worker_zone', 'worker_zone.zone_id', '=', 'worker_profile.zone_id')
-            ->leftJoin('iomdms.zones as driver_zone', 'driver_zone.zone_id', '=', 'driver_profile.zone_id')
-            ->leftJoin('iomdms.vehicles as vehicle', 'vehicle.owner_delivery_staff_id', '=', 'system_users.user_id')
-            ->selectRaw('coalesce(worker_profile.zone_id, driver_profile.zone_id) as zone_id')
-            ->addSelect([
-                'system_users.user_id', 'system_users.name', 'system_users.email', 'system_users.role',
-                'system_users.account_status', 'system_users.email_verified_at', 'system_users.profile_pic',
-                'staff.employee_code', 'staff.contact_no', 'staff.nic', 'staff.description', 'staff.onboarding_status',
-                'worker_profile.address', 'worker_profile.latitude', 'worker_profile.longitude', 'system_users.password_set_at',
-                'driver_profile.licence_no', 'worker_zone.zone_name as worker_zone_name', 'driver_zone.zone_name as driver_zone_name',
-                'vehicle.number as vehicle_number', 'vehicle.status as vehicle_status',
-            ])
-            ->selectRaw('(system_users.two_factor_secret IS NOT NULL AND system_users.two_factor_confirmed_at IS NOT NULL) AS two_factor_enabled')
-            ->selectRaw("CASE
-                WHEN system_users.role = 'admin' THEN 'not_required'
-                WHEN staff.user_id IS NULL THEN 'incomplete'
-                WHEN system_users.role = 'manager' AND manager_profile.user_id IS NULL THEN 'incomplete'
-                WHEN system_users.role = 'supervisor' AND supervisor_profile.user_id IS NULL THEN 'incomplete'
-                WHEN system_users.role = 'delivery_staff' AND driver_profile.user_id IS NULL THEN 'incomplete'
-                WHEN system_users.role = 'outside_worker' AND worker_profile.user_id IS NULL THEN 'incomplete'
-                WHEN staff.onboarding_status = 'completed' THEN 'complete'
-                ELSE 'pending' END AS profile_state");
+        $query = AccountDirectory::query();
         if (filled($filters['search'] ?? null)) {
             $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search']));
             $query->where(fn ($accounts) => $accounts
@@ -78,12 +53,12 @@ class AccountController extends Controller
         }
         if (filled($filters['zone_id'] ?? null)) {
             if ($filters['role'] === 'supervisor') {
-                $today = now()->toDateString();
+                $today = AssignmentPeriod::today();
                 $query->whereExists(fn ($assignments) => $assignments->selectRaw('1')
                     ->from('iomdms.supervisor_zone_assignments as zone_assignment')
                     ->whereColumn('zone_assignment.supervisor_id', 'system_users.user_id')
                     ->where('zone_assignment.zone_id', $filters['zone_id'])
-                    ->where('zone_assignment.status', 'active')
+                    ->whereIn('zone_assignment.status', ['active', 'scheduled'])
                     ->where('zone_assignment.effective_from', '<=', $today)
                     ->where(fn ($dates) => $dates->whereNull('zone_assignment.effective_to')
                         ->orWhere('zone_assignment.effective_to', '>=', $today)));

@@ -39,6 +39,28 @@ expect()->extend('toBeOne', function () {
     return $this->toBe(1);
 });
 
+/** Synthetic fixture metadata only; production cancellation must use ManageZones. */
+function assignmentTestCancellation(?string $manager = null, ?string $from = null): array
+{
+    return ['status' => 'cancelled', 'cancelled_by' => $manager ?? DB::raw('manager_id'),
+        'cancelled_at' => $from === null ? DB::raw("effective_from::timestamp AT TIME ZONE 'Asia/Colombo'") : $from.'T00:00:00+05:30',
+        'cancellation_reason' => 'Synthetic fixture cancellation.'];
+}
+
+function assignmentTestReactivation(): array
+{
+    return ['status' => 'active', 'cancelled_at' => null, 'cancelled_by' => null, 'cancellation_reason' => null];
+}
+
+/** Explicitly simulate pre-migration corruption for existing defensive authorization tests. */
+function legacyAssignmentConflicts(): void
+{
+    if (! app()->environment('testing') || DB::scalar('SELECT current_database()') !== 'iomdms_test' || DB::transactionLevel() === 0) {
+        throw new RuntimeException('Legacy conflict simulation requires the guarded test transaction.');
+    }
+    DB::statement('ALTER TABLE iomdms.supervisor_zone_assignments DROP CONSTRAINT IF EXISTS ex_supervisor_zone_assignments_supervisor, DROP CONSTRAINT IF EXISTS ex_supervisor_zone_assignments_zone');
+}
+
 /*
 |--------------------------------------------------------------------------
 | Functions

@@ -6,6 +6,7 @@ use App\Actions\StaffOnboarding;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
+use App\Zones\AssignmentPeriod;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -256,12 +257,9 @@ class RouteRegistryController extends Controller
 
     private function assignments(User $actor): Builder
     {
-        $today = now()->toDateString();
+        $today = AssignmentPeriod::today();
 
-        return DB::table('iomdms.supervisor_zone_assignments')
-            ->where('supervisor_id', $actor->getKey())->where('status', 'active')
-            ->where('effective_from', '<=', $today)
-            ->where(fn (Builder $query) => $query->whereNull('effective_to')->orWhere('effective_to', '>=', $today));
+        return AssignmentPeriod::query($today, $today)->where('supervisor_id', $actor->getKey());
     }
 
     private function lockAssignment(User $actor, string $zone): bool

@@ -39,6 +39,7 @@ test('history scopes item counts and production details to the Supervisor curren
 });
 
 test('history validates filters and office role eligibility', function () {
+    legacyAssignmentConflicts();
     $f = verificationFixture();
     foreach ([
         ['week' => '2026-12-08'], ['from' => '2026-12-10', 'to' => '2026-12-08'], ['stock' => 'bogus'],
@@ -56,7 +57,7 @@ test('history validates filters and office role eligibility', function () {
     $other = verificationFixture();
     DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $other['assignment'])->update(['supervisor_id' => $f['supervisor']->user_id]);
     $this->get(route('supervisor.stock-history.index'))->assertForbidden();
-    DB::table('iomdms.supervisor_zone_assignments')->whereIn('assignment_id', [$f['assignment'], $other['assignment']])->update(['status' => 'cancelled']);
+    DB::table('iomdms.supervisor_zone_assignments')->whereIn('assignment_id', [$f['assignment'], $other['assignment']])->update(assignmentTestCancellation());
     $this->get(route('supervisor.stock-history.index'))->assertForbidden();
 });
 

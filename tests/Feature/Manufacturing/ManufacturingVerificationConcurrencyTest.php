@@ -78,7 +78,7 @@ test('independent verification operations observe committed evidence and current
             case 'assignment changes first':
                 $db->table('iomdms.supervisors')->where('user_id', $actor)->lockForUpdate()->first();
                 $db->table('iomdms.zones')->where('zone_id', $fixture['zone'])->lockForUpdate()->first();
-                $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(['status' => 'cancelled']);
+                $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignment'])->update(assignmentTestCancellation());
                 break;
         }
         $process = new Process([PHP_BINARY, base_path('tests/Support/ManufacturingVerificationParticipant.php')], base_path(), [

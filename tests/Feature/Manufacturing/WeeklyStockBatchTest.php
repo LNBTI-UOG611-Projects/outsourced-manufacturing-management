@@ -33,7 +33,7 @@ function weeklyStockAssignment(User $manager, User $supervisor, string $zone, st
     $id = (string) Str::uuid();
     DB::table('iomdms.supervisor_zone_assignments')->insert([
         'assignment_id' => $id, 'manager_id' => $manager->user_id, 'supervisor_id' => $supervisor->user_id,
-        'zone_id' => $zone, 'effective_from' => $from, 'status' => 'active',
+        'zone_id' => $zone, 'effective_from' => $from, 'effective_to' => '2099-12-31', 'status' => 'active',
     ]);
 
     return $id;
@@ -82,6 +82,7 @@ afterEach(function () {
 });
 
 test('listing only exposes current-zone batches and scoped worker options', function () {
+    legacyAssignmentConflicts();
     $inactive = weeklyStockWorker($this->zone, 'Inactive Worker', staff: 'inactive');
     $visible = weeklyStockRecord($inactive, '2026-11-23', status: 'completed');
     weeklyStockRecord($this->otherWorker, '2026-11-23');
@@ -224,7 +225,7 @@ test('a Supervisor account without a profile is denied before validation', funct
 
 test('invalid assignment statuses and dates deny access to a zone', function (string $status, string $from, ?string $to) {
     DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)
-        ->update(['status' => $status, 'effective_from' => $from, 'effective_to' => $to]);
+        ->update(['status' => $status, 'effective_from' => $from, 'effective_to' => $to ?? '2099-12-31', ...($status === 'cancelled' ? assignmentTestCancellation() : [])]);
     weeklyStockRecord($this->worker, '2026-11-30');
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))
         ->assertInertia(fn (Assert $page) => $page->where('zone', null)->where('assignmentConflict', false)->has('workers', 0)->has('batches.data', 0));
@@ -234,14 +235,15 @@ test('invalid assignment statuses and dates deny access to a zone', function (st
 })->with([
     'expired' => ['active', '2026-11-30', '2026-12-04'],
     'future' => ['active', '2026-12-07', null],
-    'scheduled' => ['scheduled', '2026-11-30', null],
+    'scheduled future' => ['active', '2026-12-07', '2099-12-31'],
+    'scheduled expired' => ['active', '2026-11-30', '2026-12-04'],
     'cancelled' => ['cancelled', '2026-11-30', null],
     'ended' => ['ended', '2026-11-30', null],
 ]);
 
 test('one assignment must cover the action date and the full Monday through Sunday week', function (string $from, ?string $to, string $week, ?string $error) {
     DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)
-        ->update(['effective_from' => $from, 'effective_to' => $to]);
+        ->update(['effective_from' => $from, 'effective_to' => $to ?? '2099-12-31']);
     $response = $this->actingAs($this->supervisor)->postJson(route('supervisor.weekly-stock.store'), [...$this->batchInput, 'week_start_date' => $week]);
     if ($error === null) {
         $response->assertRedirect(route('supervisor.weekly-stock.index'));
@@ -294,7 +296,7 @@ test('worker relocation between listing and submission is rechecked', function (
 
 test('assignment revocation after listing is rechecked on submit', function () {
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))->assertOk();
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(['status' => 'cancelled']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(assignmentTestCancellation());
     $this->postJson(route('supervisor.weekly-stock.store'), $this->batchInput)
         ->assertUnprocessable()->assertJsonValidationErrors('outside_worker_id');
     $this->assertDatabaseCount('iomdms.stocks', 0);
@@ -433,7 +435,7 @@ test('mutation endpoints recheck revoked access and reject non-Supervisors', fun
     $this->actingAs($this->manager)->patchJson($editUrl, $this->batchInput)->assertForbidden();
     $this->postJson($cancelUrl)->assertForbidden();
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))->assertOk();
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(['status' => 'cancelled']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $this->assignment)->update(assignmentTestCancellation());
     $this->patchJson($editUrl, $this->batchInput)->assertNotFound();
     $this->postJson($cancelUrl)->assertNotFound();
     $this->deleteJson($editUrl)->assertMethodNotAllowed();
@@ -441,6 +443,7 @@ test('mutation endpoints recheck revoked access and reject non-Supervisors', fun
 });
 
 test('overlapping different zones fail closed for listing, creation and existing batch mutations', function () {
+    legacyAssignmentConflicts();
     $stockId = weeklyStockRecord($this->worker, '2026-11-30');
     weeklyStockRecord($this->otherWorker, '2026-11-30');
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))
@@ -480,11 +483,12 @@ test('historical assignments and future reassignment grant access only when effe
 });
 
 test('multiple assignment rows for one current zone still resolve one zone', function () {
+    legacyAssignmentConflicts();
     weeklyStockAssignment($this->manager, $this->supervisor, $this->zone, '2026-12-01');
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))
         ->assertInertia(fn (Assert $page) => $page->where('zone', 'North Zone')->has('workers', 1));
     $this->postJson(route('supervisor.weekly-stock.store'), $this->batchInput)
-        ->assertRedirect(route('supervisor.weekly-stock.index'));
+        ->assertUnprocessable()->assertJsonValidationErrors('week_start_date');
 });
 
 test('the worker and week pair allows other workers and other weeks', function () {
@@ -620,6 +624,7 @@ test('the migration rejects a same-name index with the wrong predicate', functio
 });
 
 test('a zone shared by two otherwise singly assigned Supervisors blocks both from viewing or mutating Stocks', function () {
+    legacyAssignmentConflicts();
     $stockId = weeklyStockRecord($this->worker, '2026-11-30');
     DB::table('iomdms.supervisor_zone_assignments')->where('supervisor_id', $this->otherSupervisor->user_id)
         ->update(['effective_to' => '2026-12-04']);
@@ -642,6 +647,7 @@ test('a zone shared by two otherwise singly assigned Supervisors blocks both fro
 });
 
 test('create and edit reject either assignment conflict in the selected week', function (bool $sharedZone, string $date) {
+    legacyAssignmentConflicts();
     $stockId = weeklyStockRecord($this->worker, '2026-11-30');
     $assignment = weeklyStockAssignment(
         $this->manager,
@@ -669,11 +675,12 @@ test('create and edit reject either assignment conflict in the selected week', f
     'a different zone for the same Supervisor' => [false, '2026-12-10'],
 ]);
 
-test('a historical or scheduled handover does not cause false conflicts with the current Supervisor', function () {
+test('historical and non-overlapping future assignments do not cause false conflicts for the selected week', function () {
+    legacyAssignmentConflicts();
     $historical = weeklyStockAssignment($this->manager, $this->otherSupervisor, $this->zone, '2026-11-16');
     DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $historical)->update(['effective_to' => '2026-11-29']);
-    $scheduled = weeklyStockAssignment($this->manager, $this->otherSupervisor, $this->zone, '2026-12-05');
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $scheduled)->update(['status' => 'scheduled']);
+    $scheduled = weeklyStockAssignment($this->manager, $this->otherSupervisor, $this->zone, '2026-12-14');
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $scheduled)->update(assignmentTestReactivation());
 
     $this->actingAs($this->supervisor)->get(route('supervisor.weekly-stock.index'))
         ->assertInertia(fn (Assert $page) => $page->where('zone', 'North Zone')->where('assignmentConflict', false)->has('workers', 1));
@@ -697,7 +704,7 @@ test('a zone can pass to another Supervisor on the Monday after the prior assign
         ->assertInertia(fn (Assert $page) => $page->where('zone', null)->where('assignmentConflict', false)->has('batches.data', 0));
 });
 
-test('listing retains one view when an assignment change commits after authorization', function (bool $conflict) {
+test('listing retains one view when an assignment change commits after authorization', function (bool $revoked) {
     $default = DB::getDefaultConnection();
     $config = DB::connection()->getConfig();
     unset($config['name']);
@@ -742,7 +749,7 @@ test('listing retains one view when an assignment change commits after authoriza
         $changeCommitted = false;
         $lateStock = null;
         $transactionSettings = null;
-        $reader->beforeExecuting(function (string $sql) use ($reader, $writer, $fixture, $conflict, &$authorizationQueried, &$changeCommitted, &$lateWorkerId, &$lateStock, &$transactionSettings): void {
+        $reader->beforeExecuting(function (string $sql) use ($reader, $writer, $fixture, $revoked, &$authorizationQueried, &$changeCommitted, &$lateWorkerId, &$lateStock, &$transactionSettings): void {
             if (str_contains($sql, 'as "candidate"')) {
                 $authorizationQueried = true;
             }
@@ -754,9 +761,9 @@ test('listing retains one view when an assignment change commits after authoriza
 
             DB::setDefaultConnection($writer->getName());
             try {
-                [$lateWorkerId, $lateStock] = $writer->transaction(function () use ($fixture, $conflict): array {
-                    if ($conflict) {
-                        weeklyStockAssignment($fixture['manager'], $fixture['other'], $fixture['originalZone']);
+                [$lateWorkerId, $lateStock] = $writer->transaction(function () use ($fixture, $revoked): array {
+                    if ($revoked) {
+                        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignmentId'])->update(assignmentTestCancellation());
                     } else {
                         DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $fixture['assignmentId'])
                             ->update(['zone_id' => $fixture['destinationZone']]);
@@ -787,9 +794,9 @@ test('listing retains one view when an assignment change commits after authoriza
         expect($writer->table('iomdms.outside_workers')->where('user_id', $lateWorkerId)->exists())->toBeTrue();
         $this->get($pageUrl)->assertNotFound();
 
-        $this->get($indexUrl)->assertOk()->assertInertia(function (Assert $page) use ($fixture, $conflict): void {
-            $page->where('assignmentConflict', $conflict);
-            if ($conflict) {
+        $this->get($indexUrl)->assertOk()->assertInertia(function (Assert $page) use ($fixture, $revoked): void {
+            $page->where('assignmentConflict', false);
+            if ($revoked) {
                 $page->where('zone', null)->has('workers', 0)->has('batches.data', 0)->where('batches.total', 0);
             } else {
                 $page->where('zone', 'Destination Zone')->has('workers', 1)->where('workers.0.user_id', $fixture['destinationWorker']->user_id)
@@ -815,4 +822,4 @@ test('listing retains one view when an assignment change commits after authoriza
             DB::purge($writer->getName());
         }
     }
-})->with(['reassignment' => false, 'new conflict' => true]);
+})->with(['reassignment' => false, 'cancellation' => true]);

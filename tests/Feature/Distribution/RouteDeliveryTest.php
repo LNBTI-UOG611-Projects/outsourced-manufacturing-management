@@ -239,6 +239,7 @@ test('Driver workspace limits history by owner and Manager workspace displays th
 });
 
 test('zone scope and eligibility are rechecked for direct dispatch and for authorized replay', function (string $fault) {
+    legacyAssignmentConflicts();
     $f = routeDeliveryFixture();
     $elsewhere = routeDeliveryFixture();
     $assignment = DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment']);
@@ -252,7 +253,7 @@ test('zone scope and eligibility are rechecked for direct dispatch and for autho
             break;
         case 'inactive account': $f['supervisor']->forceFill(['account_status' => 'deactivated'])->save();
             break;
-        case 'missing zone': $assignment->update(['status' => 'cancelled']);
+        case 'missing zone': $assignment->update(assignmentTestCancellation());
             break;
         case 'expired zone': $assignment->update(['effective_to' => '2026-12-06']);
             break;
@@ -267,7 +268,7 @@ test('zone scope and eligibility are rechecked for direct dispatch and for autho
             break;
         case 'replay after expiry':
             $this->postJson($url, $payload)->assertOk();
-            $assignment->update(['status' => 'cancelled']);
+            $assignment->update(assignmentTestCancellation());
             break;
     }
     $this->postJson($url, $payload)->assertStatus($status);
@@ -288,7 +289,7 @@ test('Driver delivers valid dispatch evidence recorded by previous company roles
         'handover_date' => '2026-12-07T08:00:00+05:30',
     ], 'handover_id');
     DB::table('iomdms.stock_handover_items')->insert(['handover_id' => $header, 'stock_item_id' => $item, 'outcome' => 'transferred']);
-    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']);
+    DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(assignmentTestCancellation());
     $visit = $this->actingAs($f['driver'])->postJson(visitAction($f, 'arrive'), ['confirmed' => true])->assertOk()->json('id');
     $this->postJson(deliverAt($f, $visit), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $header, 'from_user_id' => $sender]);

@@ -226,6 +226,9 @@ test('allocation rejects malformed or mismatched lines without issuing numbers',
 ]);
 
 test('allocation fails closed for authorization, eligibility, stale headers and the parent lifecycle', function (string $scenario, int $status, ?string $key) {
+    if (in_array($scenario, ['conflicting zone', 'conflicting supervisor'], true)) {
+        legacyAssignmentConflicts();
+    }
     $fixture = stockItemFixture();
     $actor = $fixture['supervisor'];
     $stock = $fixture['stock'];

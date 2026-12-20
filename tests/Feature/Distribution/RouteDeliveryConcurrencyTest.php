@@ -177,7 +177,7 @@ test('independent route operations serialize and recheck committed state', funct
                 // Test-only M02 writer takes the same endpoint locks before changing an assignment.
                 $db->table('iomdms.supervisors')->where('user_id', $supervisor)->lockForUpdate()->firstOrFail();
                 $db->table('iomdms.zones')->where('zone_id', $f['zone'])->lockForUpdate()->firstOrFail();
-                $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']);
+                $db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(assignmentTestCancellation());
                 break;
             case 'duplicate collection':
             case 'competing collection':

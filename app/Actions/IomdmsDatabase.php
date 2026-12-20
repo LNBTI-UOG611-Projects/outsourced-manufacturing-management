@@ -19,6 +19,8 @@ class IomdmsDatabase
             'database/migrations/2026_12_06_000001_create_stock_item_net_no_sequence.php',
             'database/migrations/2026_12_07_000000_create_stock_item_discrepancies_table.php',
             'database/migrations/2026_12_19_050618_upgrade_identity_to_shared_foundation.php',
+            'database/migrations/2026_12_19_220000_finalize_supervisor_zone_assignment_lifecycle.php',
+            'database/migrations/2026_12_20_070000_restore_scheduled_supervisor_renewals.php',
         ];
     }
 

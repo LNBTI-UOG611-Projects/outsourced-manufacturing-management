@@ -163,7 +163,7 @@ test('ineligible Supervisors cannot verify or open discrepancies', function (str
         'inactive account' => $actor->forceFill(['account_status' => 'deactivated'])->save(),
         'inactive staff' => DB::table('iomdms.company_staff')->where('user_id', $actor->user_id)->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),
         'missing profile' => $actor = User::factory()->create(['role' => UserRole::Supervisor]),
-        'unassigned' => DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']),
+        'unassigned' => DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(assignmentTestCancellation()),
     };
     $status = $condition === 'inactive account' ? 401 : 403;
     $this->actingAs($actor)->postJson(verifyNet($f['item']), ['confirmed' => true])->assertStatus($status);
@@ -259,12 +259,13 @@ describe('production monitoring', function () {
     });
 
     test('absent and conflicting assignments and invalid office profiles show no production data', function () {
+        legacyAssignmentConflicts();
         $f = verificationFixture();
         $other = verificationFixture();
-        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'cancelled']);
+        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(assignmentTestCancellation());
         $this->actingAs($f['supervisor'])->get(route('supervisor.dashboard'))
             ->assertInertia(fn (Assert $p) => $p->where('accessState', 'unassigned')->missing('results'));
-        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update(['status' => 'active', 'zone_id' => $other['zone']]);
+        DB::table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->update([...assignmentTestReactivation(), 'zone_id' => $other['zone']]);
         $this->get(route('supervisor.dashboard'))->assertInertia(fn (Assert $p) => $p->where('accessState', 'conflict')->missing('results'));
         $this->actingAs($f['worker'])->get(route('manager.dashboard'))->assertForbidden();
         $this->actingAs(User::factory()->create(['role' => UserRole::Driver]))->get(route('supervisor.dashboard'))->assertForbidden();
