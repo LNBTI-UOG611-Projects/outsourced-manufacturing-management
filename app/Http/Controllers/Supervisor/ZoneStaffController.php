@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Http\Controllers\Supervisor;
+
+use App\Accounts\SupervisorStaffAccess;
+use App\Actions\StaffOnboarding;
+use App\Http\Controllers\Controller;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class ZoneStaffController extends Controller
+{
+    public function __construct(private readonly SupervisorStaffAccess $access) {}
+
+    public function index(Request $request): Response
+    {
+        $actor = $this->access->actor($request);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:160'],
+            'role' => ['nullable', Rule::in(SupervisorStaffAccess::ROLES)],
+            'zone_id' => ['prohibited'],
+            'status' => ['prohibited'],
+        ]);
+        $query = $this->access->query($actor);
+        if (filled($filters['search'] ?? null)) {
+            $search = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search'])).'%';
+            $query->where(fn ($accounts) => $accounts->where('system_users.name', 'ilike', $search)->orWhere('system_users.email', 'ilike', $search));
+        }
+        if (filled($filters['role'] ?? null)) {
+            $query->where('system_users.role', $filters['role']);
+        }
+        $ids = (clone $query)->get()->filter(fn (User $account): bool => $this->access->verified($account))->modelKeys();
+        $accounts = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
+            ->paginate(15)->withQueryString();
+        $accounts->through(fn (User $account): array => $this->details($account));
+
+        return Inertia::render('supervisor/zone-staff', [
+            'accounts' => $accounts,
+            'filters' => ['search' => $filters['search'] ?? '', 'role' => $filters['role'] ?? '', 'status' => '', 'zone_id' => ''],
+            'roles' => [
+                ['value' => 'outside_worker', 'label' => 'Worker', 'employee_code_preview' => null],
+                ['value' => 'delivery_staff', 'label' => 'Delivery Staff', 'employee_code_preview' => null],
+            ],
+            'zones' => [],
+            'emptyMessage' => $this->access->currentAssignments($actor)->exists()
+                ? 'No verified staff match these filters in your assigned zone.'
+                : 'You do not currently have an assigned zone.',
+        ]);
+    }
+
+    public function show(Request $request, User $account): JsonResponse
+    {
+        return response()->json($this->details($this->access->target($request, $account)))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function photo(Request $request, User $account): StreamedResponse
+    {
+        $target = $this->access->target($request, $account);
+
+        return Storage::disk('local')->response(StaffOnboarding::photoPath($target), null, ['Cache-Control' => 'private, no-store']);
+    }
+
+    /** @return array<string, mixed> */
+    private function details(User $account): array
+    {
+        return [
+            ...$account->toArray(),
+            'profile_pic' => route('supervisor.zone-staff.photo', $account->getKey(), absolute: false).'?v='.hash('sha256', (string) $account->profile_pic),
+            'has_profile_photo' => true,
+            'setup_resend_available_at' => 0,
+        ];
+    }
+}

@@ -44,7 +44,7 @@ $assertTarget = static function (Connection $connection) use ($target): void {
 $database->transaction(function () use ($database, $assertTarget, $password): void {
     $assertTarget($database);
     $database->statement("SET LOCAL lock_timeout = '5s'");
-    $domainSchema = file_get_contents(__DIR__.'/IOMDMS_confirmed_schema.sql');
+    $domainSchema = file_get_contents(__DIR__.'/IOMDMS_bootstrap_schema_v1.sql');
     $identitySchema = file_get_contents(__DIR__.'/testing_identity_v1.sql');
     if ($domainSchema === false || $identitySchema === false) {
         throw new RuntimeException('The SQL baseline files are required.');

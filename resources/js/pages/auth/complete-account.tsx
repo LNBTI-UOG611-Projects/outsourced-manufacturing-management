@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { logout } from '@/routes';
 import { complete, location, photo, upload } from '@/routes/onboarding';
 import { notice, send } from '@/routes/verification';
+import { useProfilePhotoUpload } from '@/hooks/use-profile-photo-upload';
 
 type Worker = {
     address: string;
@@ -31,6 +32,8 @@ export default function CompleteAccount({
     const [locationError, setLocationError] = useState('');
     const [verificationSent, setVerificationSent] = useState(false);
     const [photoVersion, setPhotoVersion] = useState(0);
+    const { photoError, validatePhoto, handlePhotoHttpException } =
+        useProfilePhotoUpload();
     const coordinates = useForm({ latitude: 0, longitude: 0 });
     const canEdit = verified && passwordEstablished;
     const hasLocation = worker?.latitude != null && worker.longitude != null;
@@ -154,6 +157,7 @@ export default function CompleteAccount({
                     )}
                     <Form
                         {...upload.form()}
+                        onHttpException={handlePhotoHttpException}
                         onSuccess={() => setPhotoVersion((value) => value + 1)}
                         resetOnSuccess
                         className="space-y-2"
@@ -167,16 +171,17 @@ export default function CompleteAccount({
                                     id="photo"
                                     name="photo"
                                     type="file"
+                                    onChange={validatePhoto}
                                     accept="image/jpeg,image/png,image/webp"
                                     required
                                     disabled={!canEdit || processing}
                                 />
-                                {errors.photo && (
+                                {(photoError || errors.photo) && (
                                     <p
                                         role="alert"
                                         className="text-sm text-brand-red"
                                     >
-                                        {errors.photo}
+                                        {photoError || errors.photo}
                                     </p>
                                 )}
                                 <Button

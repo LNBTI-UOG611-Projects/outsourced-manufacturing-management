@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\IomdmsDatabase;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -11,10 +12,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (DB::connection()->getDriverName() !== 'pgsql'
-            || in_array(DB::scalar('SELECT current_database()'), ['iomdms', 'iomdms_vismal_demo'], true)) {
-            throw new RuntimeException('Identity migration requires PostgreSQL and cannot alter the preserved development or demo database.');
-        }
+        IomdmsDatabase::assertIdentityMigrationTarget(DB::connection());
         DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
         DB::statement('LOCK TABLE iomdms.system_users, iomdms.company_staff, iomdms.delivery_staff IN ACCESS EXCLUSIVE MODE');
         $legacyUsers = ! Schema::hasColumn('iomdms.system_users', 'password_set_at');

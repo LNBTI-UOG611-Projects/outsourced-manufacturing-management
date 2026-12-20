@@ -4,6 +4,22 @@ Integrated Outsourced Manufacturing and Distribution Management System.
 
 The agreed development foundation will be integrated through **TempMain** after review. Work on individual development branches. Do not modify the original `main` branch as part of foundation preparation.
 
+## Avishka's existing local setup
+
+Work on `work/avishka`. Preserve `iomdms` and its normal `.env` configuration. Guarded automated tests use `iomdms_test`; manual testing reuses the existing database renamed to `iomdms_avishka_manual`, through the existing isolated launcher on port 8019. Do not create replacement databases or point the normal development environment at the manual database.
+
+Start the existing manual environment with the following local command. Use `-Stop` to stop only that server. The launcher verifies the actual manual database through Laravel before startup, uses the log mailer, and does not publish a database-verification HTTP endpoint.
+
+```powershell
+& (Join-Path $env:TEMP 'iomdms-weekly-stock-demo\Start-WeeklyStockDemo.ps1')
+```
+
+The preserved `iomdms` database retains its legacy identity schema and is not a compatible runtime target for the integrated foundation. Use the isolated manual environment for browser work. Do not run migrations against the preserved database to resolve this intentional separation.
+
+Develop and verify assigned features on the responsible developer's branch. Avishka uses `work/avishka`, Vismal uses `work/vismal`, and Abishek uses `work/abhishek`. Use an explicitly approved feature branch when needed. Commit and push completed features to the responsible developer's branch after individual review.
+
+Keep the shared authentication and dashboard foundation on `main`. Pull requests into `main` require explicit team approval during final integration. Coordinate shared schema changes and cross-module dependencies with the team, and preserve all approved targeted migrations in version control. Individual feature acceptance and final integration acceptance are separate milestones.
+
 ## Local PostgreSQL setup
 
 Use a new, explicitly named PostgreSQL database. Do not initialize, reset or migrate the preserved `iomdms`, `iomdms_vismal_demo` or another developer's database.
@@ -19,7 +35,7 @@ Use a new, explicitly named PostgreSQL database. Do not initialize, reset or mig
 
 4. Point the developer environment's `DB_CONNECTION=pgsql` and `DB_DATABASE=iomdms_tempmain_dev` at that database. Leave `DB_URL` unset when using the separate connection fields. Build assets with `npm run build`.
 
-The initializer imports the versioned confirmed domain SQL and applies the eight selected migrations. It refuses a nonempty database. It does not create application accounts, zones or business fixtures. Initial Admin provisioning remains an explicitly authorized team responsibility.
+The initializer imports the versioned confirmed domain SQL and applies the ten selected migrations, including the Supervisor assignment lifecycle and scheduled-renewal status correction. It refuses a nonempty database. It does not create application accounts, zones or business fixtures. Initial Admin provisioning remains an explicitly authorized team responsibility.
 
 Use the [database setup and upgrade guide](database/sql/README.md) for the identity contract, existing-data backfills, overlay adoption and verification instructions. `composer run setup` no longer runs database migrations automatically.
 
@@ -27,7 +43,7 @@ Do not use plain `php artisan migrate` for initial setup: the starter migrations
 
 ## Verification
 
-Create a separate local `iomdms_test` database once with `createdb --host=127.0.0.1 --port=5432 --username=postgres iomdms_test` if it does not already exist. Verify that its configured server is exclusively controlled for testing. Feature tests use only the guarded PostgreSQL `iomdms_test` database. The refresh verifies the actual connected database before resetting it and applies the same eight migrations used by initialization. Never point tests at a development, demo or shared integration database.
+Create a separate local `iomdms_test` database once with `createdb --host=127.0.0.1 --port=5432 --username=postgres iomdms_test` if it does not already exist. Verify that its configured server is exclusively controlled for testing. Feature tests use only the guarded PostgreSQL `iomdms_test` database. The refresh verifies the actual connected database before resetting it and applies the same ten migrations used by initialization. Never point tests at a development, demo or shared integration database.
 
 ```powershell
 php artisan test --compact

@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import { ClipboardList, House, Menu, Package, Wallet } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { dashboard } from '@/routes/worker';
+import { index as weeklyStock } from '@/routes/worker/weekly-stock';
 export default function WorkerBottomNavigation({
     moreOpen,
     onMore,
@@ -11,6 +12,7 @@ export default function WorkerBottomNavigation({
 }) {
     const { url } = usePage();
     const home = url.split('?')[0] === dashboard.url();
+    const stock = url.split('?')[0] === weeklyStock.url();
     const itemClass =
         'flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white';
     return (
@@ -32,8 +34,20 @@ export default function WorkerBottomNavigation({
                     <House aria-hidden="true" className="size-5" />
                     Home
                 </Link>
+                <Link
+                    href={weeklyStock()}
+                    aria-current={stock && !moreOpen ? 'page' : undefined}
+                    className={cn(
+                        itemClass,
+                        stock && !moreOpen
+                            ? 'bg-white/15 text-white'
+                            : 'text-white/70',
+                    )}
+                >
+                    <Package aria-hidden="true" className="size-5" />
+                    Stock
+                </Link>
                 {[
-                    { title: 'Stock', icon: Package },
                     { title: 'Requests', icon: ClipboardList },
                     { title: 'Earnings', icon: Wallet },
                 ].map((item) => (
@@ -59,7 +73,7 @@ export default function WorkerBottomNavigation({
                     aria-controls="worker-more-menu"
                     className={cn(
                         itemClass,
-                        moreOpen || !home
+                        moreOpen || (!home && !stock)
                             ? 'bg-white/15 text-white'
                             : 'text-white/70',
                     )}

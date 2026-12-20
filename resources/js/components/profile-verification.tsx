@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { location, photo, upload } from '@/routes/onboarding';
+import { useProfilePhotoUpload } from '@/hooks/use-profile-photo-upload';
 
 export type WorkerProfile = {
     address: string;
@@ -31,6 +32,8 @@ export default function ProfileVerification({
     const [version, setVersion] = useState(0);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const { photoError, validatePhoto, handlePhotoHttpException } =
+        useProfilePhotoUpload();
     const coordinates = useForm({ latitude: 0, longitude: 0 });
     const hasLocation =
         worker !== null &&
@@ -122,6 +125,7 @@ export default function ProfileVerification({
                                 </summary>
                                 <Form
                                     {...upload.form()}
+                                    onHttpException={handlePhotoHttpException}
                                     options={{ preserveScroll: true }}
                                     resetOnSuccess
                                     onSuccess={() =>
@@ -141,18 +145,19 @@ export default function ProfileVerification({
                                                 id="profile-photo"
                                                 name="photo"
                                                 type="file"
+                                                onChange={validatePhoto}
                                                 accept="image/jpeg,image/png,image/webp"
                                                 required
                                                 disabled={
                                                     !canEdit || processing
                                                 }
                                             />
-                                            {errors.photo && (
+                                            {(photoError || errors.photo) && (
                                                 <p
                                                     role="alert"
                                                     className="text-sm text-brand-red"
                                                 >
-                                                    {errors.photo}
+                                                    {photoError || errors.photo}
                                                 </p>
                                             )}
                                             <Button

@@ -1,9 +1,59 @@
 import { Link, usePage } from '@inertiajs/react';
 import { LogOut } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cn } from '@/lib/utils';
 import { logout } from '@/routes';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
+
+function TaskbarLabel({
+    title,
+    expanded,
+    className,
+}: {
+    title: string;
+    expanded: boolean;
+    className: string;
+}) {
+    const container = useRef<HTMLSpanElement>(null);
+    const text = useRef<HTMLSpanElement>(null);
+    const [overflow, setOverflow] = useState(0);
+
+    useEffect(() => {
+        const label = container.current;
+        const content = text.current;
+        if (!label || !content) return;
+        const measure = () =>
+            setOverflow(
+                label.clientWidth > 0
+                    ? Math.max(0, content.scrollWidth - label.clientWidth)
+                    : 0,
+            );
+        const observer = new ResizeObserver(measure);
+        observer.observe(label);
+        observer.observe(content);
+        measure();
+        return () => observer.disconnect();
+    }, [title]);
+
+    return (
+        <span
+            ref={container}
+            className={cn('application-taskbar-label', className)}
+            data-expanded={expanded}
+            data-overflow={overflow > 0}
+            style={
+                {
+                    '--taskbar-label-shift': `-${overflow}px`,
+                    '--taskbar-label-duration': `${Math.max(5, overflow / 20 + 3)}s`,
+                } as CSSProperties
+            }
+        >
+            <span ref={text} className="inline-block w-max">
+                {title}
+            </span>
+        </span>
+    );
+}
 
 export default function TabletTaskbar({
     navigation,
@@ -40,14 +90,14 @@ export default function TabletTaskbar({
                                 aria-hidden="true"
                                 className="size-5 shrink-0"
                             />
-                            <span
+                            <TaskbarLabel
+                                title={item.title}
+                                expanded={expanded}
                                 className={cn(
                                     labelClass,
                                     expanded && 'ml-2 max-w-32 opacity-100',
                                 )}
-                            >
-                                {item.title}
-                            </span>
+                            />
                         </>
                     );
                     return (
@@ -101,7 +151,11 @@ export default function TabletTaskbar({
                 )}
             >
                 <LogOut aria-hidden="true" className="size-5 shrink-0" />
-                <span className={labelClass}>Logout</span>
+                <TaskbarLabel
+                    title="Logout"
+                    expanded={false}
+                    className={labelClass}
+                />
             </Link>
         </nav>
     );

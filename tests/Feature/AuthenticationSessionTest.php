@@ -7,6 +7,10 @@ use Illuminate\Support\Facades\Password;
 use Inertia\Testing\AssertableInertia;
 use PragmaRX\Google2FA\Google2FA;
 
+beforeEach(function () {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+});
+
 test('authenticated users cannot switch accounts through stale login pages', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     $manager = completedStaffTestUser('manager');
@@ -37,6 +41,7 @@ test('logout invalidates session data and prevents later protected access', func
 });
 
 test('logout and login as another role shares only the new identity', function () {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $admin = User::factory()->create(['role' => 'admin']);
     $manager = completedStaffTestUser('manager');
     $this->actingAs($admin)->post(route('logout'));

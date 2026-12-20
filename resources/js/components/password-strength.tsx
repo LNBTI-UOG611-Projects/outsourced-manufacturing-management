@@ -1,6 +1,6 @@
 export function isStrongPassword(value: string): boolean {
     return (
-        value.length >= 12 &&
+        value.length >= 8 &&
         /[A-Z]/.test(value) &&
         /[a-z]/.test(value) &&
         /[0-9]/.test(value) &&
@@ -11,7 +11,7 @@ export function isStrongPassword(value: string): boolean {
 export default function PasswordStrength({ value }: { value: string }) {
     const strong = isStrongPassword(value);
     const score = [
-        value.length >= 12,
+        value.length >= 8,
         /[A-Z]/.test(value),
         /[a-z]/.test(value),
         /[0-9]/.test(value),
@@ -57,8 +57,8 @@ export default function PasswordStrength({ value }: { value: string }) {
                 {label}
             </p>
             <p className="text-xs text-ash-500">
-                At least 12 characters, uppercase and lowercase letters, a
-                number and a symbol.
+                At least 8 characters, uppercase and lowercase letters, a number
+                and a symbol.
             </p>
         </div>
     );

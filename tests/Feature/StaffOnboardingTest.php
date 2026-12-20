@@ -11,6 +11,10 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia;
 
+beforeEach(function () {
+    DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+});
+
 function registrationPayload(string $role): array
 {
     $payload = ['name' => 'Registered staff', 'email' => $role.'@example.test', 'role' => $role, 'confirmed' => true, 'contact_no' => '0771234567', 'nic' => $role === 'manager' ? '123456789V' : '987654321V', 'description' => 'Registration fixture'];

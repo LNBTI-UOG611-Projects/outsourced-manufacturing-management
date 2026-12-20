@@ -1,25 +1,15 @@
 import {
-    Bell,
-    CalendarCheck,
-    CalendarDays,
-    CalendarOff,
     ClipboardList,
     LayoutDashboard,
-    MapPinned,
     Package,
-    PackageCheck,
-    Route,
-    Truck,
-    UserRound,
     UsersRound,
-    Wrench,
 } from 'lucide-react';
 import { dashboard } from '@/routes/supervisor';
-import { index as journeys } from '@/routes/supervisor/journeys';
-import { index as routes } from '@/routes/supervisor/routes';
-import { index as vehicles } from '@/routes/supervisor/vehicles';
-import { edit as profile } from '@/routes/profile';
+import { index as qualificationsCapacity } from '@/routes/supervisor/qualifications-capacity';
+import { index as zoneStaff } from '@/routes/supervisor/zone-staff';
+import { index as stockAssignment } from '@/routes/supervisor/stock-assignment';
 import type { ApplicationNavigationGroup } from '@/types/application-navigation';
+
 export const supervisorNavigation: ApplicationNavigationGroup[] = [
     {
         label: 'Workspace',
@@ -29,41 +19,17 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
                 href: dashboard.url(),
                 icon: LayoutDashboard,
             },
-        ],
-    },
-    {
-        label: 'Workforce & Production',
-        items: [
-            { title: 'Workers & Capacity', icon: UsersRound },
-            { title: 'Weekly Stock', icon: Package },
-            { title: 'Net Progress', icon: ClipboardList },
-        ],
-    },
-    {
-        label: 'Distribution',
-        items: [
-            { title: 'Routes & Stops', href: routes.url(), icon: Route },
-            { title: 'Vehicles & Drivers', href: vehicles.url(), icon: Truck },
+            { title: 'Zone Staff', href: zoneStaff.url(), icon: UsersRound },
             {
-                title: 'Journey Assignments',
-                href: journeys.url(),
-                icon: CalendarDays,
+                title: 'Stock Assignment',
+                href: stockAssignment.url(),
+                icon: Package,
             },
-            { title: 'Live GPS Tracking', icon: MapPinned },
-            { title: 'Stock Handovers', icon: PackageCheck },
+            {
+                title: 'Qualifications & Capacity',
+                href: qualificationsCapacity.url(),
+                icon: ClipboardList,
+            },
         ],
-    },
-    {
-        label: 'Requests',
-        items: [
-            { title: 'Worker Availability', icon: CalendarCheck },
-            { title: 'Driver Leave', icon: CalendarOff },
-            { title: 'Equipment Requests', icon: Wrench },
-        ],
-    },
-    { label: 'Communication', items: [{ title: 'Notifications', icon: Bell }] },
-    {
-        label: 'Account',
-        items: [{ title: 'My Profile', href: profile.url(), icon: UserRound }],
     },
 ];
