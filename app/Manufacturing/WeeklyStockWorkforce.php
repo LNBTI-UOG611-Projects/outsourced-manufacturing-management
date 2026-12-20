@@ -2,6 +2,7 @@
 
 namespace App\Manufacturing;
 
+use App\Actions\StaffOnboarding;
 use App\UserRole;
 use App\Zones\AssignmentPeriod;
 use Carbon\CarbonImmutable;
@@ -71,7 +72,7 @@ class WeeklyStockWorkforce
             ->where('account.role', UserRole::Supervisor->value)
             ->where('account.account_status', 'active')
             ->whereNotNull('account.email_verified_at')
-            ->where('staff.onboarding_status', 'completed')->whereNotNull('account.password_set_at');
+            ->whereRaw(StaffOnboarding::completedStatusSql())->whereNotNull('account.password_set_at');
 
         if ($lock) {
             $query->lock('FOR SHARE OF staff, account');
@@ -174,7 +175,7 @@ class WeeklyStockWorkforce
         return $query->where('account.role', UserRole::Worker->value)
             ->whereNotNull('account.email_verified_at')
             ->where('account.account_status', 'active')
-            ->where('staff.onboarding_status', 'completed')->whereNotNull('account.password_set_at');
+            ->whereRaw(StaffOnboarding::completedStatusSql())->whereNotNull('account.password_set_at');
     }
 
     private function activeAssignmentsOverlapping(CarbonImmutable $start, CarbonImmutable $end): Builder

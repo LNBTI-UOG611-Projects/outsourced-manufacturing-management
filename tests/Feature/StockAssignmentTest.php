@@ -218,7 +218,8 @@ test('draft edits revalidate capacity and stale versions cannot overwrite a plan
     $this->assertDatabaseCount('iomdms.stock_items', 0);
 });
 
-test('qualification eligibility and verified zone ownership apply to all writes', function (string $reason) {
+test('qualification eligibility and verified zone ownership apply to all writes with the required photo policy', function (string $reason) {
+    config(['onboarding.profile_photo_required' => true]);
     $stock = createStockPlan($this);
     match ($reason) {
         'zone' => DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->update(['zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other', 'delivery_day' => 1], 'zone_id')]),

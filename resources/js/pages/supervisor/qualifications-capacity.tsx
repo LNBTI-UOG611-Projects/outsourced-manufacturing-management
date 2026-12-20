@@ -28,7 +28,7 @@ type Worker = {
     user_id: string;
     name: string;
     employee_code: string;
-    profile_pic: string;
+    profile_pic: string | null;
     qualifications: Qualification[];
 };
 type Draft = {
@@ -205,7 +205,10 @@ export default function QualificationsCapacity({
                                     <header className="flex min-w-0 items-center gap-3">
                                         <Avatar className="size-14 shrink-0">
                                             <AvatarImage
-                                                src={worker.profile_pic}
+                                                src={
+                                                    worker.profile_pic ??
+                                                    undefined
+                                                }
                                                 alt={worker.name}
                                             />
                                             <AvatarFallback className="bg-brand-blue-light font-semibold text-brand-blue">

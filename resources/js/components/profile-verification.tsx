@@ -1,4 +1,5 @@
-import { Form, useForm } from '@inertiajs/react';
+import { Form, useForm, usePage } from '@inertiajs/react';
+import type { Auth } from '@/types/auth';
 import { useState } from 'react';
 import { Pencil, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,9 @@ export default function ProfileVerification({
     name?: string;
     role?: string;
 }) {
+    const { auth } = usePage<{ auth: Auth }>().props;
+    const photoRequired =
+        auth.user.role === 'admin' || auth.profile_photo_required;
     const [version, setVersion] = useState(0);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -107,7 +111,7 @@ export default function ProfileVerification({
                                     {role}
                                 </p>
                             )}
-                            {!hasPhoto && (
+                            {!hasPhoto && photoRequired && (
                                 <p className="mt-3 text-sm font-medium text-brand-red">
                                     Profile photo required. Add a photo to
                                     verify your account.
@@ -121,7 +125,7 @@ export default function ProfileVerification({
                                     />
                                     {hasPhoto
                                         ? 'Change picture'
-                                        : 'Add required photo'}
+                                        : 'Add picture'}
                                 </summary>
                                 <Form
                                     {...upload.form()}
@@ -136,7 +140,11 @@ export default function ProfileVerification({
                                     {({ processing, errors }) => (
                                         <>
                                             <Label htmlFor="profile-photo">
-                                                Profile photo (required)
+                                                Profile photo (
+                                                {photoRequired
+                                                    ? 'Required'
+                                                    : 'Optional'}
+                                                )
                                             </Label>
                                             <p className="text-xs text-ash-500">
                                                 JPG, PNG or WebP, up to 4 MB

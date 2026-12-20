@@ -34,8 +34,8 @@ final class StaffAccountController extends Controller
             'zone_id' => ['nullable', 'uuid', Rule::exists(DB::getDefaultConnection().'.iomdms.zones', 'zone_id')],
         ]);
         $query = AccountDirectory::query()->whereIn('system_users.role', ManagerStaffAccess::ROLES)
-            ->where('staff.onboarding_status', 'completed')->whereNotNull('system_users.email_verified_at')
-            ->whereNotNull('system_users.password_set_at')->whereNotNull('system_users.profile_pic');
+            ->whereRaw(StaffOnboarding::completedStatusSql('staff', 'system_users'))->whereNotNull('system_users.email_verified_at')
+            ->whereNotNull('system_users.password_set_at')->when(StaffOnboarding::photoRequired(), fn ($query) => $query->whereNotNull('system_users.profile_pic'));
         if (filled($filters['search'] ?? null)) {
             $search = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search'])).'%';
             $query->where(fn ($accounts) => $accounts->where('system_users.name', 'ilike', $search)->orWhere('system_users.email', 'ilike', $search));
@@ -62,8 +62,8 @@ final class StaffAccountController extends Controller
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $user): array => [
             ...$user->toArray(),
-            'profile_pic' => route('manager.staff-accounts.photo', $user->getKey(), absolute: false).'?v='.hash('sha256', (string) $user->profile_pic),
-            'has_profile_photo' => true,
+            'profile_pic' => StaffOnboarding::hasPhoto($user) ? route('manager.staff-accounts.photo', $user->getKey(), absolute: false).'?v='.hash('sha256', (string) $user->profile_pic) : null,
+            'has_profile_photo' => StaffOnboarding::hasPhoto($user),
             'setup_resend_available_at' => 0,
         ]);
 
@@ -87,6 +87,8 @@ final class StaffAccountController extends Controller
     {
         $this->access->actor($request);
         $this->access->target($account);
+
+        abort_unless(StaffOnboarding::hasPhoto($account), 404);
 
         return Storage::disk('local')->response(StaffOnboarding::photoPath($account), null, ['Cache-Control' => 'private, no-store']);
     }

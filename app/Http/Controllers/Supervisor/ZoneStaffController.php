@@ -64,6 +64,8 @@ class ZoneStaffController extends Controller
     {
         $target = $this->access->target($request, $account);
 
+        abort_unless(StaffOnboarding::hasPhoto($target), 404);
+
         return Storage::disk('local')->response(StaffOnboarding::photoPath($target), null, ['Cache-Control' => 'private, no-store']);
     }
 
@@ -72,8 +74,8 @@ class ZoneStaffController extends Controller
     {
         return [
             ...$account->toArray(),
-            'profile_pic' => route('supervisor.zone-staff.photo', $account->getKey(), absolute: false).'?v='.hash('sha256', (string) $account->profile_pic),
-            'has_profile_photo' => true,
+            'profile_pic' => StaffOnboarding::hasPhoto($account) ? route('supervisor.zone-staff.photo', $account->getKey(), absolute: false).'?v='.hash('sha256', (string) $account->profile_pic) : null,
+            'has_profile_photo' => StaffOnboarding::hasPhoto($account),
             'setup_resend_available_at' => 0,
         ];
     }

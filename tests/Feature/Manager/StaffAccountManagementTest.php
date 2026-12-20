@@ -35,7 +35,8 @@ test('Manager lists verified staff of each allowed role, including deactivated a
     $this->get(route('manager.staff-accounts.photo', $target))->assertOk()->assertHeader('cache-control', 'max-age=0, must-revalidate, no-store, private');
 })->with(['supervisor', 'outside_worker', 'delivery_staff'])->with(['active', 'deactivated']);
 
-test('incomplete staff identities are excluded from lists, photos, responsibility reads and writes', function (string $missing, string $status) {
+test('incomplete staff identities are excluded from lists, photos, responsibility reads and writes with the required photo policy', function (string $missing, string $status) {
+    config(['onboarding.profile_photo_required' => true]);
     $role = $missing === 'location' ? 'outside_worker' : 'supervisor';
     $target = completedStaffTestUser($role, ['account_status' => $status]);
     match ($missing) {
@@ -174,7 +175,8 @@ test('unresolved item custody blocks a Driver even after the route header is com
     }
 });
 
-test('eligibility is rechecked after a profile was previously viewed', function () {
+test('eligibility is rechecked after a profile was previously viewed with the required photo policy', function () {
+    config(['onboarding.profile_photo_required' => true]);
     $target = completedStaffTestUser('supervisor');
     $this->getJson(route('manager.staff-accounts.responsibilities', $target))->assertOk();
     Storage::disk('local')->delete(StaffOnboarding::photoPath($target));
@@ -226,7 +228,8 @@ test('other roles cannot use any Manager staff endpoint', function (string $role
     $this->putJson(route('manager.staff-accounts.status', $target), managerStaffStatus())->assertForbidden();
 })->with(['admin', 'supervisor', 'outside_worker', 'delivery_staff']);
 
-test('guest and incomplete Manager identities cannot retrieve staff', function (string $fault, int $status) {
+test('guest and incomplete Manager identities cannot retrieve staff with the required photo policy', function (string $fault, int $status) {
+    config(['onboarding.profile_photo_required' => true]);
     match ($fault) {
         'guest' => auth()->logout(),
         'inactive' => $this->manager->forceFill(['account_status' => 'deactivated'])->save(),

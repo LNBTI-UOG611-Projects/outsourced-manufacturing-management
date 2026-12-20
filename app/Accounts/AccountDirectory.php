@@ -2,6 +2,7 @@
 
 namespace App\Accounts;
 
+use App\Actions\StaffOnboarding;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -36,7 +37,7 @@ final class AccountDirectory
                 WHEN system_users.role = 'supervisor' AND supervisor_profile.user_id IS NULL THEN 'incomplete'
                 WHEN system_users.role = 'delivery_staff' AND driver_profile.user_id IS NULL THEN 'incomplete'
                 WHEN system_users.role = 'outside_worker' AND worker_profile.user_id IS NULL THEN 'incomplete'
-                WHEN staff.onboarding_status = 'completed' THEN 'complete'
+                WHEN ".StaffOnboarding::completedStatusSql('staff', 'system_users')." THEN 'complete'
                 ELSE 'pending' END AS profile_state");
     }
 }

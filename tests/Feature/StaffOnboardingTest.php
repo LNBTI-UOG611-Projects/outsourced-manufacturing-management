@@ -204,7 +204,7 @@ test('staff can use their workspace while profile verification remains pending a
             ->where('auth.user.account_verification_required', false));
 });
 
-test('every role requires a stored profile photo for account verification without blocking its workspace', function (string $role, string $dashboard) {
+test('staff photos are optional for verification while Admin photo behavior is unchanged', function (string $role, string $dashboard) {
     Storage::fake('local');
     $user = $role === 'admin'
         ? User::factory()->create(['role' => $role])
@@ -213,7 +213,7 @@ test('every role requires a stored profile photo for account verification withou
 
     $this->actingAs($user)->get(route($dashboard))->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page
-            ->where('auth.user.account_verification_required', true));
+            ->where('auth.user.account_verification_required', $role === 'admin'));
     $this->get(route('profile.edit'))->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page->where('hasPhoto', false));
 
