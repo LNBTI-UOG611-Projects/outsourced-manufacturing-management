@@ -1,12 +1,14 @@
-import { Form, useForm, usePage } from '@inertiajs/react';
+import { Form, usePage } from '@inertiajs/react';
 import type { Auth } from '@/types/auth';
 import { useState } from 'react';
 import { Pencil, UserRound } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { location, photo, upload } from '@/routes/onboarding';
+import { photo, upload } from '@/routes/onboarding';
 import { useProfilePhotoUpload } from '@/hooks/use-profile-photo-upload';
+import ManufacturingLocationPicker from '@/components/manufacturing-location-picker';
+import { manufacturingPoint } from '@/lib/manufacturing-location';
 
 export type WorkerProfile = {
     address: string;
@@ -34,52 +36,11 @@ export default function ProfileVerification({
     const photoRequired =
         auth.user.role === 'admin' || auth.profile_photo_required;
     const [version, setVersion] = useState(0);
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState('');
     const { photoError, validatePhoto, handlePhotoHttpException } =
         useProfilePhotoUpload();
-    const coordinates = useForm({ latitude: 0, longitude: 0 });
     const hasLocation =
         worker !== null &&
-        worker.latitude !== null &&
-        worker.longitude !== null &&
-        Number.isFinite(Number(worker.latitude)) &&
-        Number.isFinite(Number(worker.longitude)) &&
-        Math.abs(Number(worker.latitude)) <= 90 &&
-        Math.abs(Number(worker.longitude)) <= 180;
-    function capture() {
-        setError('');
-        if (!window.isSecureContext || !navigator.geolocation) {
-            setError(
-                'Location capture requires HTTPS or localhost and a supported browser.',
-            );
-            return;
-        }
-        setBusy(true);
-        navigator.geolocation.getCurrentPosition(
-            ({ coords }) => {
-                coordinates.transform(() => ({
-                    latitude: coords.latitude,
-                    longitude: coords.longitude,
-                }));
-                coordinates.post(location.url(), {
-                    preserveScroll: true,
-                    onFinish: () => setBusy(false),
-                });
-            },
-            ({ code }) => {
-                setBusy(false);
-                setError(
-                    code === 1
-                        ? 'Allow location permission in your browser and try again.'
-                        : code === 3
-                          ? 'Location capture timed out. Try again.'
-                          : 'Location is unavailable. Try again.',
-                );
-            },
-            { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-        );
-    }
+        manufacturingPoint(worker.latitude, worker.longitude) !== null;
 
     return (
         <div className="space-y-6">
@@ -205,22 +166,10 @@ export default function ProfileVerification({
                             Location recorded
                         </p>
                     )}
-                    <Button
-                        type="button"
-                        disabled={!canEdit || busy}
-                        onClick={capture}
-                    >
-                        {busy ? 'Capturing...' : 'Capture my location'}
-                    </Button>
-                    {(error ||
-                        coordinates.errors.latitude ||
-                        coordinates.errors.longitude) && (
-                        <p role="alert" className="text-sm text-brand-red">
-                            {error ||
-                                coordinates.errors.latitude ||
-                                coordinates.errors.longitude}
-                        </p>
-                    )}
+                    <ManufacturingLocationPicker
+                        worker={worker}
+                        disabled={!canEdit}
+                    />
                 </section>
             )}
             {!canEdit && (

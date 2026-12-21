@@ -1,13 +1,15 @@
-import { Form, Head, Link, useForm, usePage } from '@inertiajs/react';
+import { Form, Head, Link, usePage } from '@inertiajs/react';
 import type { Auth } from '@/types/auth';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { logout } from '@/routes';
-import { complete, location, photo, upload } from '@/routes/onboarding';
+import { complete, photo, upload } from '@/routes/onboarding';
 import { notice, send } from '@/routes/verification';
 import { useProfilePhotoUpload } from '@/hooks/use-profile-photo-upload';
+import ManufacturingLocationPicker from '@/components/manufacturing-location-picker';
+import { manufacturingPoint } from '@/lib/manufacturing-location';
 
 type Worker = {
     address: string;
@@ -29,51 +31,16 @@ export default function CompleteAccount({
     worker: Worker | null;
     isWorker: boolean;
 }) {
-    const [locating, setLocating] = useState(false);
-    const [locationError, setLocationError] = useState('');
     const [verificationSent, setVerificationSent] = useState(false);
     const { auth } = usePage<{ auth: Auth }>().props;
     const photoRequired = auth.profile_photo_required;
     const [photoVersion, setPhotoVersion] = useState(0);
     const { photoError, validatePhoto, handlePhotoHttpException } =
         useProfilePhotoUpload();
-    const coordinates = useForm({ latitude: 0, longitude: 0 });
     const canEdit = verified && passwordEstablished;
-    const hasLocation = worker?.latitude != null && worker.longitude != null;
-
-    function captureLocation() {
-        setLocationError('');
-        if (!window.isSecureContext || !navigator.geolocation) {
-            setLocationError(
-                'Location capture requires a supported browser and a secure connection.',
-            );
-            return;
-        }
-        setLocating(true);
-        navigator.geolocation.getCurrentPosition(
-            ({ coords }) => {
-                coordinates.transform(() => ({
-                    latitude: coords.latitude,
-                    longitude: coords.longitude,
-                }));
-                coordinates.post(location.url(), {
-                    preserveScroll: true,
-                    onFinish: () => setLocating(false),
-                });
-            },
-            ({ code }) => {
-                setLocating(false);
-                setLocationError(
-                    code === 1
-                        ? 'Location permission was denied. Allow location access in your browser and retry.'
-                        : code === 3
-                          ? 'Location capture timed out. Try again.'
-                          : 'Your location is currently unavailable. Try again.',
-                );
-            },
-            { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-        );
-    }
+    const hasLocation =
+        worker !== null &&
+        manufacturingPoint(worker.latitude, worker.longitude) !== null;
 
     return (
         <main className="min-h-dvh bg-ash-100 p-4 text-soft-black sm:p-8">
@@ -213,40 +180,18 @@ export default function CompleteAccount({
                                 <p className="text-sm text-ash-600">
                                     {worker.address}, {worker.zone_name}
                                 </p>
-                                <p className="text-sm text-ash-600">
-                                    Allow location access to record your current
-                                    coordinates for this site.
-                                </p>
-                                {hasLocation && (
-                                    <p
-                                        role="status"
-                                        className="text-sm text-brand-blue"
-                                    >
-                                        Coordinates saved.
-                                    </p>
-                                )}
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={captureLocation}
-                                    disabled={!canEdit || locating}
+                                <p
+                                    role="status"
+                                    className={`text-sm ${hasLocation ? 'text-brand-blue' : 'text-brand-red'}`}
                                 >
-                                    {locating
-                                        ? 'Capturing location…'
-                                        : 'Capture my location'}
-                                </Button>
-                                {(locationError ||
-                                    coordinates.errors.latitude ||
-                                    coordinates.errors.longitude) && (
-                                    <p
-                                        role="alert"
-                                        className="text-sm text-brand-red"
-                                    >
-                                        {locationError ||
-                                            coordinates.errors.latitude ||
-                                            coordinates.errors.longitude}
-                                    </p>
-                                )}
+                                    {hasLocation
+                                        ? 'Coordinates saved.'
+                                        : 'Location setup pending. Choose your manufacturing location to continue.'}
+                                </p>
+                                <ManufacturingLocationPicker
+                                    worker={worker}
+                                    disabled={!canEdit}
+                                />
                             </>
                         ) : (
                             <p className="text-sm text-brand-red">

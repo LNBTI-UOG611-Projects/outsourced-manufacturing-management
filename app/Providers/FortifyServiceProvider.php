@@ -74,6 +74,13 @@ class FortifyServiceProvider extends ServiceProvider
                             'onboarding_status' => 'completed',
                             'onboarding_completed_at' => now(),
                         ]);
+                } elseif ($user->supportedRole() === UserRole::Worker) {
+                    // Keep legacy completion flags from bypassing missing location setup.
+                    DB::table('iomdms.company_staff')->where('user_id', $user->user_id)
+                        ->where('onboarding_status', 'completed')->update([
+                            'onboarding_status' => 'pending',
+                            'onboarding_completed_at' => null,
+                        ]);
                 }
 
                 if (filled($user->two_factor_secret)) {
