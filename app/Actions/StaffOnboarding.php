@@ -27,11 +27,14 @@ class StaffOnboarding
             }
         }
         $completed = "$staff.onboarding_status = 'completed'".($requireTimestamp ? " AND $staff.onboarding_completed_at IS NOT NULL" : '');
+        $location = "($account.role <> 'outside_worker' OR EXISTS (SELECT 1 FROM iomdms.outside_workers location_profile
+            WHERE location_profile.user_id = $account.user_id
+            AND location_profile.latitude BETWEEN -90 AND 90 AND location_profile.longitude BETWEEN -180 AND 180))";
         if (self::photoRequired()) {
-            return "($completed)";
+            return "(($completed) AND $location)";
         }
 
-        return "(($completed) OR ($staff.onboarding_status = 'pending'
+        return "($location AND (($completed) OR ($staff.onboarding_status = 'pending'
             AND $account.account_status = 'active' AND $account.email_verified_at IS NOT NULL
             AND $account.password_set_at IS NOT NULL AND btrim($staff.employee_code) <> ''
             AND btrim($staff.contact_no) <> '' AND btrim($staff.nic) <> ''
@@ -45,7 +48,7 @@ class StaffOnboarding
                     JOIN iomdms.zones oz ON oz.zone_id = op.zone_id
                     JOIN iomdms.vehicles ov ON ov.owner_delivery_staff_id = op.user_id
                     WHERE op.user_id = $account.user_id AND btrim(op.licence_no) <> '' AND btrim(ov.number) <> ''))
-            )))";
+            ))))";
     }
 
     public static function verified(User $user): bool
@@ -108,7 +111,9 @@ class StaffOnboarding
             $query->join('iomdms.zones as zone', 'zone.zone_id', '=', 'profile.zone_id');
         }
         if ($role === UserRole::Worker) {
-            $query->whereRaw("btrim(profile.address) <> ''");
+            $query->whereRaw("btrim(profile.address) <> ''")
+                ->whereBetween('profile.latitude', [-90, 90])
+                ->whereBetween('profile.longitude', [-180, 180]);
         }
         if ($role === UserRole::Driver) {
             $query->join('iomdms.vehicles as vehicle', 'vehicle.owner_delivery_staff_id', '=', 'profile.user_id')

@@ -27,7 +27,7 @@ class RouteRegistryController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:180'],
             'zone_id' => ['nullable', 'uuid'],
-            'status' => ['nullable', Rule::in(['proposed', 'approved', 'rejected'])],
+            'status' => ['nullable', Rule::in(['proposed', 'approved', 'cancelled'])],
         ]);
         $filters = ['search' => '', 'zone_id' => '', 'status' => '', ...array_filter($filters, fn ($value): bool => $value !== null)];
         $scope = $supervisor ? $this->assignments($actor)->select('zone_id') : null;
@@ -200,7 +200,7 @@ class RouteRegistryController extends Controller
                 }
                 $after[] = ['stop_id' => $id, 'outside_worker_id' => $worker, 'stop_sequence' => $index + 1];
             }
-            $metadata = ['generated_at' => null, 'optimization_status' => null, 'estimated_duration_min' => null];
+            $metadata = ['generated_at' => null, 'optimization_status' => 'not_optimized', 'estimated_duration_min' => null];
             DB::table('iomdms.routes')->where('route_id', $route)->update($metadata);
             $this->audit($actor, $route, 'route.stops_updated', [
                 'zone_id' => $zone, 'stops' => $before->all(), 'optimization' => array_intersect_key((array) $current, $metadata),

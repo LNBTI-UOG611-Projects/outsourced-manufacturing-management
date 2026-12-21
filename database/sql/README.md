@@ -8,7 +8,7 @@
 
 **Do not import either final snapshot before the existing migrations.** Doing so applies structural changes twice. Do not import these references into existing databases. Use the initializer for a fresh installation and versioned migrations for upgrades; the final snapshots are not a replacement for migration-ledger initialization.
 
-The thirteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+The fifteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -23,10 +23,23 @@ The thirteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are t
 11. `2026_12_20_080000_add_status_to_worker_qualifications_table`.
 12. `2026_12_20_090000_add_planned_net_type_to_stocks_table`.
 13. `2026_12_20_105451_enforce_stock_assignment_lifecycle`.
+14. `2026_12_21_064745_replace_rejected_route_status_with_cancelled`.
+15. `2026_12_21_091306_simplify_route_optimization_status`.
 
-Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, thirteen migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Migration 14 replaces rejected routes with cancelled routes, safely cancels their scheduled assignments, and refuses automatic conversion if protected operational history exists. Route statuses are proposed/approved/cancelled; journey statuses remain scheduled/in_progress/completed/cancelled. Approved and cancelled routes are immutable to Supervisors. Cancellation reasons are retained in transactional audit history. Migration 15 sets optimization status to optimized/not_optimized (non-null, default not_optimized). Legacy pending/succeeded/failed/NULL flags do not prove final stop-order equality, so existing routes become not_optimized. New routes compare complete ordered Worker IDs against a server-retained recommendation for the same Worker coordinates and warehouse origin; missing/expired comparison evidence is conservatively not_optimized. Recommendations and road-preview evidence expire after 30 minutes; saving makes no optimization API call. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, fifteen migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
 
 ## Delivery-week Stock Assignment
+
+Supervisor Route Assignment creates a proposed route, its ordered Worker stops
+and a scheduled Driver/owned-vehicle assignment in one transaction. Existing route
+approval requirements for Driver execution remain intact. Only verified zone
+Workers with GPS and fully NET-assigned stock for the next delivery week qualify.
+Driver leave, vehicle availability and conflicting schedules are checked again
+under the established advisory and record locks. The map is a straight-line order
+preview, never road distance or payable kilometres. No payment calculation occurs.
+`driver_agreements` and the already-nullable assignment foreign key remain as
+legacy historical structures; the new workflow neither selects nor writes an
+individual agreement. No DDL change or new migration is needed for this workflow.
 
 Migration 12 adds a nullable `stocks.net_type_id` with a restrictive Net Type
 foreign key and index. Existing stock records remain unchanged and may retain a

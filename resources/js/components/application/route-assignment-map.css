@@ -1,0 +1,128 @@
+.route-planning-map .route-worker-pin,
+.route-planning-map .route-warehouse-pin {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 28px;
+    border: 0;
+    background: transparent;
+    color: #71859b;
+}
+
+.route-planning-map .route-worker-pin.is-selected {
+    color: #102340;
+}
+
+.route-planning-map .route-worker-pin svg {
+    width: 22px;
+    height: 28px;
+    filter: drop-shadow(0 1px 1px #10234040);
+}
+
+.route-planning-map .route-stop-number {
+    font-family: var(--font-sans, Inter, sans-serif);
+    font-size: 7px;
+    font-weight: 700;
+}
+
+.route-planning-map .route-warehouse-pin {
+    width: 26px;
+    height: 30px;
+    color: #a1353e;
+}
+
+.route-planning-map .route-warehouse-pin svg {
+    z-index: 1;
+    width: 26px;
+    height: 30px;
+    filter: drop-shadow(0 1px 2px #10234035);
+}
+
+.route-planning-map .route-warehouse-pulse {
+    position: absolute;
+    width: 16px;
+    height: 6px;
+    bottom: -2px;
+    left: 5px;
+    background: #a1353e;
+    opacity: 0.14;
+    border-radius: 50%;
+    animation: iomdms-warehouse-pulse 3.5s ease-in-out infinite;
+    pointer-events: none;
+}
+
+.route-planning-map .leaflet-tooltip.route-worker-label {
+    padding: 2px 5px;
+    border: 1px solid #dfe5ed;
+    border-radius: 5px;
+    background: #fffffff2;
+    color: #102340;
+    font-family: var(--font-sans, Inter, sans-serif);
+    font-size: 11px;
+    box-shadow: 0 1px 4px #10234015;
+}
+
+.route-planning-map .route-worker-label span {
+    display: block;
+    max-width: 168px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.route-planning-map .route-worker-label.is-selected {
+    width: max-content;
+    max-width: 226px;
+    z-index: 10;
+    font-weight: 600;
+    border-color: #c9d3df;
+}
+
+.route-planning-map .route-worker-label.is-selected span {
+    max-width: 212px;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: break-word;
+    line-height: 15px;
+}
+
+.route-planning-map .route-worker-label::before {
+    display: none;
+}
+
+.route-planning-map .route-worker-popup .leaflet-popup-content-wrapper {
+    border: 1px solid #dfe5ed;
+    border-radius: 8px;
+    color: #102340;
+    font-family: var(--font-sans, Inter, sans-serif);
+    box-shadow: 0 3px 12px #10234020;
+}
+
+.route-planning-map .route-worker-popup .leaflet-popup-content {
+    margin: 10px 24px 10px 12px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.route-planning-map .route-worker-popup .leaflet-popup-content p {
+    margin: 0;
+}
+
+@keyframes iomdms-warehouse-pulse {
+    0%,
+    100% {
+        opacity: 0.1;
+    }
+    50% {
+        opacity: 0.24;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .route-planning-map .route-warehouse-pulse {
+        animation: none;
+        opacity: 0.15;
+    }
+}

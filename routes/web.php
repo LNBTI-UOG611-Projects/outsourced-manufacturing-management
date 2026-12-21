@@ -17,7 +17,9 @@ use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
 use App\Http\Controllers\StaffOnboardingController;
 use App\Http\Controllers\Supervisor\QualificationsCapacityController;
+use App\Http\Controllers\Supervisor\RouteAssignmentController;
 use App\Http\Controllers\Supervisor\StockAssignmentController;
+use App\Http\Controllers\Supervisor\StockCustodyController;
 use App\Http\Controllers\Supervisor\ZoneStaffController;
 use App\Http\Controllers\VehicleRegistryController;
 use App\Http\Middleware\AllowDistributionSpike;
@@ -96,6 +98,17 @@ Route::middleware('auth')->group(function () {
         Route::patch('{netType}/status', [NetTypeController::class, 'updateStatus'])->whereUuid('netType')->name('status.update');
     });
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor')->name('supervisor.')->group(function () {
+        Route::get('stock-custody', [StockCustodyController::class, 'index'])->name('stock-custody.index');
+        Route::get('stock-custody/{assignment}/{stock}', [StockCustodyController::class, 'details'])->whereUuid('assignment')->whereUuid('stock')->name('stock-custody.details');
+        Route::post('stock-custody/{assignment}/{stock}/issue', [StockCustodyController::class, 'issue'])->whereUuid('assignment')->whereUuid('stock')->name('stock-custody.issue');
+        Route::get('route-assignment', [RouteAssignmentController::class, 'index'])->name('route-assignment.index');
+        Route::get('route-assignment/name-suggestion', [RouteAssignmentController::class, 'nameSuggestion'])->name('route-assignment.name-suggestion');
+        Route::post('route-assignment', [RouteAssignmentController::class, 'store'])->name('route-assignment.store');
+        Route::post('route-assignment/preview', [RouteAssignmentController::class, 'preview'])->middleware('throttle:30,1,route-preview')->name('route-assignment.preview');
+        Route::post('route-assignment/optimize', [RouteAssignmentController::class, 'optimize'])->middleware('throttle:5,1,route-optimization')->name('route-assignment.optimize');
+        Route::get('route-assignment/{assignment}', [RouteAssignmentController::class, 'show'])->whereUuid('assignment')->name('route-assignment.show');
+        Route::post('route-assignment/{assignment}/approve', [RouteAssignmentController::class, 'approve'])->whereUuid('assignment')->name('route-assignment.approve');
+        Route::post('route-assignment/{assignment}/cancel', [RouteAssignmentController::class, 'cancel'])->whereUuid('assignment')->name('route-assignment.cancel');
         Route::get('zone-staff', [ZoneStaffController::class, 'index'])->name('zone-staff.index');
         Route::get('stock-assignment', [StockAssignmentController::class, 'index'])->name('stock-assignment.index');
         Route::post('stock-assignment', [StockAssignmentController::class, 'store'])->name('stock-assignment.store');

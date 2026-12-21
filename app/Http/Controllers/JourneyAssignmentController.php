@@ -63,7 +63,7 @@ class JourneyAssignmentController extends Controller
         }
 
         $routes = $supervisor ? DB::table('iomdms.routes as r')->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
-            ->whereIn('r.zone_id', $this->assignments($actor)->select('zone_id'))->where('r.status', 'approved')
+            ->whereIn('r.zone_id', $this->assignments($actor)->select('zone_id'))->where('r.status', 'proposed')
             ->orderBy('r.route_name')->orderBy('r.route_id')->get(['r.route_id', 'r.route_name', 'z.zone_name', 'z.delivery_day'])
             ->filter(fn (stdClass $route): bool => $this->ready($route->route_id, false))->values() : [];
 
@@ -139,6 +139,9 @@ class JourneyAssignmentController extends Controller
             $old = $id === null ? null : DB::table('iomdms.route_assignments')->where('assign_id', $id)->first();
             abort_if($id !== null && $old === null, 404);
             $route = $this->route($actor, $old->route_id ?? $data['route_id'], true);
+            if ($route->status !== 'proposed') {
+                $this->invalid('route_id', 'Approved and cancelled routes are read-only. Driver assignments cannot be changed.');
+            }
             if ($action !== 'cancelled') {
                 $this->assertRouteAndDate($route, $data['schedule_date'], true);
             }
@@ -250,8 +253,8 @@ class JourneyAssignmentController extends Controller
 
     private function assertRouteAndDate(stdClass $route, string $date, bool $lock): void
     {
-        if ($route->status !== 'approved' || ! $this->ready($route->route_id, $lock)) {
-            $this->invalid('route_id', 'Select an approved route with an eligible, fully located and ordered stop list.');
+        if ($route->status !== 'proposed' || ! $this->ready($route->route_id, $lock)) {
+            $this->invalid('route_id', 'Select an eligible route with a fully located and ordered stop list. Approved routes are read-only.');
         }
         if ($date < now()->toDateString() || Carbon::parse($date)->dayOfWeekIso !== (int) $route->delivery_day) {
             $this->invalid('schedule_date', 'Use today or a future date matching the zone delivery day.');
