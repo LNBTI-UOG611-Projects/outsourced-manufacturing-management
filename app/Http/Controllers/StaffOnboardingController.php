@@ -109,6 +109,13 @@ class StaffOnboardingController extends Controller
             $profile = DB::table('iomdms.outside_workers')->where('user_id', $current->user_id);
             abort_unless($profile->exists(), 404);
             $profile->update($data);
+            if (StaffOnboarding::ready($current)) {
+                DB::table('iomdms.company_staff')->where('user_id', $current->user_id)
+                    ->where('onboarding_status', 'pending')->update([
+                        'onboarding_status' => 'completed',
+                        'onboarding_completed_at' => now(),
+                    ]);
+            }
         });
 
         return back();
