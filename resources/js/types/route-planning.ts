@@ -1,0 +1,34 @@
+export type RoutePoint = { latitude: number; longitude: number };
+
+export type RouteWorker = {
+    user_id: string;
+    name: string;
+    employee_code: string;
+    latitude: string | number | null;
+    longitude: string | number | null;
+    net_count?: number;
+    stop_sequence?: number | null;
+};
+
+export type RouteAssignment = {
+    assign_id: string;
+    route_id: string;
+    route_name: string;
+    schedule_date: string;
+    driver_name: string;
+    vehicle_number: string;
+    stop_count: number;
+    status: string;
+    route_status: string;
+    optimization_status: 'optimized' | 'not_optimized';
+    stop_names: string[];
+    protected_count: number;
+    planned_dist_km: string | number | null;
+    estimated_duration_min: number | null;
+};
+
+export type RoutePreview = {
+    assignment: RouteAssignment;
+    workers: RouteWorker[];
+    company: RoutePoint;
+};

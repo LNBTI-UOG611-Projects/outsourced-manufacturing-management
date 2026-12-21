@@ -2,6 +2,7 @@
 
 namespace App\Manufacturing;
 
+use App\Distribution\PreJourneyDispatch;
 use App\Models\Stock;
 use App\UserRole;
 use Carbon\CarbonImmutable;
@@ -239,7 +240,7 @@ final class WorkerItemCustody
             ->select([
                 'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status', 'h.route_stop_visit_id',
                 'h.from_user_id', 'h.to_user_id', 'h.handover_date', 'h.route_assignment_id',
-                'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at',
+                'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at', 'a.route_id', 'r.zone_id',
                 'a.status as assignment_status', 'r.status as route_status',
                 'sender.role as sender_role', 'recipient.role as recipient_role',
                 'receiving_manager.user_id as receiving_manager_id', 'receiving_admin.user_id as receiving_admin_id',
@@ -272,10 +273,16 @@ final class WorkerItemCustody
     private function consistent(stdClass $event, string $workerId): bool
     {
         $time = CarbonImmutable::parse($event->handover_date);
-        if ($event->route_status !== 'approved' || ! in_array($event->assignment_status, ['in_progress', 'completed'], true)
+        $facts = $this->facts($event);
+        $preJourney = PreJourneyDispatch::matchesEvent($event, $facts)
+            && $this->validRecordedEvidence($event, $facts, $workerId, $time, $facts['snapshots'][$event->stock_item_id] ?? null);
+        if (($facts['phase'] ?? null) === 'pre_journey' && ! $preJourney) {
+            return false;
+        }
+        if ((! $preJourney && ($event->route_status !== 'approved' || ! in_array($event->assignment_status, ['in_progress', 'completed'], true)
             || $event->started_at === null || $time->lessThan(CarbonImmutable::parse($event->started_at))
             || ($event->finished_at !== null && $time->greaterThan(CarbonImmutable::parse($event->finished_at)))
-            || $time->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() !== $event->schedule_date
+            || $time->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() !== $event->schedule_date))
             || ($event->status === 'completed' && $event->outcome !== 'transferred')) {
             return false;
         }

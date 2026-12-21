@@ -123,6 +123,11 @@ test('detail uses the assigned vehicle and actual visit rows and suppresses hist
         ->where('warnings.0', 'The saved stop order is incomplete or out of sequence.'));
     foreach (['completed', 'cancelled'] as $status) {
         $past = workspaceJourney($this->driver, $this->route, $status);
+        if ($status === 'cancelled') {
+            $this->getJson(route('driver.routes.show', $past))->assertNotFound();
+
+            continue;
+        }
         $this->get(route('driver.routes.show', $past))->assertInertia(fn (Assert $page) => $page
             ->where('journey.status', $status)->where('stops.0.visitStatus', null)->where('stops.0.arrivedAt', null)
             ->missing('stops.0.address')->missing('stops.0.latitude')->missing('stops.0.longitude'))->assertDontSee('Private fixture address');
@@ -144,5 +149,5 @@ test('reassignment changes fresh detail and dashboard visibility and cancellatio
     $this->get(route('driver.routes.index'))->assertInertia(fn (Assert $page) => $page->where('journeys.total', 0));
     $this->actingAs($this->other)->get($url)->assertOk();
     DB::table('iomdms.route_assignments')->where('assign_id', $id)->update(['status' => 'cancelled']);
-    $this->get($url)->assertInertia(fn (Assert $page) => $page->where('journey.status', 'cancelled'));
+    $this->getJson($url)->assertNotFound();
 });

@@ -126,6 +126,7 @@ class DriverRouteWorkspaceController extends Controller
             ->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
             ->join('iomdms.vehicles as v', 'v.vehicle_id', '=', 'a.vehicle_id')
             ->where('a.delivery_staff_id', $driver->getKey())->whereRaw(StaffOnboarding::completedStatusSql())
+            ->where('r.status', 'approved')->where('a.status', '<>', 'cancelled')
             ->where('account.role', UserRole::Driver->value)->where('account.account_status', 'active')
             ->whereNotNull('account.email_verified_at');
     }

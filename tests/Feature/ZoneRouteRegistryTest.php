@@ -80,7 +80,7 @@ test('supervisor scope survives pagination and search and manager sees all zones
     for ($i = 0; $i < 17; $i++) {
         routeRegistryRow($zone, sprintf('Shared %02d', $i), $i === 0 ? 'approved' : 'proposed');
     }
-    routeRegistryRow($other, 'Shared secret', 'rejected');
+    routeRegistryRow($other, 'Shared secret', 'cancelled');
     $url = route('supervisor.routes.index');
     $this->actingAs($supervisor)->get($url.'?search=shared&page=2')
         ->assertInertia(fn (Assert $page) => $page->component('supervisor/routes')->has('zones', 1)
@@ -136,7 +136,7 @@ test('creation permits repeated trimmed names and rejects invalid or crafted pay
     $this->assertDatabaseCount('iomdms.routes', 2);
     foreach (DB::table('iomdms.routes')->get() as $row) {
         expect($row->route_name)->toBe('Proposed name')->and($row->status)->toBe('proposed')
-            ->and($row->generated_at)->toBeNull()->and($row->optimization_status)->toBeNull()->and($row->estimated_duration_min)->toBeNull();
+            ->and($row->generated_at)->toBeNull()->and($row->optimization_status)->toBe('not_optimized')->and($row->estimated_duration_min)->toBeNull();
         $audit = DB::table('iomdms.audit_logs')->where('entity_id', $row->route_id)->sole();
         expect($audit->actor_user_id)->toBe($supervisor->getKey())->and($audit->action)->toBe('route.created')->and($audit->old_values)->toBeNull();
     }
@@ -152,7 +152,7 @@ test('rename preserves route details, stops and assignments and rejects stale or
     $vehicle = DB::table('iomdms.vehicles')->insertGetId(['owner_delivery_staff_id' => $driver->getKey(), 'number' => 'ROUTE-TEST', 'status' => 'available'], 'vehicle_id');
     DB::table('iomdms.route_stops')->insert(['route_id' => $id, 'outside_worker_id' => $worker->getKey(), 'stop_sequence' => 1]);
     DB::table('iomdms.route_assignments')->insert(['route_id' => $id, 'vehicle_id' => $vehicle, 'delivery_staff_id' => $driver->getKey(), 'schedule_date' => now()->toDateString()]);
-    $metadata = ['optimization_status' => 'pending', 'estimated_duration_min' => 21, 'generated_at' => '2026-12-10 08:00:00+00'];
+    $metadata = ['optimization_status' => 'optimized', 'estimated_duration_min' => 21, 'generated_at' => '2026-12-10 08:00:00+00'];
     DB::table('iomdms.routes')->where('route_id', $id)->update($metadata);
     $beforeStop = DB::table('iomdms.route_stops')->sole();
     $beforeAssignment = DB::table('iomdms.route_assignments')->sole();

@@ -1,5 +1,5 @@
 -- Integrated Outsourced Manufacturing and Distribution Management System
--- Readable full-install schema reference: all 13 versioned migrations, 20 December 2026.
+-- Readable full-install schema reference: all 15 versioned migrations, 21 December 2026.
 -- REFERENCE ONLY: do not import into existing databases or before the migration chain.
 -- Fresh installations use IOMDMS_bootstrap_schema_v1.sql through php artisan iomdms:database.
 -- Versioned Laravel migrations are the authoritative upgrade mechanism.
@@ -150,14 +150,14 @@ CREATE TABLE iomdms.routes (
     route_name VARCHAR(180) NOT NULL,
     status VARCHAR(40) NOT NULL,
     generated_at TIMESTAMPTZ,
-    optimization_status VARCHAR(60),
+    optimization_status VARCHAR(60) DEFAULT 'not_optimized'::character varying NOT NULL,
     estimated_duration_min INTEGER,
     CONSTRAINT ck_routes_1
         CHECK (((estimated_duration_min IS NULL) OR (estimated_duration_min >= 0))),
     CONSTRAINT ck_routes_optimization_status
-        CHECK (((optimization_status IS NULL) OR ((optimization_status)::text = ANY ((ARRAY['pending'::character varying, 'succeeded'::character varying, 'failed'::character varying])::text[])))),
+        CHECK (((optimization_status)::text = ANY ((ARRAY['optimized'::character varying, 'not_optimized'::character varying])::text[]))),
     CONSTRAINT ck_routes_status
-        CHECK (((status)::text = ANY ((ARRAY['proposed'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[]))),
+        CHECK (((status)::text = ANY ((ARRAY['proposed'::character varying, 'approved'::character varying, 'cancelled'::character varying])::text[]))),
     CONSTRAINT fk_routes_1
         FOREIGN KEY (zone_id) REFERENCES iomdms.zones(zone_id) ON DELETE RESTRICT,
     CONSTRAINT routes_pkey
@@ -339,6 +339,9 @@ CREATE TABLE iomdms.vehicles (
 );
 
 -- FINANCE :: driver_agreements
+-- Legacy financial history only. New Supervisor route planning uses a common
+-- company payment policy and never selects or writes an individual agreement.
+-- Retain this table and its nullable assignment reference for historical data.
 CREATE TABLE iomdms.driver_agreements (
     agreement_id UUID DEFAULT gen_random_uuid() NOT NULL,
     delivery_staff_id UUID NOT NULL,
@@ -491,7 +494,7 @@ CREATE TABLE iomdms.route_assignments (
     route_id UUID NOT NULL,
     delivery_staff_id UUID NOT NULL,
     vehicle_id UUID NOT NULL,
-    driver_agreement_id UUID,
+    driver_agreement_id UUID, -- Legacy history; NULL for new route plans.
     schedule_date DATE NOT NULL,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,

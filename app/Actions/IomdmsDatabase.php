@@ -24,6 +24,8 @@ class IomdmsDatabase
             'database/migrations/2026_12_20_080000_add_status_to_worker_qualifications_table.php',
             'database/migrations/2026_12_20_090000_add_planned_net_type_to_stocks_table.php',
             'database/migrations/2026_12_20_105451_enforce_stock_assignment_lifecycle.php',
+            'database/migrations/2026_12_21_064745_replace_rejected_route_status_with_cancelled.php',
+            'database/migrations/2026_12_21_091306_simplify_route_optimization_status.php',
         ];
     }
 

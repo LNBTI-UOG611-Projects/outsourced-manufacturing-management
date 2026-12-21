@@ -1,5 +1,5 @@
--- Reference-only PostgreSQL snapshot after all 13 versioned migrations.
--- Do not import before running migrations; use the documented versioned initializer.
+-- Reference-only PostgreSQL snapshot after all 15 versioned migrations.
+-- Do not execute against existing databases; initialize with the historical bootstrap and migration manifest.
 --
 -- PostgreSQL database dump
 --
@@ -26,6 +26,20 @@ SET row_security = off;
 --
 
 CREATE SCHEMA iomdms;
+
+
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA public;
+
+
+--
+-- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
+--
+
+COMMENT ON SCHEMA public IS 'standard public schema';
 
 
 --
@@ -448,11 +462,11 @@ CREATE TABLE iomdms.routes (
     route_name character varying(180) NOT NULL,
     status character varying(40) NOT NULL,
     generated_at timestamp with time zone,
-    optimization_status character varying(60),
+    optimization_status character varying(60) DEFAULT 'not_optimized'::character varying NOT NULL,
     estimated_duration_min integer,
     CONSTRAINT ck_routes_1 CHECK (((estimated_duration_min IS NULL) OR (estimated_duration_min >= 0))),
-    CONSTRAINT ck_routes_optimization_status CHECK (((optimization_status IS NULL) OR ((optimization_status)::text = ANY ((ARRAY['pending'::character varying, 'succeeded'::character varying, 'failed'::character varying])::text[])))),
-    CONSTRAINT ck_routes_status CHECK (((status)::text = ANY ((ARRAY['proposed'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[])))
+    CONSTRAINT ck_routes_optimization_status CHECK (((optimization_status)::text = ANY ((ARRAY['optimized'::character varying, 'not_optimized'::character varying])::text[]))),
+    CONSTRAINT ck_routes_status CHECK (((status)::text = ANY ((ARRAY['proposed'::character varying, 'approved'::character varying, 'cancelled'::character varying])::text[])))
 );
 
 

@@ -21,7 +21,7 @@ function stopsFixtureRoute(string $zone, string $status = 'proposed'): string
 {
     return DB::table('iomdms.routes')->insertGetId([
         'zone_id' => $zone, 'route_name' => 'Stop fixture', 'status' => $status,
-        'generated_at' => '2026-12-10 08:00:00+00', 'optimization_status' => 'succeeded', 'estimated_duration_min' => 31,
+        'generated_at' => '2026-12-10 08:00:00+00', 'optimization_status' => 'optimized', 'estimated_duration_min' => 31,
     ], 'route_id');
 }
 
@@ -127,10 +127,10 @@ test('atomic saves preserve UUIDs and locations while ordering, invalidating met
     $unrelated = stopsFixtureRoute($this->zone);
     $version = stopsFixtureVersion($this->route);
     $this->actingAs($this->supervisor)->put($this->url, ['version' => $version, 'workers' => []])->assertSessionHasNoErrors();
-    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'optimization_status' => 'succeeded']);
+    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'optimization_status' => 'optimized']);
     expect(stopsFixtureVersion($this->route))->toBe($version);
     foreach ([[$a], [$a, $b, $c], [$c, $b, $a], [$c, $a], []] as $order) {
-        DB::table('iomdms.routes')->where('route_id', $this->route)->update(['optimization_status' => 'pending', 'estimated_duration_min' => 12, 'generated_at' => now()]);
+        DB::table('iomdms.routes')->where('route_id', $this->route)->update(['optimization_status' => 'optimized', 'estimated_duration_min' => 12, 'generated_at' => now()]);
         $beforeVersion = stopsFixtureVersion($this->route);
         $before = stopsFixtureRows($this->route);
         $this->put($this->url, ['version' => $beforeVersion, 'workers' => $order])->assertSessionHasNoErrors();
@@ -144,7 +144,7 @@ test('atomic saves preserve UUIDs and locations while ordering, invalidating met
                 expect($row->stop_id)->toBe($prior[$row->outside_worker_id]);
             }
         }
-        $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'status' => 'proposed', 'optimization_status' => null, 'generated_at' => null, 'estimated_duration_min' => null]);
+        $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'status' => 'proposed', 'optimization_status' => 'not_optimized', 'generated_at' => null, 'estimated_duration_min' => null]);
         $audit = DB::table('iomdms.audit_logs')->where('entity_id', $this->route)->get()->last();
         expect($audit->actor_user_id)->toBe($this->supervisor->getKey())->and($audit->action)->toBe('route.stops_updated')
             ->and(array_column(json_decode($audit->old_values, true)['stops'], 'stop_id'))->toBe(array_column($before, 'stop_id'))
@@ -153,7 +153,7 @@ test('atomic saves preserve UUIDs and locations while ordering, invalidating met
     }
     expect(DB::table('iomdms.outside_workers')->orderBy('user_id')->get()->all())->toEqual($workers);
     $this->assertDatabaseCount('iomdms.audit_logs', 5);
-    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $unrelated, 'optimization_status' => 'succeeded']);
+    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $unrelated, 'optimization_status' => 'optimized']);
 });
 
 test('retained ineligible stops stay visible and are not implicitly removed', function () {
@@ -169,14 +169,14 @@ test('retained ineligible stops stay visible and are not implicitly removed', fu
 test('historical route statuses and any journey assignment make stops read-only', function (string $status) {
     $worker = $this->worker->getKey();
     DB::table('iomdms.route_stops')->insert(['route_id' => $this->route, 'outside_worker_id' => $worker, 'stop_sequence' => 1]);
-    if (in_array($status, ['approved', 'rejected'], true)) {
+    if (in_array($status, ['approved', 'cancelled'], true)) {
         DB::table('iomdms.routes')->where('route_id', $this->route)->update(['status' => $status]);
     } else {
         $driver = stopsFixtureUser('delivery_staff', 'delivery_staff', ['zone_id' => $this->zone]);
         $vehicle = DB::table('iomdms.vehicles')->insertGetId(['number' => 'S38-TEST', 'status' => 'available', 'owner_delivery_staff_id' => $driver->getKey()], 'vehicle_id');
         DB::table('iomdms.route_assignments')->insert([
             'route_id' => $this->route, 'vehicle_id' => $vehicle, 'delivery_staff_id' => $driver->getKey(),
-            'schedule_date' => now()->toDateString(), 'status' => $status,
+            'schedule_date' => now()->toDateString(), 'status' => $status === 'assignment_cancelled' ? 'cancelled' : $status,
             'started_at' => in_array($status, ['in_progress', 'completed'], true) ? now() : null,
             'finished_at' => $status === 'completed' ? now() : null,
         ]);
@@ -187,7 +187,7 @@ test('historical route statuses and any journey assignment make stops read-only'
     $this->putJson($this->url, ['version' => stopsFixtureVersion($this->route), 'workers' => []])->assertUnprocessable()->assertJsonValidationErrors('workers');
     expect(stopsFixtureRows($this->route))->toEqual($before)->and(DB::table('iomdms.route_assignments')->get()->all())->toEqual($assignments);
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
-})->with(['approved', 'rejected', 'scheduled', 'in_progress', 'completed', 'cancelled']);
+})->with(['approved', 'cancelled', 'scheduled', 'in_progress', 'completed', 'assignment_cancelled']);
 
 test('audit failure rolls back stop changes and invalid actors cannot write', function () {
     $version = stopsFixtureVersion($this->route);
@@ -202,6 +202,6 @@ test('audit failure rolls back stop changes and invalid actors cannot write', fu
         ->putJson($this->url, $payload)->assertForbidden();
     $this->assertDatabaseCount('iomdms.route_stops', 0);
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
-    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'optimization_status' => 'succeeded']);
+    $this->assertDatabaseHas('iomdms.routes', ['route_id' => $this->route, 'optimization_status' => 'optimized']);
     expect(stopsFixtureVersion($this->route))->toBe($version);
 });

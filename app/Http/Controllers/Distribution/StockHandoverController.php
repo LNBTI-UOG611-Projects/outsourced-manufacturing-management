@@ -6,6 +6,7 @@ use App\Distribution\CollectionWindow;
 use App\Distribution\OutstandingCustody;
 use App\Distribution\RouteExecution;
 use App\Distribution\StockHandover;
+use App\Distribution\SupervisorStockCustody;
 use App\Distribution\TransferEligibility;
 use App\Distribution\TransferOperation;
 use App\Http\Controllers\Controller;
@@ -36,7 +37,30 @@ final class StockHandoverController extends Controller
         private readonly ProductionMonitoring $monitoring,
     ) {}
 
-    public function index(Request $request): Response
+    public function index(Request $request): Response|RedirectResponse
+    {
+        if ($this->user($request)->supportedRole() === UserRole::Supervisor) {
+            $selection = $request->validate(['assignment' => ['nullable', 'uuid'], 'stock' => ['nullable', 'uuid']]);
+            $custody = app(SupervisorStockCustody::class);
+            $actor = $custody->actor($request);
+            if (isset($selection['assignment'])) {
+                $assignment = $custody->assignment($actor, $selection['assignment']);
+                if (isset($selection['stock'])) {
+                    abort_unless(DB::table('iomdms.stocks as s')->join('iomdms.outside_workers as worker', 'worker.user_id', '=', 's.outside_worker_id')
+                        ->where('s.stock_id', $selection['stock'])->where('worker.zone_id', $assignment->zone_id)
+                        ->whereIn('s.outside_worker_id', DB::table('iomdms.route_stops')->where('route_id', $assignment->route_id)->select('outside_worker_id'))->exists(), 404);
+                }
+            } else {
+                abort_if(isset($selection['stock']), 404);
+            }
+
+            return to_route('supervisor.stock-custody.index', array_filter(['assignment' => $selection['assignment'] ?? null, 'search' => $selection['stock'] ?? null]));
+        }
+
+        return $this->workspace($request);
+    }
+
+    private function workspace(Request $request): Response
     {
         $user = $this->user($request);
         $role = $user->supportedRole();
@@ -264,7 +288,7 @@ final class StockHandoverController extends Controller
         }
         Inertia::flash('toast', ['type' => 'success', 'message' => $result['saved'] ? 'Operation recorded.' : 'This operation was already recorded.']);
 
-        return to_route($this->user($request)->supportedRole() === UserRole::Supervisor ? 'supervisor.stock-dispatch.index' : 'driver.stock-route.index',
+        return to_route($this->user($request)->supportedRole() === UserRole::Supervisor ? 'supervisor.stock-custody.index' : 'driver.stock-route.index',
             array_filter(['assignment' => $assignmentId, 'stock' => $stock]));
     }
 }

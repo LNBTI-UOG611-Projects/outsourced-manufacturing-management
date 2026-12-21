@@ -27,7 +27,7 @@ function journeyVehicle(User $driver, string $status = 'available'): string
     return DB::table('iomdms.vehicles')->insertGetId(['number' => (string) Str::uuid(), 'owner_delivery_staff_id' => $driver->getKey(), 'status' => $status], 'vehicle_id');
 }
 
-function journeyReadyRoute(string $zone, User $worker, string $status = 'approved', ?int $sequence = 1): string
+function journeyReadyRoute(string $zone, User $worker, string $status = 'proposed', ?int $sequence = 1): string
 {
     $route = DB::table('iomdms.routes')->insertGetId(['route_name' => 'Fixture route', 'zone_id' => $zone, 'status' => $status], 'route_id');
     DB::table('iomdms.route_stops')->insert(['route_id' => $route, 'outside_worker_id' => $worker->getKey(), 'stop_sequence' => $sequence]);
@@ -98,14 +98,27 @@ test('workspace, selection and mutations respect roles and zone assignments', fu
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
 
+test('approved routes reject every Supervisor assignment mutation while preserving their assignment and audit', function () {
+    $this->actingAs($this->actor)->post($this->url, $this->payload)->assertSessionHasNoErrors();
+    $row = DB::table('iomdms.route_assignments')->sole();
+    DB::table('iomdms.routes')->where('route_id', $this->route)->update(['status' => 'approved']);
+    $this->postJson($this->url, [...$this->payload, 'schedule_date' => $this->later])->assertUnprocessable()->assertJsonValidationErrors('route_id');
+    $this->patchJson(route('supervisor.journeys.update', $row->assign_id), ['driver_id' => $this->driver->getKey(), 'schedule_date' => $this->later, 'version' => journeyVersion($row->assign_id)])
+        ->assertUnprocessable()->assertJsonValidationErrors('route_id');
+    $this->postJson(route('supervisor.journeys.cancel', $row->assign_id), ['confirmed' => true, 'version' => journeyVersion($row->assign_id)])
+        ->assertUnprocessable()->assertJsonValidationErrors('route_id');
+    expect(DB::table('iomdms.route_assignments')->sole())->toEqual($row);
+    $this->assertDatabaseCount('iomdms.audit_logs', 1);
+});
+
 test('route readiness and dates are validated and new assignments leave protected fields null', function () {
     $this->actingAs($this->actor);
     foreach ([
-        journeyReadyRoute($this->zone, $this->worker, 'proposed'),
-        journeyReadyRoute($this->zone, $this->worker, 'rejected'),
+        journeyReadyRoute($this->zone, $this->worker, 'approved'),
+        journeyReadyRoute($this->zone, $this->worker, 'cancelled'),
         journeyReadyRoute($this->zone, $this->worker, sequence: null),
         journeyReadyRoute($this->zone, $this->worker, sequence: 2),
-        DB::table('iomdms.routes')->insertGetId(['zone_id' => $this->zone, 'route_name' => 'Empty', 'status' => 'approved'], 'route_id'),
+        DB::table('iomdms.routes')->insertGetId(['zone_id' => $this->zone, 'route_name' => 'Empty', 'status' => 'proposed'], 'route_id'),
         journeyReadyRoute($this->zone, journeyStaff('outside_worker', 'outside_workers', ['zone_id' => $this->zone, 'address' => 'Missing'])),
         journeyReadyRoute($this->zone, journeyStaff('outside_worker', 'outside_workers', ['zone_id' => $this->otherZone, 'address' => 'Wrong zone', 'latitude' => 0, 'longitude' => 0])),
         journeyReadyRoute($this->zone, journeyStaff('outside_worker', 'outside_workers', ['zone_id' => $this->zone, 'address' => 'Inactive', 'latitude' => 0, 'longitude' => 0], staff: 'inactive')),

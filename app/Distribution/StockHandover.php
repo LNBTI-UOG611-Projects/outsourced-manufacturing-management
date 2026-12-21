@@ -9,6 +9,7 @@ use App\UserRole;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use stdClass;
@@ -20,6 +21,86 @@ final class StockHandover
         private readonly WeeklyStockWorkforce $workforce,
         private readonly WorkerItemCustody $custody,
     ) {}
+
+    /** @return array{id: string, status: string, saved: bool} */
+    public function issueBeforeJourney(Request $request, string $assignmentId, string $stockId): array
+    {
+        $context = app(SupervisorStockCustody::class);
+        $context->actor($request);
+        $data = StockCustodyInput::validate($request);
+
+        return DB::transaction(function (Connection $db) use ($request, $assignmentId, $stockId, $data, $context): array {
+            $this->assertReadCommitted($db);
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
+            $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
+            $now = CarbonImmutable::now();
+            $actor = $context->actor($request);
+            $zone = $this->workforce->lockCurrentZoneId($actor->getKey(), $now->setTimezone(Stock::BUSINESS_TIMEZONE));
+            abort_unless($zone !== null, 403);
+            $actor = $context->actor($request, lock: true);
+            $candidate = $context->assignment($actor, $assignmentId);
+            $this->routes->lockDriver($candidate->delivery_staff_id);
+            DB::table('iomdms.routes')->where('route_id', $candidate->route_id)->lockForUpdate()->firstOrFail();
+            DB::table('iomdms.route_assignments')->where('assign_id', $assignmentId)->lockForUpdate()->firstOrFail();
+            DB::table('iomdms.vehicles')->where('vehicle_id', $candidate->vehicle_id)->sharedLock()->firstOrFail();
+            $assignment = $context->assignment($actor, $assignmentId);
+            abort_unless($assignment->route_id === $candidate->route_id && $assignment->delivery_staff_id === $candidate->delivery_staff_id
+                && $assignment->vehicle_id === $candidate->vehicle_id && $assignment->zone_id === $zone, 409);
+            abort_unless($this->workforce->lockAllocationWorker($stock->outside_worker_id) === $zone, 404);
+            abort_unless($context->stocks($assignment)->where('stock.stock_id', $stockId)->exists(), 404);
+            $outcomes = array_fill_keys($data['item_ids'], 'transferred');
+            ksort($outcomes, SORT_STRING);
+            $payload = ['assignment' => $assignmentId, 'visit' => null, 'stock' => $stockId, 'type' => 'company_to_driver',
+                'recipient' => $assignment->delivery_staff_id, 'outcomes' => $outcomes, 'reason' => null, 'operation' => 'dispatch',
+                'phase' => 'pre_journey', 'route' => $assignment->route_id, 'zone' => $zone, 'schedule_date' => $assignment->schedule_date, 'worker' => $stock->outside_worker_id];
+            $prior = DB::table('iomdms.stock_handovers')->where('handover_id', $data['submission_id'])->first();
+            if ($prior !== null) {
+                return $this->replay($prior, $actor->getKey(), $payload);
+            }
+            abort_unless($this->routes->activeStaff($assignment->delivery_staff_id, UserRole::Driver, lock: true)
+                && $this->workforce->activeVerifiedWorker($stock->outside_worker_id, lock: true), 403);
+            if (! $context->ready($assignment) || $stock->status->value !== 'nets_assigned') {
+                $this->routes->invalid('Stock can be issued only before the approved journey starts, with an eligible Driver and registered available vehicle.');
+            }
+            if (DB::table('iomdms.route_stop_visits')->where('route_assignment_id', $assignmentId)->exists()
+                || DB::table('iomdms.location_updates')->where('route_assignment_id', $assignmentId)->exists()) {
+                $this->routes->invalid('This journey already has operational activity.');
+            }
+            $items = DB::table('iomdms.stock_items')->where('stock_id', $stockId)->orderBy('item_id')->lockForUpdate()->get();
+            if ($items->count() !== (int) $stock->getRawOriginal('planned_quantity') || $stock->net_type_id === null
+                || $items->contains(fn (stdClass $item) => $item->net_type_id !== $stock->net_type_id || $item->status !== 'planned')) {
+                $this->routes->invalid('The NET allocation is inconsistent or manufacturing has started.');
+            }
+            if (array_diff($data['item_ids'], $items->pluck('item_id')->all()) !== []) {
+                abort(404);
+            }
+            foreach ($items as $item) {
+                $item->outside_worker_id = $stock->outside_worker_id;
+            }
+            $evidence = $this->custody->evidence($items);
+            $now = CarbonImmutable::now();
+            $snapshots = [];
+            foreach ($items->whereIn('item_id', $data['item_ids']) as $item) {
+                $snapshot = TransferEligibility::snapshot(TransferOperation::Dispatch, $item, $evidence[$item->item_id], $assignmentId, $assignment->delivery_staff_id, $now);
+                if ($snapshot === null || $snapshot['classification'] !== 'initial_dispatch') {
+                    $this->routes->invalid('One or more selected NETs have already been issued or have conflicting custody. Refresh before retrying.');
+                }
+                $snapshots[$item->item_id] = $snapshot;
+            }
+            $issued = count(array_filter($evidence, fn (array $state): bool => $state['state'] !== 'needs_review' && $state['dispatchAssignment'] === $assignmentId && $state['dispatchedAt'] !== null));
+            $status = $issued + count($outcomes) === $items->count() ? 'completed' : 'partial';
+            $created = DB::table('iomdms.stock_handovers')->insertOrIgnore(['handover_id' => $data['submission_id'], 'stock_id' => $stockId,
+                'route_assignment_id' => $assignmentId, 'route_stop_visit_id' => null, 'from_user_id' => $actor->getKey(),
+                'to_user_id' => $assignment->delivery_staff_id, 'type' => 'company_to_driver', 'handover_date' => $this->time($now), 'status' => $status]);
+            if ($created === 0) {
+                return $this->replay(DB::table('iomdms.stock_handovers')->where('handover_id', $data['submission_id'])->firstOrFail(), $actor->getKey(), $payload);
+            }
+            DB::table('iomdms.stock_handover_items')->insert(array_map(fn (string $id): array => ['handover_id' => $data['submission_id'], 'stock_item_id' => $id, 'outcome' => 'transferred'], array_keys($outcomes)));
+            $this->audit($actor->getKey(), 'stock_handover', $data['submission_id'], 'stock_company_to_driver', $now, [], $payload + ['status' => $status, 'snapshots' => $snapshots]);
+
+            return ['id' => $data['submission_id'], 'status' => $status, 'saved' => true];
+        }, 3);
+    }
 
     /** @return array{id: string, status: string, saved: bool} */
     public function authorizeCollection(string $actor, string $assignmentId, string $stockId, string $kind, ?string $until, string $reason): array

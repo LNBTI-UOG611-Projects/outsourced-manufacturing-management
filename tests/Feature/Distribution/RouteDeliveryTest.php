@@ -230,8 +230,7 @@ test('Driver workspace limits history by owner and Manager workspace displays th
         ->assertInertia(fn (Assert $p) => $p->has('assignments', 2)->where('recent.0.handover_id', $previous)
             ->where('outstanding', 1)->where('enabled', false));
     $this->actingAs($f['supervisor'])->get(route('supervisor.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $f['stock']->getKey()]))
-        ->assertInertia(fn (Assert $p) => $p->component('supervisor/stock-dispatch')->has('assignments', 1)
-            ->where('active', true)->where('enabled', true)->where('items.data.0.eligible', true));
+        ->assertRedirect(route('supervisor.stock-custody.index', ['assignment' => $f['journey'], 'search' => $f['stock']->getKey()]));
     $this->get(route('supervisor.stock-dispatch.index', ['assignment' => $other['journey']]))->assertNotFound();
     $this->get(route('supervisor.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $other['stock']->getKey()]))->assertNotFound();
     config(['manufacturing.stock_handover' => false]);

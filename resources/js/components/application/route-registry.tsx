@@ -24,7 +24,7 @@ import {
     update,
 } from '@/routes/supervisor/routes';
 
-type Status = 'proposed' | 'approved' | 'rejected';
+type Status = 'proposed' | 'approved' | 'cancelled';
 type Zone = { zone_id: string; zone_name: string };
 type RouteRow = Zone & {
     route_id: string;
@@ -56,12 +56,12 @@ const select =
 const statuses = {
     proposed: 'Proposed',
     approved: 'Approved',
-    rejected: 'Rejected',
+    cancelled: 'Cancelled',
 };
 const badges = {
     proposed: 'bg-brand-blue-light text-brand-blue',
     approved: 'bg-emerald-50 text-emerald-800',
-    rejected: 'bg-brand-red-light text-brand-red',
+    cancelled: 'bg-brand-red-light text-brand-red',
 };
 
 function ZoneOptions({ zones }: { zones: Zone[] }) {
