@@ -3,6 +3,7 @@
 namespace App\Distribution;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
 use App\Models\Stock;
@@ -92,7 +93,7 @@ final class SupervisorStockCustody
 
     /** @param Collection<int, stdClass> $items
      * @param  array<string, array<string, mixed>>  $evidence
-     * @param  list<string>  $pendingItems
+     * @param  array<string, string>  $pendingItems
      * @return array<string, mixed>
      */
     private function card(stdClass $stock, stdClass $assignment, Collection $items, array $evidence, bool $ready, array $pendingItems): array
@@ -100,7 +101,9 @@ final class SupervisorStockCustody
         $eligible = [];
         $issued = 0;
         $delivered = 0;
-        $pendingIds = array_values(array_intersect($items->pluck('item_id')->all(), $pendingItems));
+        $itemIds = array_values($items->map(static fn (stdClass $item): string => $item->item_id)->all());
+        $pendingIds = array_values(array_intersect($itemIds, array_keys($pendingItems)));
+        $summary = StockCustodySummary::summarize($itemIds, $evidence, $pendingItems, (int) $stock->planned_quantity);
         $consistent = $stock->status === 'nets_assigned' && $items->count() === (int) $stock->planned_quantity
             && ! $items->contains(fn (stdClass $item) => $item->net_type_id !== $stock->net_type_id || $item->status !== 'planned');
         $now = CarbonImmutable::now();
@@ -123,11 +126,17 @@ final class SupervisorStockCustody
             'issued' => $issued, 'remaining' => max(0, (int) $stock->planned_quantity - $issued), 'eligible_ids' => $eligible,
             'awaiting_receiver' => count($pendingIds), 'worker_received' => $delivered,
             'delivery_status' => $delivered === (int) $stock->planned_quantity ? 'Delivered' : ($delivered > 0 ? 'Partially Delivered' : 'Not Delivered'),
-            'custody_status' => $issued === (int) $stock->planned_quantity ? 'Issued' : ($issued > 0 ? 'Partially Issued' : 'Not Issued')];
+            'custody_status' => $summary['status'], 'custody_counts' => $summary['counts']];
     }
 
     /** @return array<string, mixed> */
     public function index(Request $request): array
+    {
+        return app(ProductionMonitoring::class)->snapshot(fn (): array => $this->readIndex($request));
+    }
+
+    /** @return array<string, mixed> */
+    private function readIndex(Request $request): array
     {
         $actor = $this->actor($request);
         $data = $request->validate(['assignment' => ['nullable', 'uuid'], 'mode' => ['nullable', Rule::in(['issue', 'receive'])]]);
@@ -171,6 +180,12 @@ final class SupervisorStockCustody
     /** @return array<string, mixed> */
     public function details(Request $request, string $assignmentId, string $stockId): array
     {
+        return app(ProductionMonitoring::class)->snapshot(fn (): array => $this->readDetails($request, $assignmentId, $stockId));
+    }
+
+    /** @return array<string, mixed> */
+    private function readDetails(Request $request, string $assignmentId, string $stockId): array
+    {
         $assignment = $this->assignment($this->actor($request), $assignmentId);
         $stock = $this->stocks($assignment)->where('stock.stock_id', $stockId)->first();
         abort_if($stock === null, 404);
@@ -183,12 +198,16 @@ final class SupervisorStockCustody
 
     /**
      * @param  Collection<int, stdClass>  $items
-     * @return list<string>
+     * @return array<string, string>
      */
     private function pendingItems(Collection $items): array
     {
-        return $items->isEmpty() ? [] : array_values(DB::table('iomdms.stock_handover_items')->whereIn('stock_item_id', $items->pluck('item_id'))
-            ->where('verification_required', true)->where('outcome', 'pending')->pluck('stock_item_id')
-            ->map(static fn (string $id): string => $id)->all());
+        return $items->isEmpty() ? [] : DB::table('iomdms.stock_handover_items as line')
+            ->join('iomdms.stock_handovers as handover', 'handover.handover_id', '=', 'line.handover_id')
+            ->whereIn('line.stock_item_id', $items->pluck('item_id'))->where('line.verification_required', true)
+            ->where('line.outcome', 'pending')->where('handover.status', 'pending')->where('handover.protocol_version', 1)
+            ->whereIn('handover.type', ['company_to_driver', 'driver_to_worker'])
+            ->get(['line.stock_item_id', 'handover.type'])
+            ->mapWithKeys(static fn (stdClass $row): array => [(string) $row->stock_item_id => (string) $row->type])->all();
     }
 }
