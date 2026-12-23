@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Distribution;
 
 use App\Actions\StaffOnboarding;
 use App\Distribution\CollectionWindow;
+use App\Distribution\DriverHandovers;
 use App\Distribution\OutstandingCustody;
 use App\Distribution\ReceiverVerification;
 use App\Distribution\RouteExecution;
@@ -41,6 +42,9 @@ final class StockHandoverController extends Controller
 
     public function index(Request $request): Response|RedirectResponse
     {
+        if ($this->user($request)->supportedRole() === UserRole::Driver) {
+            return Inertia::render('driver/stock-route', app(DriverHandovers::class)->index($request));
+        }
         if ($this->user($request)->supportedRole() === UserRole::Supervisor) {
             $selection = $request->validate(['assignment' => ['nullable', 'uuid'], 'stock' => ['nullable', 'uuid']]);
             $custody = app(SupervisorStockCustody::class);
@@ -296,6 +300,16 @@ final class StockHandoverController extends Controller
             return response()->json($result);
         }
         Inertia::flash('toast', ['type' => 'success', 'message' => $result['saved'] ? 'Operation recorded.' : 'This operation was already recorded.']);
+
+        if ($this->user($request)->supportedRole() === UserRole::Driver && $request->query('workspace') === 'handovers') {
+            $navigation = Validator::make($request->query(), [
+                'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])], 'week_start' => ['nullable', 'date_format:Y-m-d'],
+                'direction' => ['nullable', Rule::in(['receive', 'deliver'])], 'search' => ['nullable', 'string', 'max:180'],
+                'page' => ['nullable', 'integer', 'between:1,1000000'],
+            ])->validate();
+
+            return to_route('driver.stock-route.index', array_filter($navigation));
+        }
 
         return to_route($this->user($request)->supportedRole() === UserRole::Supervisor ? 'supervisor.stock-custody.index' : 'driver.stock-route.index',
             array_filter(['assignment' => $assignmentId, 'stock' => $stock]));

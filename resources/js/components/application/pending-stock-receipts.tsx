@@ -13,7 +13,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
@@ -27,16 +26,21 @@ type Offer = {
     type_name: string;
     offered_at: string;
 };
+export type ReceiptOffer = Offer;
 type Detail = {
     handover_id: string;
     status: string;
     items: { item_id: string; unique_net_no: string }[];
 };
 
-export default function PendingStockReceipts() {
-    const { pendingStockReceipts } = usePage<{
+export default function PendingStockReceipts({
+    providedOffers,
+    compact = false,
+}: { providedOffers?: Offer[]; compact?: boolean } = {}) {
+    const { pendingStockReceipts: pageOffers } = usePage<{
         pendingStockReceipts?: Offer[];
     }>().props;
+    const pendingStockReceipts = providedOffers ?? pageOffers;
     const [offers, setOffers] = useState<Offer[]>([]);
     const [opened, setOpened] = useState(false);
     const [detail, setDetail] = useState<Detail | null>(null);
@@ -133,40 +137,62 @@ export default function PendingStockReceipts() {
     if (currentOffers.length === 0 && !failure) return null;
     return (
         <section
-            className="grid gap-3 rounded-xl border border-ash-200 bg-white p-4 text-brand-blue sm:p-5"
+            className={
+                compact
+                    ? 'grid gap-2'
+                    : 'grid gap-3 rounded-xl border border-ash-200 bg-white p-4 text-brand-blue sm:p-5'
+            }
             aria-label="Pending NET receipts"
         >
-            <h2 className="flex items-center gap-2 text-lg font-semibold">
-                <PackageCheck className="size-5" />
-                Verify NET receipts
-            </h2>
-            <p className="text-sm text-ash-500">
-                Check the physical NET numbers. Custody changes only after your
-                confirmation.
-            </p>
+            {!compact && (
+                <>
+                    <h2 className="flex items-center gap-2 text-lg font-semibold">
+                        <PackageCheck className="size-5" />
+                        Verify NET receipts
+                    </h2>
+                    <p className="text-sm text-ash-500">
+                        Check the physical NET numbers. Custody changes only
+                        after your confirmation.
+                    </p>
+                </>
+            )}
             {failure && !opened && (
                 <p role="alert" className="text-sm text-brand-red">
                     {failure}
                 </p>
             )}
-            {currentOffers.map((offer) => (
-                <div
-                    key={offer.handover_id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ash-200 p-3"
-                >
-                    <div className="min-w-0 text-sm">
-                        <p className="font-semibold">
-                            {offer.worker_name} · {offer.type_name}
-                        </p>
-                        <p className="text-ash-500">From {offer.sender_name}</p>
-                        <p className="text-ash-500">{offer.route_name}</p>
-                    </div>
-                    <Button onClick={() => void open(offer)}>
-                        <PackageCheck className="size-4" />
-                        Verify receipt
+            {currentOffers.map((offer, index) =>
+                compact ? (
+                    <Button
+                        key={offer.handover_id}
+                        onClick={() => void open(offer)}
+                        aria-label={`Verify receipt for ${offer.worker_name}, offer ${index + 1} of ${currentOffers.length}`}
+                    >
+                        <PackageCheck className="size-4" aria-hidden="true" />
+                        Verify Receipt
+                        {currentOffers.length > 1 ? ` (${index + 1})` : ''}
                     </Button>
-                </div>
-            ))}
+                ) : (
+                    <div
+                        key={offer.handover_id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ash-200 p-3"
+                    >
+                        <div className="min-w-0 text-sm">
+                            <p className="font-semibold">
+                                {offer.worker_name} · {offer.type_name}
+                            </p>
+                            <p className="text-ash-500">
+                                From {offer.sender_name}
+                            </p>
+                            <p className="text-ash-500">{offer.route_name}</p>
+                        </div>
+                        <Button onClick={() => void open(offer)}>
+                            <PackageCheck className="size-4" />
+                            Verify receipt
+                        </Button>
+                    </div>
+                ),
+            )}
             <Dialog
                 open={opened}
                 onOpenChange={(value) => {
@@ -180,17 +206,13 @@ export default function PendingStockReceipts() {
                 }}
             >
                 <DialogContent
+                    aria-describedby={undefined}
                     className="max-h-[90dvh] overflow-hidden border-ash-200 bg-white p-0 text-brand-blue sm:max-w-xl"
                     overlayClassName="bg-brand-blue/45 backdrop-blur-sm"
                 >
-                    <div className="max-h-[90dvh] overflow-y-auto p-5 sm:p-6">
+                    <div className="account-dialog-scroll max-h-[90dvh] overflow-y-auto overscroll-contain p-5 sm:p-6">
                         <DialogHeader>
                             <DialogTitle>Verify received NETs</DialogTitle>
-                            <DialogDescription>
-                                Tick only the NET numbers you physically
-                                received. Unchecked NETs will be recorded as
-                                missing and remain with the sender.
-                            </DialogDescription>
                         </DialogHeader>
                         <p className="mt-3 text-sm font-medium">
                             {selectedOffer?.worker_name} ·{' '}
@@ -211,11 +233,42 @@ export default function PendingStockReceipts() {
                         )}
                         {detail && (
                             <form onSubmit={submit} className="mt-4 grid gap-4">
-                                <p className="text-sm">
-                                    Received {form.data.received_ids.length} /{' '}
-                                    {detail.items.length}
-                                </p>
-                                <div className="grid gap-2 sm:grid-cols-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-sm">
+                                        Received {form.data.received_ids.length}{' '}
+                                        / {detail.items.length}
+                                    </p>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        disabled={
+                                            form.processing ||
+                                            detail.items.length === 0
+                                        }
+                                        className="text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue"
+                                        onClick={() =>
+                                            form.setData({
+                                                received_ids:
+                                                    form.data.received_ids
+                                                        .length ===
+                                                    detail.items.length
+                                                        ? []
+                                                        : detail.items.map(
+                                                              (item) =>
+                                                                  item.item_id,
+                                                          ),
+                                                confirmed: false,
+                                            })
+                                        }
+                                    >
+                                        {form.data.received_ids.length ===
+                                        detail.items.length
+                                            ? 'Deselect All'
+                                            : 'Select All'}
+                                    </Button>
+                                </div>
+                                <div className="account-dialog-scroll grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain pr-2 sm:grid-cols-2">
                                     {detail.items.map((item) => (
                                         <label
                                             key={item.item_id}
@@ -248,7 +301,7 @@ export default function PendingStockReceipts() {
                                                     );
                                                 }}
                                             />
-                                            <span className="font-mono">
+                                            <span className="min-w-0 font-mono break-all">
                                                 {item.unique_net_no}
                                             </span>
                                         </label>
@@ -288,13 +341,15 @@ export default function PendingStockReceipts() {
                                 <div className="flex justify-end gap-3">
                                     <Button
                                         type="button"
-                                        variant="outline"
+                                        variant="destructive"
+                                        className="bg-brand-red text-white hover:bg-brand-red-hover hover:text-white dark:hover:bg-brand-red-hover"
                                         disabled={form.processing}
                                         onClick={() => setOpened(false)}
                                     >
                                         Cancel
                                     </Button>
                                     <Button
+                                        className="bg-brand-blue text-white hover:bg-brand-blue-hover hover:text-white dark:hover:bg-brand-blue-hover"
                                         disabled={
                                             form.processing ||
                                             !form.data.confirmed

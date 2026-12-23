@@ -1,6 +1,6 @@
 import AccountVerificationWarning from '@/components/account-verification-warning';
 import { usePage } from '@inertiajs/react';
-import { Bell } from 'lucide-react';
+import { Bell, UserRound } from 'lucide-react';
 import { useState, type PropsWithChildren } from 'react';
 import whiteLogo from '@/assets/brand/white_logo.svg';
 import DriverBottomNavigation from '@/components/application/driver-bottom-navigation';
@@ -17,7 +17,9 @@ export default function DriverLayout({ children }: PropsWithChildren) {
             ? 'My Profile'
             : path === security.url()
               ? 'Security'
-              : 'Driver workspace';
+              : path === '/driver/stock-route'
+                ? 'Handovers'
+                : 'Driver workspace';
     const openMore = () => {
         setNotifications(false);
         setMoreOpen(true);
@@ -40,16 +42,26 @@ export default function DriverLayout({ children }: PropsWithChildren) {
                         />
                         <p className="mt-1 text-xs text-white/70">{title}</p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={openNotifications}
-                        aria-label="Notifications"
-                        aria-haspopup="dialog"
-                        aria-controls="driver-more-menu"
-                        className="flex size-11 shrink-0 items-center justify-center rounded-lg text-white/85 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-                    >
-                        <Bell aria-hidden="true" className="size-5" />
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                        <button
+                            type="button"
+                            onClick={openMore}
+                            aria-label="My account"
+                            className="flex size-11 items-center justify-center rounded-lg hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
+                        >
+                            <UserRound className="size-5" aria-hidden="true" />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={openNotifications}
+                            aria-label="Notifications"
+                            aria-haspopup="dialog"
+                            aria-controls="driver-more-menu"
+                            className="flex size-11 shrink-0 items-center justify-center rounded-lg text-white/85 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                        >
+                            <Bell aria-hidden="true" className="size-5" />
+                        </button>
+                    </div>
                 </div>
             </header>
             <main
@@ -59,7 +71,7 @@ export default function DriverLayout({ children }: PropsWithChildren) {
                 <AccountVerificationWarning />
                 {children}
             </main>
-            <DriverBottomNavigation moreOpen={moreOpen} onMore={openMore} />
+            <DriverBottomNavigation />
             <DriverMoreMenu
                 open={moreOpen}
                 notifications={notifications}

@@ -73,7 +73,7 @@ type Stop = {
     status: 'pending' | 'arrived' | 'completed' | 'skipped';
 };
 type Batch = { stock_id: string; worker_name: string; week_start_date: string };
-type Net = {
+export type Net = {
     item_id: string;
     net: string;
     type: string;
@@ -166,18 +166,20 @@ function Alerts({
     );
 }
 
-function VisitDialog({
+export function VisitDialog({
     assignment,
     stock,
     stop,
     action,
     onClose,
+    navigation,
 }: {
     assignment: string;
     stock?: string;
     stop: Stop;
     action: VisitAction;
     onClose: () => void;
+    navigation?: Record<string, string>;
 }) {
     const form = useForm({ confirmed: true, reason: '' });
     const [network, setNetwork] = useState(false);
@@ -186,7 +188,7 @@ function VisitDialog({
         form.post(
             visit.url(
                 { assignmentId: assignment, stopId: stop.stop_id, action },
-                { query: { stock } },
+                { query: { stock, ...navigation } },
             ),
             {
                 preserveScroll: true,
@@ -247,8 +249,9 @@ function VisitDialog({
                     <DialogFooter>
                         <Button
                             type="button"
-                            variant="outline"
+                            variant="destructive"
                             onClick={onClose}
+                            className="bg-brand-red text-white hover:bg-brand-red-hover hover:text-white dark:hover:bg-brand-red-hover"
                             disabled={form.processing || network}
                         >
                             Cancel
@@ -267,13 +270,15 @@ function VisitDialog({
     );
 }
 
-function Transfer({
+export function Transfer({
     kind,
     assignment,
     stock,
     items,
     visitId,
     itemHistory,
+    navigation,
+    onSuccess,
 }: {
     kind: TransferKind | null;
     assignment: string;
@@ -281,6 +286,8 @@ function Transfer({
     items: Net[];
     visitId: string | null;
     itemHistory?: (item: string) => string;
+    navigation?: Record<string, string>;
+    onSuccess?: () => void;
 }) {
     const [outcomes, setOutcomes] = useState<Record<string, Outcome | ''>>({});
     const [open, setOpen] = useState(false);
@@ -344,12 +351,16 @@ function Transfer({
             receipt: () => receive.url(assignment),
             continuation: () => resume.url(assignment),
         }[kind]();
-        form.post(href, {
+        const target = navigation
+            ? `${href}?${new URLSearchParams(navigation)}`
+            : href;
+        form.post(target, {
             preserveScroll: true,
             onSuccess: () => {
                 setOutcomes({});
                 setOpen(false);
                 setNetwork(false);
+                onSuccess?.();
             },
             onNetworkError: () => {
                 setNetwork(true);
@@ -493,8 +504,9 @@ function Transfer({
                         <DialogFooter>
                             <Button
                                 type="button"
-                                variant="outline"
+                                variant="destructive"
                                 onClick={() => setOpen(false)}
+                                className="bg-brand-red text-white hover:bg-brand-red-hover hover:text-white dark:hover:bg-brand-red-hover"
                                 disabled={form.processing || network}
                             >
                                 Cancel
