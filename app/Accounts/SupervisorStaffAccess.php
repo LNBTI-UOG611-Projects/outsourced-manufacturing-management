@@ -8,6 +8,7 @@ use App\Models\User;
 use App\UserRole;
 use App\Zones\AssignmentPeriod;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\Request;
 
@@ -48,6 +49,25 @@ final class SupervisorStaffAccess
     public function verified(User $account): bool
     {
         return StaffOnboarding::ready($account, 'completed') && StaffOnboarding::verified($account);
+    }
+
+    /**
+     * Resolve the same per-account readiness checks in one directory query.
+     * Photo existence remains a filesystem check when photos are required.
+     *
+     * @param  Builder<User>  $query
+     * @return Collection<int, User>
+     */
+    public function verifiedAccounts(Builder $query): Collection
+    {
+        return (clone $query)->whereRaw("btrim(staff.employee_code) <> ''")
+            ->where(fn (Builder $profiles) => $profiles
+                ->where(fn (Builder $workers) => $workers->where('system_users.role', UserRole::Worker->value)
+                    ->whereNotNull('worker_zone.zone_id')->whereRaw("btrim(worker_profile.address) <> ''")
+                    ->whereBetween('worker_profile.latitude', [-90, 90])->whereBetween('worker_profile.longitude', [-180, 180]))
+                ->orWhere(fn (Builder $drivers) => $drivers->where('system_users.role', UserRole::Driver->value)
+                    ->whereNotNull('driver_zone.zone_id')->whereRaw("btrim(vehicle.number) <> ''")))
+            ->get()->filter(fn (User $account): bool => ! StaffOnboarding::photoRequired($account) || StaffOnboarding::hasPhoto($account));
     }
 
     public function target(Request $request, User $account): User

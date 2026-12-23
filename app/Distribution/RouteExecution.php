@@ -7,6 +7,7 @@ use App\Models\Stock;
 use App\UserRole;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -14,6 +15,43 @@ use stdClass;
 
 final class RouteExecution
 {
+    public function start(Request $request, string $id): void
+    {
+        DB::transaction(function () use ($request, $id): void {
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
+            $actor = app(ReceiverVerification::class)->actor($request, true);
+            abort_unless($actor->supportedRole() === UserRole::Driver, 403);
+            $this->lockDriver($actor->getKey());
+            $candidate = DB::table('iomdms.route_assignments')->where('assign_id', $id)->where('delivery_staff_id', $actor->getKey())->firstOrFail();
+            $route = DB::table('iomdms.routes')->where('route_id', $candidate->route_id)->lockForUpdate()->firstOrFail();
+            $assignment = DB::table('iomdms.route_assignments')->where('assign_id', $id)->lockForUpdate()->firstOrFail();
+            $now = CarbonImmutable::now();
+            $vehicle = DB::table('iomdms.vehicles')->where('vehicle_id', $assignment->vehicle_id)->sharedLock()->firstOrFail();
+            $profile = DB::table('iomdms.delivery_staff')->where('user_id', $actor->getKey())->firstOrFail();
+            $stops = $this->stops($id, $route->route_id)->get();
+            if ($route->status !== 'approved' || $assignment->status !== 'scheduled' || $assignment->started_at !== null || $assignment->finished_at !== null
+                || $assignment->delivery_staff_id !== $actor->getKey() || $assignment->route_id !== $route->route_id
+                || $assignment->schedule_date !== $now->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString()
+                || $vehicle->owner_delivery_staff_id !== $actor->getKey() || $vehicle->status !== 'available' || $profile->zone_id !== $route->zone_id
+                || $stops->isEmpty() || $stops->pluck('stop_sequence')->all() !== range(1, $stops->count())
+                || $stops->contains(fn (stdClass $stop) => $stop->zone_id !== $route->zone_id || $stop->status !== 'pending')
+                || DB::table('iomdms.route_assignments')->where('delivery_staff_id', $actor->getKey())->where('status', 'in_progress')->exists()
+                || DB::table('iomdms.route_assignments')->where('vehicle_id', $assignment->vehicle_id)->where('status', 'in_progress')->exists()
+                || DB::table('iomdms.driver_leave_requests')->where('delivery_staff_id', $actor->getKey())->where('status', 'approved')
+                    ->whereDate('start_date', '<=', $assignment->schedule_date)->whereDate('end_date', '>=', $assignment->schedule_date)->exists()) {
+                $this->invalid('Only today’s approved route with its assigned available vehicle and valid stop order can start.');
+            }
+            if (DB::table('iomdms.stock_handovers')->where('route_assignment_id', $id)->where('status', 'pending')->exists()) {
+                $this->invalid('Verify all pending NET receipts before starting this route.');
+            }
+            $timestamp = $now->format('Y-m-d H:i:s.uP');
+            DB::table('iomdms.route_assignments')->where('assign_id', $id)->update(['status' => 'in_progress', 'started_at' => $timestamp]);
+            DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $actor->getKey(), 'entity_type' => 'route_assignments', 'entity_id' => $id,
+                'action' => 'journey.started', 'timestamp' => $timestamp, 'old_values' => json_encode(['status' => 'scheduled'], JSON_THROW_ON_ERROR),
+                'new_values' => json_encode(['status' => 'in_progress', 'started_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR)]);
+        }, 3);
+    }
+
     public function activeStaff(string $id, UserRole $role, bool $lock = false): bool
     {
         $profile = match ($role) {

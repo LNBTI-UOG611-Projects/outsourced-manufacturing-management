@@ -64,6 +64,7 @@ test('history validates filters and office role eligibility', function () {
 test('historical filters match the same attempted item event and preserve deterministic paging', function () {
     $f = routeDeliveryFixture(24);
     $header = fn (string $type, string $status, string $at, ?string $visit) => DB::table('iomdms.stock_handovers')->insertGetId([
+        'protocol_version' => 0,
         'stock_id' => $f['stock']->getKey(), 'route_assignment_id' => $f['journey'], 'route_stop_visit_id' => $visit,
         'type' => $type, 'status' => $status, 'handover_date' => $at,
         'from_user_id' => $type === 'company_to_driver' ? $f['manager']->user_id : $f['driver']->user_id,
@@ -103,6 +104,7 @@ test('item transfers are paginated beyond twenty attempts and raw or malformed a
     for ($i = 0; $i < 22; $i++) {
         $at = CarbonImmutable::parse('2026-12-07 07:30', Stock::BUSINESS_TIMEZONE)->addSeconds($i)->toIso8601String();
         $id = DB::table('iomdms.stock_handovers')->insertGetId([
+            'protocol_version' => 0,
             'stock_id' => $f['stock']->getKey(), 'route_assignment_id' => $f['journey'], 'route_stop_visit_id' => $visit,
             'from_user_id' => $f['driver']->user_id, 'to_user_id' => $f['worker']->user_id,
             'type' => 'driver_to_worker', 'status' => 'failed', 'handover_date' => $at,

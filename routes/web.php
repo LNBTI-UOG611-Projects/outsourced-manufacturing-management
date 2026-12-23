@@ -1,9 +1,12 @@
 <?php
 
+use App\Actions\StaffOnboarding;
+use App\Distribution\ReceiverVerification;
 use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Distribution\StockHandoverController;
+use App\Http\Controllers\Distribution\StockReceiptController;
 use App\Http\Controllers\DistributionSpikeController;
 use App\Http\Controllers\DriverRouteWorkspaceController;
 use App\Http\Controllers\JourneyAssignmentController;
@@ -28,7 +31,9 @@ use App\Http\Middleware\EnableStockHandover;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 
 Route::get('/', fn () => to_route('login'))->name('home');
 Route::get('session-status', SessionStatusController::class)->name('session.status');
@@ -156,14 +161,12 @@ Route::middleware('auth')->group(function () {
     });
     Route::middleware('role:'.UserRole::Driver->value)->prefix('driver/stock-route')->name('driver.stock-route.')->group(function () {
         Route::get('/', [StockHandoverController::class, 'index'])->name('index');
-        Route::middleware(EnableStockHandover::class)->group(function () {
-            Route::post('{assignmentId}/stops/{stopId}/{action}', [StockHandoverController::class, 'visit'])
-                ->whereUuid(['assignmentId', 'stopId'])->whereIn('action', ['arrive', 'depart', 'skip'])->name('visit');
-            Route::post('{assignmentId}/visits/{visitId}/delivery', [StockHandoverController::class, 'delivery'])
-                ->whereUuid(['assignmentId', 'visitId'])->name('deliver');
-            Route::post('{assignmentId}/visits/{visitId}/collection', [StockHandoverController::class, 'collection'])
-                ->whereUuid(['assignmentId', 'visitId'])->name('collect');
-        });
+        Route::post('{assignmentId}/stops/{stopId}/{action}', [StockHandoverController::class, 'visit'])
+            ->whereUuid(['assignmentId', 'stopId'])->whereIn('action', ['arrive', 'depart', 'skip'])->name('visit');
+        Route::post('{assignmentId}/visits/{visitId}/delivery', [StockHandoverController::class, 'delivery'])
+            ->whereUuid(['assignmentId', 'visitId'])->name('deliver');
+        Route::post('{assignmentId}/visits/{visitId}/collection', [StockHandoverController::class, 'collection'])
+            ->whereUuid(['assignmentId', 'visitId'])->middleware(EnableStockHandover::class)->name('collect');
     });
     Route::get('manager/vehicles', [VehicleRegistryController::class, 'index'])
         ->middleware('role:'.UserRole::Manager->value)->name('manager.vehicles.index');
@@ -195,8 +198,17 @@ Route::middleware('auth')->group(function () {
         Route::get('dashboard', [DriverRouteWorkspaceController::class, 'dashboard'])->name('dashboard');
         Route::get('routes', [DriverRouteWorkspaceController::class, 'index'])->name('routes.index');
         Route::get('routes/{assignment}', [DriverRouteWorkspaceController::class, 'show'])->whereUuid('assignment')->name('routes.show');
+        Route::post('routes/{assignment}/start', [DriverRouteWorkspaceController::class, 'start'])->whereUuid('assignment')->name('routes.start');
     });
-    Route::inertia('worker/dashboard', 'worker/dashboard')->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
+    Route::get('worker/dashboard', fn (Request $request) => Inertia::render('worker/dashboard', [
+        'pendingStockReceipts' => fn (): array => StaffOnboarding::ready($request->user(), 'completed')
+            ? app(ReceiverVerification::class)->pending($request) : [],
+    ]))->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
+    Route::middleware('role:'.UserRole::Driver->value.','.UserRole::Worker->value)->prefix('stock-receipts')->name('stock-receipts.')->group(function () {
+        Route::get('/', [StockReceiptController::class, 'index'])->name('index');
+        Route::get('{handover}', [StockReceiptController::class, 'show'])->whereUuid('handover')->name('show');
+        Route::post('{handover}/confirm', [StockReceiptController::class, 'confirm'])->whereUuid('handover')->name('confirm');
+    });
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {
         Route::get('/', [WorkerWeeklyStockController::class, 'index'])->name('index');
         Route::patch('items/{itemId}/progress', [WorkerWeeklyStockController::class, 'update'])

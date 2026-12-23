@@ -82,8 +82,9 @@ class AccountController extends Controller
         }
         if (in_array($filters['status'] ?? '', ['verified', 'not_verified'], true)) {
             $verified = $filters['status'] === 'verified';
-            $ids = (clone $query)->get()->filter(fn (User $account): bool => $this->verificationComplete($account) === $verified)
-                ->pluck('user_id');
+            $candidates = (clone $query)->get();
+            $verifiedIds = StaffOnboarding::verifiedAccounts($candidates)->modelKeys();
+            $ids = $verified ? $verifiedIds : array_values(array_diff($candidates->modelKeys(), $verifiedIds));
             $query->whereIn('system_users.user_id', $ids);
         }
 
@@ -120,11 +121,6 @@ class AccountController extends Controller
             'zones' => DB::table('iomdms.zones')->orderBy('zone_name')->get(['zone_id', 'zone_name']),
             'notice' => $request->session()->get('account_notice'),
         ]);
-    }
-
-    private function verificationComplete(User $account): bool
-    {
-        return StaffOnboarding::verified($account);
     }
 
     public function photo(Request $request, User $account): StreamedResponse

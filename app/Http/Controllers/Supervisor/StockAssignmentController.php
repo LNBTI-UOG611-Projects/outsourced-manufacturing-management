@@ -33,7 +33,7 @@ class StockAssignmentController extends Controller
         ]);
         $zone = $this->access->currentAssignments($actor)->join('iomdms.zones as zone', 'zone.zone_id', '=', 'supervisor_zone_assignments.zone_id')->first(['zone.zone_id', 'zone.zone_name', 'zone.delivery_day']);
         $period = $zone === null ? null : $this->planning->upcoming((int) $zone->delivery_day);
-        $workers = $this->access->query($actor)->where('system_users.role', 'outside_worker')->orderBy('system_users.name')->get()->filter(fn (User $worker): bool => $this->access->verified($worker));
+        $workers = $this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', 'outside_worker')->orderBy('system_users.name'));
         $current = $period === null ? null : ['start' => CarbonImmutable::parse($period['start'])->subWeek()->toDateString(), 'end' => $period['start']];
         $history = $current === null ? [] : Stock::query()->whereIn('outside_worker_id', $workers->modelKeys())
             ->whereDate('week_start_date', '<', $current['start'])->select('week_start_date')->distinct()->orderByDesc('week_start_date')->get()
@@ -54,8 +54,9 @@ class StockAssignmentController extends Controller
             ->get(['skill.outside_worker_id', 'skill.net_type_id', 'skill.weekly_capacity', 'net.type_name'])->groupBy('outside_worker_id');
         $occupied = $period === null ? collect() : Stock::query()->whereIn('outside_worker_id', $workers->modelKeys())
             ->whereDate('week_start_date', $period['start'])->where('status', '<>', 'cancelled')->pluck('stock_id', 'outside_worker_id');
-        $choices = $workers->map(function (User $worker) use ($skills, $period, $occupied): array {
-            $usage = $period === null ? null : $this->planning->usage($worker->getKey(), $period['start']);
+        $usages = $period === null ? [] : $this->planning->usageForWorkers(array_values($workers->map(fn (User $worker): string => $worker->user_id)->all()), $period['start']);
+        $choices = $workers->map(function (User $worker) use ($skills, $usages, $occupied): array {
+            $usage = $usages[$worker->getKey()] ?? null;
 
             return ['user_id' => $worker->getKey(), 'name' => $worker->name, 'employee_code' => $worker->getAttribute('employee_code'), 'stock_id' => $occupied->get($worker->getKey()),
                 'nets' => ($skills->get($worker->getKey()) ?? collect())->map(function ($skill) use ($usage): array {

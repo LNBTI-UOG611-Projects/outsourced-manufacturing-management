@@ -114,18 +114,23 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
     $this->postJson($delivery, routeTransferPayload($f, [$one => 'transferred']))->assertUnprocessable();
     $payload = routeTransferPayload($f, array_fill_keys($f['items'], 'transferred'));
     routeTestClock('12:01:00');
-    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['status' => 'completed', 'saved' => true]);
+    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['status' => 'pending', 'saved' => true]);
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $payload['submission_id'], 'from_user_id' => $f['supervisor']->user_id]);
-    $this->assertDatabaseHas('iomdms.audit_logs', ['entity_id' => $payload['submission_id'], 'actor_user_id' => $f['supervisor']->user_id, 'action' => 'stock_company_to_driver']);
+    $this->assertDatabaseHas('iomdms.audit_logs', ['entity_id' => $payload['submission_id'], 'actor_user_id' => $f['supervisor']->user_id, 'action' => 'stock_handover.offered']);
     $this->postJson(dispatchTo($f), $payload)->assertOk()->assertJson(['saved' => false]);
     $this->postJson(dispatchTo($f), array_replace($payload, ['reason' => 'Different evidence']))->assertUnprocessable();
     $this->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'transferred']))->assertUnprocessable();
     $this->actingAs($f['worker'])->patchJson($percent($one), $change)->assertUnprocessable();
+    confirmCustodyOffer($this, $payload['submission_id'], $f['driver'], $f['items']);
     routeTestClock('12:02:00');
-    $this->actingAs($f['driver'])->postJson($delivery, routeTransferPayload($f, [$three => 'not_transferred'], 'Worker did not accept the extra net.'))
-        ->assertOk()->assertJson(['status' => 'failed']);
-    $mixed = routeTransferPayload($f, [$one => 'transferred', $two => 'not_transferred'], 'One net remains on the loading rack.');
-    $this->postJson($delivery, $mixed)->assertOk()->assertJson(['status' => 'partial']);
+    $failed = routeTransferPayload($f, [$three => 'transferred']);
+    $this->actingAs($f['driver'])->postJson($delivery, $failed)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $failed['submission_id'], $f['worker'], []);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $failed['submission_id'], 'status' => 'failed']);
+    $mixed = routeTransferPayload($f, [$one => 'transferred', $two => 'transferred']);
+    $this->actingAs($f['driver'])->postJson($delivery, $mixed)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $mixed['submission_id'], $f['worker'], [$one]);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $mixed['submission_id'], 'status' => 'partial']);
     expect($source->get()->toJson())->toBe($before)->and($f['stock']->fresh()->status->value)->toBe($status);
     $this->actingAs($f['worker'])->patchJson($percent($two), $change)->assertUnprocessable();
     $this->patchJson($percent($three), $change)->assertUnprocessable();
@@ -133,25 +138,36 @@ test('real dispatch and mixed deliveries gate Worker progress without changing m
     $this->patchJson($percent($one), $change)->assertOk();
     routeTestClock('12:04:00');
     $this->actingAs($f['driver'])->postJson($delivery, routeTransferPayload($f, [$one => 'transferred']))->assertUnprocessable();
-    $this->postJson($delivery, routeTransferPayload($f, [$two => 'transferred']))->assertOk()->assertJson(['status' => 'completed']);
-    $this->postJson(visitAction($f, 'depart'), ['confirmed' => true])->assertOk();
+    $retry = routeTransferPayload($f, [$two => 'transferred']);
+    $this->postJson($delivery, $retry)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $retry['submission_id'], $f['worker'], [$two]);
+    $this->actingAs($f['driver'])->postJson(visitAction($f, 'depart'), ['confirmed' => true])->assertOk();
     $this->postJson($delivery, $mixed)->assertOk()->assertJson(['saved' => false, 'status' => 'partial']);
     $this->postJson($delivery, routeTransferPayload($f, [$three => 'transferred']))->assertUnprocessable();
     $this->assertDatabaseCount('iomdms.stock_handovers', 4);
     $this->assertDatabaseCount('iomdms.stock_handover_items', 7);
-    $this->assertDatabaseCount('iomdms.audit_logs', 7);
+    $this->assertDatabaseCount('iomdms.audit_logs', 11);
     $this->assertDatabaseCount('iomdms.monthly_earnings', 0);
 })->with(['planned', 'nets_assigned']);
 
-test('partial and failed company dispatch require reasons and preserve initial eligibility of unsuccessful lines', function () {
+test('partial and missing Driver receipts preserve company custody and allow explicit retries', function () {
     $f = routeDeliveryFixture();
     [$one, $two] = $f['items'];
-    $this->actingAs($f['supervisor'])->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'not_transferred']))->assertUnprocessable();
-    $this->postJson(dispatchTo($f), routeTransferPayload($f, [$one => 'transferred', $two => 'not_transferred'], 'One net was not in the dispatch crate.'))
-        ->assertOk()->assertJson(['status' => 'partial']);
-    $this->postJson(dispatchTo($f), routeTransferPayload($f, [$two => 'not_transferred'], 'Net was still in the company workshop.'))->assertOk()->assertJson(['status' => 'failed']);
-    $this->postJson(dispatchTo($f), routeTransferPayload($f, [$two => 'transferred']))->assertOk()->assertJson(['status' => 'completed']);
-    $this->assertDatabaseCount('iomdms.audit_logs', 3);
+    $url = dispatchTo($f);
+    $this->actingAs($f['supervisor'])->postJson($url, routeTransferPayload($f, [$one => 'not_transferred']))->assertUnprocessable();
+    $offer = routeTransferPayload($f, [$one => 'transferred', $two => 'transferred']);
+    $this->postJson($url, $offer)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $offer['submission_id'], $f['driver'], [$one]);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $offer['submission_id'], 'status' => 'partial']);
+    $missing = routeTransferPayload($f, [$two => 'transferred']);
+    $this->actingAs($f['supervisor'])->postJson($url, $missing)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $missing['submission_id'], $f['driver'], []);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $missing['submission_id'], 'status' => 'failed']);
+    $retry = routeTransferPayload($f, [$two => 'transferred']);
+    $this->actingAs($f['supervisor'])->postJson($url, $retry)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $retry['submission_id'], $f['driver'], [$two]);
+    $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $retry['submission_id'], 'status' => 'completed']);
+    $this->assertDatabaseCount('iomdms.audit_logs', 6);
 });
 
 test('invalid dispatch payload and manufacturing relationships leave no handovers', function (string $fault) {
@@ -217,6 +233,7 @@ test('Driver workspace limits history by owner and Manager workspace displays th
     $f = routeDeliveryFixture();
     $other = routeDeliveryFixture();
     $previous = DB::table('iomdms.stock_handovers')->insertGetId([
+        'protocol_version' => 0,
         'stock_id' => $other['stock']->getKey(), 'route_assignment_id' => $other['journey'], 'from_user_id' => $other['manager']->user_id,
         'to_user_id' => $other['driver']->user_id, 'type' => 'company_to_driver', 'status' => 'completed',
         'handover_date' => '2026-12-07T08:00:00+05:30',
@@ -235,7 +252,7 @@ test('Driver workspace limits history by owner and Manager workspace displays th
     $this->get(route('supervisor.stock-dispatch.index', ['assignment' => $f['journey'], 'stock' => $other['stock']->getKey()]))->assertNotFound();
     config(['manufacturing.stock_handover' => false]);
     $this->actingAs($f['driver'])->get(route('driver.stock-route.index'))
-        ->assertInertia(fn (Assert $p) => $p->component('driver/stock-route')->where('enabled', false)->where('next', $f['stop']));
+        ->assertInertia(fn (Assert $p) => $p->component('driver/stock-route')->where('enabled', true)->where('next', $f['stop']));
 });
 
 test('zone scope and eligibility are rechecked for direct dispatch and for authorized replay', function (string $fault) {
@@ -284,6 +301,7 @@ test('Driver delivers valid dispatch evidence recorded by previous company roles
     };
     $item = $f['items'][0];
     $header = DB::table('iomdms.stock_handovers')->insertGetId([
+        'protocol_version' => 0,
         'stock_id' => $f['stock']->getKey(), 'route_assignment_id' => $f['journey'], 'from_user_id' => $sender,
         'to_user_id' => $f['driver']->user_id, 'type' => 'company_to_driver', 'status' => 'completed',
         'handover_date' => '2026-12-07T08:00:00+05:30',

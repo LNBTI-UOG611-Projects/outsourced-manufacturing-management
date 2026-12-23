@@ -1,12 +1,11 @@
--- Reference-only PostgreSQL snapshot after all 15 versioned migrations.
--- Do not execute against existing databases; initialize with the historical bootstrap and migration manifest.
+-- Reference-only PostgreSQL snapshot after all 16 migrations; never import before migrations.
 --
 -- PostgreSQL database dump
 --
 
 \restrict IOMDMSCurrentSchema
 
--- Dumped from database version 18.3
+-- Dumped from database version 18.7 (70668ff2)
 -- Dumped by pg_dump version 18.3
 
 SET statement_timeout = 0;
@@ -29,20 +28,6 @@ CREATE SCHEMA iomdms;
 
 
 --
--- Name: public; Type: SCHEMA; Schema: -; Owner: -
---
-
-CREATE SCHEMA public;
-
-
---
--- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
---
-
-COMMENT ON SCHEMA public IS 'standard public schema';
-
-
---
 -- Name: btree_gist; Type: EXTENSION; Schema: -; Owner: -
 --
 
@@ -56,6 +41,82 @@ CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
 COMMENT ON EXTENSION btree_gist IS 'support for indexing common datatypes in GiST';
 
 
+--
+-- Name: guard_receiver_handover(); Type: FUNCTION; Schema: iomdms; Owner: -
+--
+
+CREATE FUNCTION iomdms.guard_receiver_handover() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE offered_count BIGINT; received_count BIGINT;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.protocol_version = 1 AND NEW.type IN ('company_to_driver', 'driver_to_worker') AND NEW.status <> 'pending' THEN
+            RAISE EXCEPTION 'New issuance requires independent receiver verification' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.protocol_version = 1 AND OLD.type IN ('company_to_driver', 'driver_to_worker') THEN
+        IF TG_OP = 'DELETE' OR OLD.status <> 'pending' THEN
+            RAISE EXCEPTION 'Receiver handover history is immutable' USING ERRCODE = '23514';
+        END IF;
+        IF (to_jsonb(NEW) - ARRAY['status','handover_date','receiver_confirmed_by','receiver_confirmed_at'])
+            IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['status','handover_date','receiver_confirmed_by','receiver_confirmed_at']) THEN
+            RAISE EXCEPTION 'Offered identities and NET context are immutable' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.status <> 'pending' THEN
+            SELECT count(*), count(*) FILTER (WHERE outcome = 'transferred') INTO offered_count, received_count
+                FROM iomdms.stock_handover_items WHERE handover_id = OLD.handover_id;
+            IF offered_count = 0 OR EXISTS (SELECT 1 FROM iomdms.stock_handover_items
+                WHERE handover_id = OLD.handover_id AND (NOT verification_required OR outcome = 'pending'
+                    OR verified_by IS DISTINCT FROM NEW.receiver_confirmed_by OR verified_at IS DISTINCT FROM NEW.receiver_confirmed_at))
+                OR NEW.status <> (CASE WHEN received_count = offered_count THEN 'completed' WHEN received_count = 0 THEN 'failed' ELSE 'partial' END) THEN
+                RAISE EXCEPTION 'Every offered NET requires a matching receiver result' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_receiver_handover_item(); Type: FUNCTION; Schema: iomdms; Owner: -
+--
+
+CREATE FUNCTION iomdms.guard_receiver_handover_item() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE parent iomdms.stock_handovers%ROWTYPE; line_id UUID;
+BEGIN
+    IF TG_OP = 'DELETE' THEN line_id := OLD.handover_id; ELSE line_id := NEW.handover_id; END IF;
+    SELECT * INTO parent FROM iomdms.stock_handovers WHERE handover_id = line_id;
+    IF parent.protocol_version = 1 AND parent.type IN ('company_to_driver', 'driver_to_worker') THEN
+        IF TG_OP = 'DELETE' OR parent.status <> 'pending' THEN
+            RAISE EXCEPTION 'Offered NET history is immutable' USING ERRCODE = '23514';
+        END IF;
+        IF NOT NEW.verification_required OR NOT EXISTS (SELECT 1 FROM iomdms.stock_items
+            WHERE item_id = NEW.stock_item_id AND stock_id = parent.stock_id) THEN
+            RAISE EXCEPTION 'Receiver verification and matching stock are required' USING ERRCODE = '23514';
+        END IF;
+        IF TG_OP = 'INSERT' AND NEW.outcome <> 'pending' THEN
+            RAISE EXCEPTION 'NETs must first be offered without transferring custody' USING ERRCODE = '23514';
+        END IF;
+        IF TG_OP = 'UPDATE' THEN
+            IF OLD.outcome <> 'pending' OR (to_jsonb(NEW) - ARRAY['outcome','verified_by','verified_at','missing'])
+                IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['outcome','verified_by','verified_at','missing'])
+                OR NEW.verified_by IS DISTINCT FROM parent.to_user_id OR NEW.verified_at < parent.offered_at THEN
+                RAISE EXCEPTION 'Only one immutable receiver result is permitted' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$$;
+
+
 SET default_table_access_method = heap;
 
 --
@@ -65,6 +126,7 @@ SET default_table_access_method = heap;
 CREATE TABLE iomdms.admins (
     user_id uuid NOT NULL
 );
+ALTER TABLE ONLY iomdms.admins ALTER COLUMN user_id SET (pg_attver=29077696);
 
 
 --
@@ -81,6 +143,14 @@ CREATE TABLE iomdms.audit_logs (
     new_values jsonb,
     "timestamp" timestamp with time zone DEFAULT now() NOT NULL
 );
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN audit_id SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN actor_user_id SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN action SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN entity_type SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN entity_id SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN old_values SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN new_values SET (pg_attver=29170720);
+ALTER TABLE ONLY iomdms.audit_logs ALTER COLUMN "timestamp" SET (pg_attver=29170720);
 
 
 --
@@ -98,6 +168,13 @@ CREATE TABLE iomdms.availability_requests (
     CONSTRAINT ck_availability_requests_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[]))),
     CONSTRAINT ck_availability_requests_type_qty CHECK (((((request_type)::text = 'quantity_change'::text) AND (requested_qty IS NOT NULL) AND (requested_qty > 0)) OR (((request_type)::text = 'unavailable'::text) AND (requested_qty IS NULL))))
 );
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN request_id SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN outside_worker_id SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN week_start_date SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN request_type SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN requested_qty SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN reason SET (pg_attver=29482176);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN status SET (pg_attver=29482176);
 
 
 --
@@ -115,6 +192,13 @@ CREATE TABLE iomdms.company_staff (
     CONSTRAINT ck_company_staff_onboarding_completion CHECK (((((onboarding_status)::text = 'pending'::text) AND (onboarding_completed_at IS NULL)) OR (((onboarding_status)::text = 'completed'::text) AND (onboarding_completed_at IS NOT NULL)))),
     CONSTRAINT ck_company_staff_onboarding_status CHECK (((onboarding_status)::text = ANY ((ARRAY['pending'::character varying, 'completed'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN user_id SET (pg_attver=29089624);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN employee_code SET (pg_attver=29089624);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN contact_no SET (pg_attver=29089624);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN nic SET (pg_attver=29089624);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN description SET (pg_attver=29089624);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN onboarding_status SET (pg_attver=30210488);
+ALTER TABLE ONLY iomdms.company_staff ALTER COLUMN onboarding_completed_at SET (pg_attver=30212304);
 
 
 --
@@ -126,6 +210,9 @@ CREATE TABLE iomdms.delivery_staff (
     licence_no character varying(100),
     zone_id uuid NOT NULL
 );
+ALTER TABLE ONLY iomdms.delivery_staff ALTER COLUMN user_id SET (pg_attver=29325056);
+ALTER TABLE ONLY iomdms.delivery_staff ALTER COLUMN licence_no SET (pg_attver=29325056);
+ALTER TABLE ONLY iomdms.delivery_staff ALTER COLUMN zone_id SET (pg_attver=30213616);
 
 
 --
@@ -145,6 +232,13 @@ CREATE TABLE iomdms.driver_agreements (
     CONSTRAINT ck_driver_agreements_3 CHECK (((effective_to IS NULL) OR (effective_to >= effective_from))),
     CONSTRAINT ck_driver_agreements_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'scheduled'::character varying, 'active'::character varying, 'ended'::character varying, 'cancelled'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN agreement_id SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN delivery_staff_id SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN daily_payment SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN petrol_rate_per_km SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN effective_from SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN effective_to SET (pg_attver=29362416);
+ALTER TABLE ONLY iomdms.driver_agreements ALTER COLUMN status SET (pg_attver=29362416);
 
 
 --
@@ -173,6 +267,17 @@ CREATE TABLE iomdms.driver_earnings (
     CONSTRAINT ck_driver_earnings_status_times CHECK (((((status)::text = 'draft'::text) AND (approved_at IS NULL)) OR (((status)::text = 'approved'::text) AND (calculated_at IS NOT NULL) AND (approved_at IS NOT NULL) AND (approved_at >= calculated_at)))),
     CONSTRAINT ck_driver_earnings_total_calculation CHECK ((total_amount = (daily_amount + petrol_amount)))
 );
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN driver_earning_id SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN route_assignment_id SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN daily_payment_applied SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN petrol_rate_applied SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN distance_km SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN daily_amount SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN petrol_amount SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN total_amount SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN status SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN calculated_at SET (pg_attver=29805704);
+ALTER TABLE ONLY iomdms.driver_earnings ALTER COLUMN approved_at SET (pg_attver=29805704);
 
 
 --
@@ -201,6 +306,12 @@ CREATE TABLE iomdms.driver_leave_requests (
     CONSTRAINT ck_driver_leave_requests_dates CHECK ((end_date >= start_date)),
     CONSTRAINT ck_driver_leave_requests_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN leave_request_id SET (pg_attver=29512496);
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN delivery_staff_id SET (pg_attver=29512496);
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN start_date SET (pg_attver=29512496);
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN end_date SET (pg_attver=29512496);
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN reason SET (pg_attver=29512496);
+ALTER TABLE ONLY iomdms.driver_leave_requests ALTER COLUMN status SET (pg_attver=29512496);
 
 
 --
@@ -219,6 +330,14 @@ CREATE TABLE iomdms.driver_payments (
     CONSTRAINT ck_driver_payments_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_driver_payments_status CHECK (((status)::text = ANY ((ARRAY['recorded'::character varying, 'voided'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN driver_payment_id SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN driver_earning_id SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN amount SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN payment_date SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN payment_method SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN reference_no SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN status SET (pg_attver=29971840);
+ALTER TABLE ONLY iomdms.driver_payments ALTER COLUMN recorded_at SET (pg_attver=29971840);
 
 
 --
@@ -232,6 +351,10 @@ CREATE TABLE iomdms.equipment (
     available_quantity integer DEFAULT 0 NOT NULL,
     CONSTRAINT ck_equipment_1 CHECK ((available_quantity >= 0))
 );
+ALTER TABLE ONLY iomdms.equipment ALTER COLUMN equipment_id SET (pg_attver=29033592);
+ALTER TABLE ONLY iomdms.equipment ALTER COLUMN equipment_name SET (pg_attver=29033592);
+ALTER TABLE ONLY iomdms.equipment ALTER COLUMN category SET (pg_attver=29033592);
+ALTER TABLE ONLY iomdms.equipment ALTER COLUMN available_quantity SET (pg_attver=29033592);
 
 
 --
@@ -249,6 +372,12 @@ CREATE TABLE iomdms.equipment_request_items (
     CONSTRAINT ck_equipment_request_items_delivered CHECK (((qty_delivered IS NULL) OR ((qty_approved IS NOT NULL) AND ((qty_delivered >= 0) AND (qty_delivered <= qty_approved))))),
     CONSTRAINT ck_equipment_request_items_requested CHECK ((qty_requested > 0))
 );
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN request_item_id SET (pg_attver=29676576);
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN equipment_request_id SET (pg_attver=29676576);
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN equipment_id SET (pg_attver=29676576);
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN qty_requested SET (pg_attver=29676576);
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN qty_approved SET (pg_attver=29676576);
+ALTER TABLE ONLY iomdms.equipment_request_items ALTER COLUMN qty_delivered SET (pg_attver=29676576);
 
 
 --
@@ -262,6 +391,10 @@ CREATE TABLE iomdms.equipment_requests (
     status character varying(40) DEFAULT 'pending'::character varying NOT NULL,
     CONSTRAINT ck_equipment_requests_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.equipment_requests ALTER COLUMN request_id SET (pg_attver=29545600);
+ALTER TABLE ONLY iomdms.equipment_requests ALTER COLUMN outside_worker_id SET (pg_attver=29545600);
+ALTER TABLE ONLY iomdms.equipment_requests ALTER COLUMN requested_at SET (pg_attver=29545600);
+ALTER TABLE ONLY iomdms.equipment_requests ALTER COLUMN status SET (pg_attver=29545600);
 
 
 --
@@ -281,6 +414,13 @@ CREATE TABLE iomdms.location_updates (
     CONSTRAINT ck_location_updates_3 CHECK (((accuracy_meters IS NULL) OR (accuracy_meters >= (0)::numeric))),
     CONSTRAINT ck_location_updates_4 CHECK (((speed_kmh IS NULL) OR (speed_kmh >= (0)::numeric)))
 );
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN location_id SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN route_assignment_id SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN latitude SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN longitude SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN recorded_at SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN accuracy_meters SET (pg_attver=29778952);
+ALTER TABLE ONLY iomdms.location_updates ALTER COLUMN speed_kmh SET (pg_attver=29778952);
 
 
 --
@@ -302,6 +442,7 @@ CREATE SEQUENCE iomdms.manager_employee_code_seq
 CREATE TABLE iomdms.managers (
     user_id uuid NOT NULL
 );
+ALTER TABLE ONLY iomdms.managers ALTER COLUMN user_id SET (pg_attver=29200032);
 
 
 --
@@ -326,6 +467,17 @@ CREATE TABLE iomdms.monthly_earnings (
     CONSTRAINT ck_monthly_earnings_4 CHECK ((net_amount >= (0)::numeric)),
     CONSTRAINT ck_monthly_earnings_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'approved'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN earning_id SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN outside_worker_id SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN period_start SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN period_end SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN total_nets SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN gross_amount SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN adjustment_amount SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN net_amount SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN status SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN calculated_at SET (pg_attver=29449136);
+ALTER TABLE ONLY iomdms.monthly_earnings ALTER COLUMN approved_at SET (pg_attver=29449136);
 
 
 --
@@ -340,6 +492,10 @@ CREATE TABLE iomdms.net_types (
     CONSTRAINT ck_net_types_status CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'inactive'::character varying, 'discontinued'::character varying])::text[]))),
     CONSTRAINT ck_net_types_unit_mfg_price CHECK ((unit_mfg_price >= (0)::numeric))
 );
+ALTER TABLE ONLY iomdms.net_types ALTER COLUMN net_type_id SET (pg_attver=29013880);
+ALTER TABLE ONLY iomdms.net_types ALTER COLUMN type_name SET (pg_attver=29013880);
+ALTER TABLE ONLY iomdms.net_types ALTER COLUMN unit_mfg_price SET (pg_attver=29013880);
+ALTER TABLE ONLY iomdms.net_types ALTER COLUMN status SET (pg_attver=29013880);
 
 
 --
@@ -358,6 +514,15 @@ CREATE TABLE iomdms.notifications (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_notifications_sender CHECK (((((sender_type)::text = 'system'::text) AND (sender_user_id IS NULL)) OR (((sender_type)::text = 'user'::text) AND (sender_user_id IS NOT NULL))))
 );
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN notification_id SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN title SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN message SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN type SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN sender_type SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN sender_user_id SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN reference_type SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN reference_id SET (pg_attver=29047768);
+ALTER TABLE ONLY iomdms.notifications ALTER COLUMN created_at SET (pg_attver=29047768);
 
 
 --
@@ -374,6 +539,11 @@ CREATE TABLE iomdms.outside_workers (
     CONSTRAINT ck_outside_workers_2 CHECK (((longitude IS NULL) OR ((longitude >= ('-180'::integer)::numeric) AND (longitude <= (180)::numeric)))),
     CONSTRAINT ck_outside_workers_coordinate_pair CHECK (((latitude IS NULL) = (longitude IS NULL)))
 );
+ALTER TABLE ONLY iomdms.outside_workers ALTER COLUMN user_id SET (pg_attver=29223832);
+ALTER TABLE ONLY iomdms.outside_workers ALTER COLUMN zone_id SET (pg_attver=29223832);
+ALTER TABLE ONLY iomdms.outside_workers ALTER COLUMN address SET (pg_attver=29223832);
+ALTER TABLE ONLY iomdms.outside_workers ALTER COLUMN latitude SET (pg_attver=29223832);
+ALTER TABLE ONLY iomdms.outside_workers ALTER COLUMN longitude SET (pg_attver=29223832);
 
 
 --
@@ -392,6 +562,14 @@ CREATE TABLE iomdms.payments (
     CONSTRAINT ck_payments_amount CHECK ((amount > (0)::numeric)),
     CONSTRAINT ck_payments_status CHECK (((status)::text = ANY ((ARRAY['recorded'::character varying, 'voided'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN payment_id SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN monthly_earning_id SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN amount SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN payment_date SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN payment_method SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN reference_no SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN status SET (pg_attver=29713936);
+ALTER TABLE ONLY iomdms.payments ALTER COLUMN recorded_at SET (pg_attver=29713936);
 
 
 --
@@ -421,6 +599,20 @@ CREATE TABLE iomdms.route_assignments (
     CONSTRAINT ck_route_assignments_status_times CHECK (((((status)::text <> 'in_progress'::text) OR (started_at IS NOT NULL)) AND (((status)::text <> 'completed'::text) OR ((started_at IS NOT NULL) AND (finished_at IS NOT NULL))))),
     CONSTRAINT ck_route_assignments_times CHECK (((finished_at IS NULL) OR ((started_at IS NOT NULL) AND (finished_at >= started_at))))
 );
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN assign_id SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN route_id SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN delivery_staff_id SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN vehicle_id SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN driver_agreement_id SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN schedule_date SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN started_at SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN finished_at SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN status SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN planned_dist_km SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN actual_dist_km SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN payable_dist_km SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN dist_confirmed_at SET (pg_attver=29566088);
+ALTER TABLE ONLY iomdms.route_assignments ALTER COLUMN dist_confirmed_by SET (pg_attver=29566088);
 
 
 --
@@ -437,6 +629,13 @@ CREATE TABLE iomdms.route_stop_visits (
     status character varying(40) DEFAULT 'pending'::character varying NOT NULL,
     CONSTRAINT ck_route_stop_visits_status_times CHECK (((((status)::text = ANY ((ARRAY['pending'::character varying, 'skipped'::character varying])::text[])) AND (arrived_at IS NULL) AND (departed_at IS NULL)) OR (((status)::text = 'arrived'::text) AND (arrived_at IS NOT NULL) AND (departed_at IS NULL)) OR (((status)::text = 'completed'::text) AND (arrived_at IS NOT NULL) AND (departed_at IS NOT NULL) AND (departed_at >= arrived_at))))
 );
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN visit_id SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN route_assignment_id SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN route_id SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN route_stop_id SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN arrived_at SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN departed_at SET (pg_attver=29743440);
+ALTER TABLE ONLY iomdms.route_stop_visits ALTER COLUMN status SET (pg_attver=29743440);
 
 
 --
@@ -450,6 +649,10 @@ CREATE TABLE iomdms.route_stops (
     stop_sequence integer,
     CONSTRAINT ck_route_stops_1 CHECK (((stop_sequence IS NULL) OR (stop_sequence > 0)))
 );
+ALTER TABLE ONLY iomdms.route_stops ALTER COLUMN stop_id SET (pg_attver=29291128);
+ALTER TABLE ONLY iomdms.route_stops ALTER COLUMN route_id SET (pg_attver=29291128);
+ALTER TABLE ONLY iomdms.route_stops ALTER COLUMN outside_worker_id SET (pg_attver=29291128);
+ALTER TABLE ONLY iomdms.route_stops ALTER COLUMN stop_sequence SET (pg_attver=29291128);
 
 
 --
@@ -468,6 +671,13 @@ CREATE TABLE iomdms.routes (
     CONSTRAINT ck_routes_optimization_status CHECK (((optimization_status)::text = ANY ((ARRAY['optimized'::character varying, 'not_optimized'::character varying])::text[]))),
     CONSTRAINT ck_routes_status CHECK (((status)::text = ANY ((ARRAY['proposed'::character varying, 'approved'::character varying, 'cancelled'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN route_id SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN zone_id SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN route_name SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN status SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN generated_at SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN optimization_status SET (pg_attver=29122592);
+ALTER TABLE ONLY iomdms.routes ALTER COLUMN estimated_duration_min SET (pg_attver=29122592);
 
 
 --
@@ -478,8 +688,20 @@ CREATE TABLE iomdms.stock_handover_items (
     handover_id uuid NOT NULL,
     stock_item_id uuid NOT NULL,
     outcome character varying(20) NOT NULL,
-    CONSTRAINT ck_stock_handover_items_outcome CHECK (((outcome)::text = ANY ((ARRAY['transferred'::character varying, 'not_transferred'::character varying])::text[])))
+    verification_required boolean DEFAULT false NOT NULL,
+    verified_by uuid,
+    verified_at timestamp with time zone,
+    missing boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_stock_handover_items_outcome CHECK (((outcome)::text = ANY ((ARRAY['pending'::character varying, 'transferred'::character varying, 'not_transferred'::character varying])::text[]))),
+    CONSTRAINT ck_stock_handover_items_verification CHECK (((NOT verification_required) OR (((outcome)::text = 'pending'::text) AND (verified_by IS NULL) AND (verified_at IS NULL) AND (NOT missing)) OR (((outcome)::text = 'transferred'::text) AND (verified_by IS NOT NULL) AND (verified_at IS NOT NULL) AND (NOT missing)) OR (((outcome)::text = 'not_transferred'::text) AND (verified_by IS NOT NULL) AND (verified_at IS NOT NULL) AND missing)))
 );
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN handover_id SET (pg_attver=29898288);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN stock_item_id SET (pg_attver=29898288);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN outcome SET (pg_attver=29898288);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN verification_required SET (pg_attver=33191136);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN verified_by SET (pg_attver=33192448);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN verified_at SET (pg_attver=33192896);
+ALTER TABLE ONLY iomdms.stock_handover_items ALTER COLUMN missing SET (pg_attver=33193344);
 
 
 --
@@ -496,10 +718,29 @@ CREATE TABLE iomdms.stock_handovers (
     type character varying(40) NOT NULL,
     handover_date timestamp with time zone NOT NULL,
     status character varying(40) NOT NULL,
+    protocol_version smallint DEFAULT 1 NOT NULL,
+    offered_at timestamp with time zone DEFAULT now() NOT NULL,
+    receiver_confirmed_by uuid,
+    receiver_confirmed_at timestamp with time zone,
     CONSTRAINT ck_stock_handovers_distinct_users CHECK ((from_user_id <> to_user_id)),
-    CONSTRAINT ck_stock_handovers_status CHECK (((status)::text = ANY ((ARRAY['completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[]))),
+    CONSTRAINT ck_stock_handovers_protocol CHECK ((protocol_version = ANY (ARRAY[0, 1]))),
+    CONSTRAINT ck_stock_handovers_receiver CHECK (((protocol_version = 0) OR ((type)::text <> ALL ((ARRAY['company_to_driver'::character varying, 'driver_to_worker'::character varying])::text[])) OR (((status)::text = 'pending'::text) AND (receiver_confirmed_by IS NULL) AND (receiver_confirmed_at IS NULL) AND (handover_date = offered_at)) OR (((status)::text = ANY ((ARRAY['completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[])) AND (receiver_confirmed_by = to_user_id) AND (receiver_confirmed_by IS NOT NULL) AND (receiver_confirmed_at IS NOT NULL) AND (receiver_confirmed_at >= offered_at) AND (handover_date = receiver_confirmed_at)))),
+    CONSTRAINT ck_stock_handovers_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[]))),
     CONSTRAINT ck_stock_handovers_type_visit CHECK (((((type)::text = ANY ((ARRAY['company_to_driver'::character varying, 'driver_to_company'::character varying])::text[])) AND (route_stop_visit_id IS NULL)) OR (((type)::text = ANY ((ARRAY['driver_to_worker'::character varying, 'worker_to_driver'::character varying])::text[])) AND (route_stop_visit_id IS NOT NULL))))
 );
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN handover_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN stock_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN route_assignment_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN route_stop_visit_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN from_user_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN to_user_id SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN type SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN handover_date SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN status SET (pg_attver=29849824);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN protocol_version SET (pg_attver=33170264);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN offered_at SET (pg_attver=33171712);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN receiver_confirmed_by SET (pg_attver=33172160);
+ALTER TABLE ONLY iomdms.stock_handovers ALTER COLUMN receiver_confirmed_at SET (pg_attver=33172624);
 
 
 --
@@ -521,6 +762,16 @@ CREATE TABLE iomdms.stock_item_discrepancies (
     CONSTRAINT ck_item_discrepancies_description CHECK (((description)::text ~ '[^[:space:]]'::text)),
     CONSTRAINT ck_item_discrepancies_resolution CHECK (((((status)::text = 'open'::text) AND (resolved_by IS NULL) AND (resolution_note IS NULL) AND (resolved_at IS NULL)) OR (((status)::text = 'resolved'::text) AND (resolved_by IS NOT NULL) AND (resolution_note IS NOT NULL) AND ((resolution_note)::text ~ '[^[:space:]]'::text) AND (resolved_at IS NOT NULL) AND (resolved_at >= reported_at))))
 );
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN discrepancy_id SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN stock_item_id SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN reported_by SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN category SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN description SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN status SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN reported_at SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN resolved_by SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN resolution_note SET (pg_attver=29919672);
+ALTER TABLE ONLY iomdms.stock_item_discrepancies ALTER COLUMN resolved_at SET (pg_attver=29919672);
 
 
 --
@@ -556,6 +807,17 @@ CREATE TABLE iomdms.stock_items (
     CONSTRAINT ck_stock_items_earnings_requires_verification CHECK (((monthly_earning_id IS NULL) OR ((status)::text = 'verified'::text))),
     CONSTRAINT ck_stock_items_workflow CHECK (((((status)::text = 'planned'::text) AND (progress_percent = 0) AND (completed_at IS NULL) AND (verified_at IS NULL) AND (verified_by IS NULL)) OR (((status)::text = 'in_progress'::text) AND (progress_percent < 100) AND (completed_at IS NULL) AND (verified_at IS NULL) AND (verified_by IS NULL)) OR (((status)::text = 'completed'::text) AND (progress_percent = 100) AND (completed_at IS NOT NULL) AND (verified_at IS NULL) AND (verified_by IS NULL)) OR (((status)::text = 'verified'::text) AND (progress_percent = 100) AND (completed_at IS NOT NULL) AND (verified_at IS NOT NULL) AND (verified_by IS NOT NULL) AND (verified_at >= completed_at))))
 );
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN item_id SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN stock_id SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN net_type_id SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN monthly_earning_id SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN unique_net_no SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN status SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN progress_percent SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN completed_at SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN verified_at SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN verified_by SET (pg_attver=29628688);
+ALTER TABLE ONLY iomdms.stock_items ALTER COLUMN applied_unit_price SET (pg_attver=29628688);
 
 
 --
@@ -572,6 +834,12 @@ CREATE TABLE iomdms.stocks (
     CONSTRAINT ck_stocks_1 CHECK ((planned_quantity > 0)),
     CONSTRAINT ck_stocks_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'nets_assigned'::character varying, 'in_progress'::character varying, 'completed'::character varying, 'cancelled'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN stock_id SET (pg_attver=29419888);
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN outside_worker_id SET (pg_attver=29419888);
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN week_start_date SET (pg_attver=29419888);
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN planned_quantity SET (pg_attver=29419888);
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN status SET (pg_attver=29419888);
+ALTER TABLE ONLY iomdms.stocks ALTER COLUMN net_type_id SET (pg_attver=31117104);
 
 
 --
@@ -615,6 +883,20 @@ END, '[)'::text)) STORED,
     CONSTRAINT ck_supervisor_zone_assignments_scheduled_renewal CHECK ((((status)::text <> 'scheduled'::text) OR (renewed_from_assignment_id IS NOT NULL))),
     CONSTRAINT ck_supervisor_zone_assignments_status CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'scheduled'::character varying, 'ended'::character varying, 'cancelled'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN assignment_id SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN manager_id SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN supervisor_id SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN zone_id SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN effective_from SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN effective_to SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN status SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN assigned_at SET (pg_attver=29257104);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN description SET (pg_attver=30999440);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN cancelled_at SET (pg_attver=30999888);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN cancelled_by SET (pg_attver=31000344);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN cancellation_reason SET (pg_attver=31000800);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN renewed_from_assignment_id SET (pg_attver=31001256);
+ALTER TABLE ONLY iomdms.supervisor_zone_assignments ALTER COLUMN occupancy_period SET (pg_attver=31001720);
 
 
 --
@@ -624,6 +906,7 @@ END, '[)'::text)) STORED,
 CREATE TABLE iomdms.supervisors (
     user_id uuid NOT NULL
 );
+ALTER TABLE ONLY iomdms.supervisors ALTER COLUMN user_id SET (pg_attver=29211872);
 
 
 --
@@ -647,6 +930,19 @@ CREATE TABLE iomdms.system_users (
     CONSTRAINT ck_system_users_account_status CHECK (((account_status)::text = ANY ((ARRAY['active'::character varying, 'deactivated'::character varying])::text[]))),
     CONSTRAINT ck_system_users_role CHECK (((role)::text = ANY ((ARRAY['admin'::character varying, 'manager'::character varying, 'supervisor'::character varying, 'outside_worker'::character varying, 'delivery_staff'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN user_id SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN name SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN profile_pic SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN role SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN email SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN password_hash SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN account_status SET (pg_attver=28973360);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN email_verified_at SET (pg_attver=30187864);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN remember_token SET (pg_attver=30187864);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN two_factor_secret SET (pg_attver=30187864);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN two_factor_recovery_codes SET (pg_attver=30187864);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN two_factor_confirmed_at SET (pg_attver=30187864);
+ALTER TABLE ONLY iomdms.system_users ALTER COLUMN password_set_at SET (pg_attver=30187864);
 
 
 --
@@ -660,6 +956,11 @@ CREATE TABLE iomdms.user_notifications (
     is_read boolean DEFAULT false NOT NULL,
     read_at timestamp with time zone
 );
+ALTER TABLE ONLY iomdms.user_notifications ALTER COLUMN user_notification_id SET (pg_attver=29146384);
+ALTER TABLE ONLY iomdms.user_notifications ALTER COLUMN notification_id SET (pg_attver=29146384);
+ALTER TABLE ONLY iomdms.user_notifications ALTER COLUMN user_id SET (pg_attver=29146384);
+ALTER TABLE ONLY iomdms.user_notifications ALTER COLUMN is_read SET (pg_attver=29146384);
+ALTER TABLE ONLY iomdms.user_notifications ALTER COLUMN read_at SET (pg_attver=29146384);
 
 
 --
@@ -673,6 +974,10 @@ CREATE TABLE iomdms.vehicles (
     owner_delivery_staff_id uuid NOT NULL,
     CONSTRAINT ck_vehicles_status CHECK (((status)::text = ANY ((ARRAY['available'::character varying, 'unavailable'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.vehicles ALTER COLUMN vehicle_id SET (pg_attver=29338368);
+ALTER TABLE ONLY iomdms.vehicles ALTER COLUMN number SET (pg_attver=29338368);
+ALTER TABLE ONLY iomdms.vehicles ALTER COLUMN status SET (pg_attver=29338368);
+ALTER TABLE ONLY iomdms.vehicles ALTER COLUMN owner_delivery_staff_id SET (pg_attver=29338368);
 
 
 --
@@ -700,6 +1005,11 @@ CREATE TABLE iomdms.worker_qualifications (
     CONSTRAINT ck_worker_qualifications_capacity CHECK ((weekly_capacity >= 0)),
     CONSTRAINT ck_worker_qualifications_status CHECK (((status)::text = ANY ((ARRAY['qualified'::character varying, 'disqualified'::character varying])::text[])))
 );
+ALTER TABLE ONLY iomdms.worker_qualifications ALTER COLUMN qualification_id SET (pg_attver=29390488);
+ALTER TABLE ONLY iomdms.worker_qualifications ALTER COLUMN outside_worker_id SET (pg_attver=29390488);
+ALTER TABLE ONLY iomdms.worker_qualifications ALTER COLUMN net_type_id SET (pg_attver=29390488);
+ALTER TABLE ONLY iomdms.worker_qualifications ALTER COLUMN weekly_capacity SET (pg_attver=29390488);
+ALTER TABLE ONLY iomdms.worker_qualifications ALTER COLUMN status SET (pg_attver=31111360);
 
 
 --
@@ -712,6 +1022,9 @@ CREATE TABLE iomdms.zones (
     delivery_day smallint NOT NULL,
     CONSTRAINT ck_zones_1 CHECK (((delivery_day >= 1) AND (delivery_day <= 7)))
 );
+ALTER TABLE ONLY iomdms.zones ALTER COLUMN zone_id SET (pg_attver=29000744);
+ALTER TABLE ONLY iomdms.zones ALTER COLUMN zone_name SET (pg_attver=29000744);
+ALTER TABLE ONLY iomdms.zones ALTER COLUMN delivery_day SET (pg_attver=29000744);
 
 
 --
@@ -723,6 +1036,9 @@ CREATE TABLE public.migrations (
     migration character varying(255) NOT NULL,
     batch integer NOT NULL
 );
+ALTER TABLE ONLY public.migrations ALTER COLUMN id SET (pg_attver=30147224);
+ALTER TABLE ONLY public.migrations ALTER COLUMN migration SET (pg_attver=30147224);
+ALTER TABLE ONLY public.migrations ALTER COLUMN batch SET (pg_attver=30147224);
 
 
 --
@@ -754,6 +1070,9 @@ CREATE TABLE public.password_reset_tokens (
     token character varying(255) NOT NULL,
     created_at timestamp(0) without time zone
 );
+ALTER TABLE ONLY public.password_reset_tokens ALTER COLUMN email SET (pg_attver=30163656);
+ALTER TABLE ONLY public.password_reset_tokens ALTER COLUMN token SET (pg_attver=30163656);
+ALTER TABLE ONLY public.password_reset_tokens ALTER COLUMN created_at SET (pg_attver=30163656);
 
 
 --
@@ -1244,6 +1563,13 @@ CREATE INDEX idx_equipment_requests_worker ON iomdms.equipment_requests USING bt
 
 
 --
+-- Name: idx_handover_pending_receiver; Type: INDEX; Schema: iomdms; Owner: -
+--
+
+CREATE INDEX idx_handover_pending_receiver ON iomdms.stock_handovers USING btree (to_user_id, offered_at) WHERE ((status)::text = 'pending'::text);
+
+
+--
 -- Name: idx_item_discrepancies_history; Type: INDEX; Schema: iomdms; Owner: -
 --
 
@@ -1503,6 +1829,13 @@ CREATE UNIQUE INDEX uq_net_types_name_ci ON iomdms.net_types USING btree (lower(
 
 
 --
+-- Name: uq_pending_net_receipt; Type: INDEX; Schema: iomdms; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_pending_net_receipt ON iomdms.stock_handover_items USING btree (stock_item_id) WHERE (verification_required AND ((outcome)::text = 'pending'::text));
+
+
+--
 -- Name: uq_stocks_worker_week_active; Type: INDEX; Schema: iomdms; Owner: -
 --
 
@@ -1521,6 +1854,20 @@ CREATE UNIQUE INDEX uq_supervisor_zone_assignments_renewal ON iomdms.supervisor_
 --
 
 CREATE UNIQUE INDEX uq_system_users_email_ci ON iomdms.system_users USING btree (lower((email)::text));
+
+
+--
+-- Name: stock_handovers guard_receiver_handover; Type: TRIGGER; Schema: iomdms; Owner: -
+--
+
+CREATE TRIGGER guard_receiver_handover BEFORE INSERT OR DELETE OR UPDATE ON iomdms.stock_handovers FOR EACH ROW EXECUTE FUNCTION iomdms.guard_receiver_handover();
+
+
+--
+-- Name: stock_handover_items guard_receiver_handover_item; Type: TRIGGER; Schema: iomdms; Owner: -
+--
+
+CREATE TRIGGER guard_receiver_handover_item BEFORE INSERT OR DELETE OR UPDATE ON iomdms.stock_handover_items FOR EACH ROW EXECUTE FUNCTION iomdms.guard_receiver_handover_item();
 
 
 --
@@ -1977,6 +2324,22 @@ ALTER TABLE ONLY iomdms.worker_qualifications
 
 ALTER TABLE ONLY iomdms.worker_qualifications
     ADD CONSTRAINT fk_worker_qualifications_2 FOREIGN KEY (net_type_id) REFERENCES iomdms.net_types(net_type_id) ON DELETE RESTRICT;
+
+
+--
+-- Name: stock_handover_items stock_handover_items_verified_by_fkey; Type: FK CONSTRAINT; Schema: iomdms; Owner: -
+--
+
+ALTER TABLE ONLY iomdms.stock_handover_items
+    ADD CONSTRAINT stock_handover_items_verified_by_fkey FOREIGN KEY (verified_by) REFERENCES iomdms.system_users(user_id) ON DELETE RESTRICT;
+
+
+--
+-- Name: stock_handovers stock_handovers_receiver_confirmed_by_fkey; Type: FK CONSTRAINT; Schema: iomdms; Owner: -
+--
+
+ALTER TABLE ONLY iomdms.stock_handovers
+    ADD CONSTRAINT stock_handovers_receiver_confirmed_by_fkey FOREIGN KEY (receiver_confirmed_by) REFERENCES iomdms.system_users(user_id) ON DELETE RESTRICT;
 
 
 --

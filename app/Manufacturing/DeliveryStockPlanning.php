@@ -32,45 +32,31 @@ final class DeliveryStockPlanning
     /** @return array{usage: array<string, int>, used: int, maximum: ?int, blocked: ?string} */
     public function usage(string $worker, string $week, ?string $exclude = null): array
     {
+        return $this->usageForWorkers([$worker], $week, $exclude)[$worker];
+    }
+
+    /**
+     * @param  list<string>  $workers
+     * @return array<string, array{usage: array<string, int>, used: int, maximum: ?int, blocked: ?string}>
+     */
+    public function usageForWorkers(array $workers, string $week, ?string $exclude = null): array
+    {
+        if ($workers === []) {
+            return [];
+        }
         $end = CarbonImmutable::parse($week)->addWeek()->toDateString();
-        $stocks = DB::table('iomdms.stocks')->where('outside_worker_id', $worker)->where('week_start_date', '<', $end)
+        $stocks = DB::table('iomdms.stocks')->whereIn('outside_worker_id', $workers)->where('week_start_date', '<', $end)
             ->whereRaw('week_start_date + 7 > ?::date', [$week])->when($exclude !== null, fn ($q) => $q->where('stock_id', '<>', $exclude))->get();
         $items = DB::table('iomdms.stock_items')->whereIn('stock_id', $stocks->pluck('stock_id'))->select('stock_id', 'net_type_id')->selectRaw('count(*) AS quantity')->groupBy('stock_id', 'net_type_id')->get()->groupBy('stock_id');
-        $usage = [];
-        $blocked = null;
-        foreach ($stocks as $stock) {
-            $children = $items->get($stock->stock_id) ?? collect();
-            if ($stock->status === 'cancelled') {
-                if ($children->isNotEmpty()) {
-                    $blocked = 'Existing cancelled stock contains items and needs review.';
-                }
+        $requests = DB::table('iomdms.availability_requests')->whereIn('outside_worker_id', $workers)->where('status', 'approved')
+            ->where('week_start_date', '<', $end)->whereRaw('week_start_date + 7 > ?::date', [$week])->get()->groupBy('outside_worker_id');
+        $byWorker = $stocks->groupBy('outside_worker_id');
+        $result = [];
+        foreach ($workers as $worker) {
+            $result[$worker] = DeliveryStockUsage::summarize($byWorker->get($worker, collect()), $items, $requests->get($worker, collect()));
+        }
 
-                continue;
-            }
-            if ($stock->net_type_id !== null) {
-                if ($children->isNotEmpty() && ($children->sum('quantity') !== (int) $stock->planned_quantity || $children->contains(fn ($item) => $item->net_type_id !== $stock->net_type_id))) {
-                    $blocked = 'Existing stock items need review before further planning.';
-                }
-                $usage[$stock->net_type_id] = ($usage[$stock->net_type_id] ?? 0) + (int) $stock->planned_quantity;
-            } elseif ($children->isEmpty()) {
-                $blocked = 'An overlapping legacy draft needs a Net Type before more stock can be planned.';
-            } else {
-                foreach ($children as $item) {
-                    $usage[$item->net_type_id] = ($usage[$item->net_type_id] ?? 0) + (int) $item->quantity;
-                }
-            }
-        }
-        $requests = DB::table('iomdms.availability_requests')->where('outside_worker_id', $worker)->where('status', 'approved')
-            ->where('week_start_date', '<', $end)->whereRaw('week_start_date + 7 > ?::date', [$week])->get();
-        if ($requests->groupBy('week_start_date')->contains(fn ($group) => $group->count() > 1)) {
-            $blocked = 'Resolve conflicting approved availability decisions first.';
-        }
-        if ($requests->contains('request_type', 'unavailable')) {
-            $blocked = 'This Worker is unavailable for this delivery week.';
-        }
-        $maximum = $requests->where('request_type', 'quantity_change')->min('requested_qty');
-
-        return ['usage' => $usage, 'used' => array_sum($usage), 'maximum' => $maximum === null ? null : (int) $maximum, 'blocked' => $blocked];
+        return $result;
     }
 
     public function save(Request $request, ?string $id = null): Stock

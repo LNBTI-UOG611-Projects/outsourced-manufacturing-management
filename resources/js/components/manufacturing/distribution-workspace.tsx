@@ -39,8 +39,8 @@ type TransferKind =
     | 'receipt'
     | 'continuation';
 const transferLabels: Record<TransferKind, string> = {
-    dispatch: 'Dispatch stock',
-    delivery: 'Deliver stock',
+    dispatch: 'Offer stock to Driver',
+    delivery: 'Offer stock to Worker',
     collection: 'Collect stock',
     receipt: 'Receive stock',
     continuation: 'Dispatch for continuation',
@@ -303,19 +303,21 @@ function Transfer({
         (line) => line.outcome === 'transferred',
     ).length;
     const label = kind ?? 'transfer';
+    const receiverVerified =
+        kind === 'dispatch' || kind === 'delivery' || kind === 'continuation';
     const reasonRequired =
-        successful !== attempted ||
-        kind === 'continuation' ||
-        (kind === 'receipt' &&
-            lines.some((line) => {
-                const classification = items.find(
-                    (item) => item.item_id === line.item_id,
-                )?.operations.receipt;
-                return (
-                    classification === 'unused_stock' ||
-                    classification === 'undelivered_continuation'
-                );
-            }));
+        !receiverVerified &&
+        (successful !== attempted ||
+            (kind === 'receipt' &&
+                lines.some((line) => {
+                    const classification = items.find(
+                        (item) => item.item_id === line.item_id,
+                    )?.operations.receipt;
+                    return (
+                        classification === 'unused_stock' ||
+                        classification === 'undelivered_continuation'
+                    );
+                })));
 
     function confirm() {
         form.clearErrors();
@@ -422,10 +424,14 @@ function Transfer({
                                 >
                                     <option value="">Not attempted</option>
                                     <option value="transferred">
-                                        Transferred
+                                        {receiverVerified
+                                            ? 'Offer this NET'
+                                            : 'Transferred'}
                                     </option>
                                     <option value="not_transferred">
-                                        Not transferred
+                                        {receiverVerified
+                                            ? 'Do not offer'
+                                            : 'Not transferred'}
                                     </option>
                                 </select>
                             </label>
@@ -456,9 +462,9 @@ function Transfer({
                             Confirm {label}
                         </DialogTitle>
                         <DialogDescription>
-                            {successful} transferred · {attempted - successful}{' '}
-                            not transferred. Confirm the physical recipient
-                            received each transferred net.
+                            {receiverVerified
+                                ? `${successful} NETs will be offered. Custody stays with the sender until the receiver independently verifies receipt.`
+                                : `${successful} transferred; ${attempted - successful} not transferred. Confirm the physical recipient received each transferred NET.`}
                         </DialogDescription>
                     </DialogHeader>
                     <form className="space-y-3" onSubmit={submit}>

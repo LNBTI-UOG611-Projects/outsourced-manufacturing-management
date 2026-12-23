@@ -43,6 +43,7 @@ function workerManufacturingDelivery(
         $transport = compact('driver', 'vehicle', 'route', 'stop', 'assignment', 'visit');
     }
     $handoverId = DB::table('iomdms.stock_handovers')->insertGetId([
+        'protocol_version' => 0,
         'stock_id' => $fixture['stock']->getKey(),
         'route_assignment_id' => $transport['assignment'], 'route_stop_visit_id' => $transport['visit'],
         'from_user_id' => $transport['driver'], 'to_user_id' => $fixture['worker']->user_id,

@@ -1,5 +1,6 @@
 <?php
 
+use App\Distribution\ReceiverVerification;
 use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
 use App\Manufacturing\ManufacturingVerification;
@@ -13,6 +14,7 @@ use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
+require_once __DIR__.'/ReceiverCustodyFixtures.php';
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
 
@@ -33,8 +35,10 @@ flush();
 
 try {
     $call = match ($data['operation']) {
+        'confirm' => app(ReceiverVerification::class)->confirm(
+            custodySessionRequest($data['args'][0])->merge(['confirmed' => true, 'received_ids' => $data['args'][2]]), $data['args'][1]),
         'visit' => app(StockHandover::class)->visit(...$data['args']),
-        'transfer' => app(StockHandover::class)->transfer(...$data['args']),
+        'transfer' => receiverVerifiedTransfer(...$data['args']),
         'progress' => ['saved' => app(RecordWorkerProgress::class)->record(...$data['args'])],
         'verify' => ['saved' => app(ManufacturingVerification::class)->verify(...$data['args'])],
         'read_history' => (function (string $item, int $boundary): array {

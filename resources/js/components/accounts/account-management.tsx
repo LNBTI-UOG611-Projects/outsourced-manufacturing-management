@@ -150,13 +150,23 @@ export default function AccountManagement({
     const [clock, setClock] = useState(() => Date.now() / 1000);
     const [resending, setResending] = useState<string | null>(null);
     const [resendUntil, setResendUntil] = useState<Record<string, number>>({});
+    const hasActiveCooldown =
+        admin &&
+        accounts.data.some(
+            (account) =>
+                Math.max(
+                    account.setup_resend_available_at,
+                    resendUntil[account.user_id] ?? 0,
+                ) > clock,
+        );
     useEffect(() => {
+        if (!hasActiveCooldown) return;
         const interval = window.setInterval(
             () => setClock(Date.now() / 1000),
             1000,
         );
         return () => window.clearInterval(interval);
-    }, []);
+    }, [hasActiveCooldown]);
     const { auth } = usePage<{ auth: Auth }>().props;
     const photoRequired = auth.profile_photo_required;
     const [search, setSearch] = useState(filters.search);
@@ -817,6 +827,10 @@ export default function AccountManagement({
                                                                     onSuccess: (
                                                                         page,
                                                                     ) => {
+                                                                        setClock(
+                                                                            Date.now() /
+                                                                                1000,
+                                                                        );
                                                                         setResendUntil(
                                                                             (
                                                                                 previous,

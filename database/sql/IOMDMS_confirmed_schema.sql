@@ -1,9 +1,8 @@
 -- Integrated Outsourced Manufacturing and Distribution Management System
--- Readable full-install schema reference: all 15 versioned migrations, 21 December 2026.
--- REFERENCE ONLY: do not import into existing databases or before the migration chain.
--- Fresh installations use IOMDMS_bootstrap_schema_v1.sql through php artisan iomdms:database.
--- Versioned Laravel migrations are the authoritative upgrade mechanism.
--- No data, migration ledger rows or live sequence positions are included.
+-- Readable full-install reference: all 16 versioned migrations, 23 December 2026.
+-- REFERENCE ONLY: do not import into existing databases or before migrations.
+-- Initialize through iomdms:database using the immutable historical bootstrap.
+-- Contains schema only; no rows, credentials, migration records or sequence positions.
 
 BEGIN;
 
@@ -11,28 +10,20 @@ CREATE SCHEMA IF NOT EXISTS iomdms;
 CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
 SET LOCAL search_path TO iomdms, public;
 
--- SEQUENCES :: employee codes and individual NET numbers
-CREATE SEQUENCE iomdms.driver_employee_code_seq AS BIGINT
-    START WITH 1 INCREMENT BY 1 MINVALUE 1
-    MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
+-- SEQUENCES
+CREATE SEQUENCE iomdms.driver_employee_code_seq AS BIGINT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
 
-CREATE SEQUENCE iomdms.manager_employee_code_seq AS BIGINT
-    START WITH 1 INCREMENT BY 1 MINVALUE 1
-    MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
+CREATE SEQUENCE iomdms.manager_employee_code_seq AS BIGINT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
 
-CREATE SEQUENCE iomdms.stock_item_net_no_seq AS BIGINT
-    START WITH 1 INCREMENT BY 1 MINVALUE 1
-    MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
+CREATE SEQUENCE iomdms.stock_item_net_no_seq AS BIGINT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
 
-CREATE SEQUENCE iomdms.supervisor_employee_code_seq AS BIGINT
-    START WITH 1 INCREMENT BY 1 MINVALUE 1
-    MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
+CREATE SEQUENCE iomdms.supervisor_employee_code_seq AS BIGINT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
 
-CREATE SEQUENCE iomdms.worker_employee_code_seq AS BIGINT
-    START WITH 1 INCREMENT BY 1 MINVALUE 1
-    MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
+CREATE SEQUENCE iomdms.worker_employee_code_seq AS BIGINT START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 NO CYCLE CACHE 1;
 
--- IDENTITY :: system_users
+CREATE SEQUENCE public.migrations_id_seq AS INTEGER START WITH 1 INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 NO CYCLE CACHE 1;
+
+-- IOMDMS :: SYSTEM_USERS
 CREATE TABLE iomdms.system_users (
     user_id UUID NOT NULL,
     name VARCHAR(160) NOT NULL,
@@ -55,7 +46,7 @@ CREATE TABLE iomdms.system_users (
         PRIMARY KEY (user_id)
 );
 
--- IDENTITY :: zones
+-- IOMDMS :: ZONES
 CREATE TABLE iomdms.zones (
     zone_id UUID DEFAULT gen_random_uuid() NOT NULL,
     zone_name VARCHAR(160) NOT NULL,
@@ -66,7 +57,7 @@ CREATE TABLE iomdms.zones (
         PRIMARY KEY (zone_id)
 );
 
--- MANUFACTURING :: net_types
+-- IOMDMS :: NET_TYPES
 CREATE TABLE iomdms.net_types (
     net_type_id UUID DEFAULT gen_random_uuid() NOT NULL,
     type_name VARCHAR(150) NOT NULL,
@@ -80,7 +71,7 @@ CREATE TABLE iomdms.net_types (
         PRIMARY KEY (net_type_id)
 );
 
--- SUPPORT :: equipment
+-- IOMDMS :: EQUIPMENT
 CREATE TABLE iomdms.equipment (
     equipment_id UUID DEFAULT gen_random_uuid() NOT NULL,
     equipment_name VARCHAR(160) NOT NULL,
@@ -92,7 +83,7 @@ CREATE TABLE iomdms.equipment (
         PRIMARY KEY (equipment_id)
 );
 
--- SUPPORT :: notifications
+-- IOMDMS :: NOTIFICATIONS
 CREATE TABLE iomdms.notifications (
     notification_id UUID DEFAULT gen_random_uuid() NOT NULL,
     title VARCHAR(200) NOT NULL,
@@ -111,7 +102,7 @@ CREATE TABLE iomdms.notifications (
         PRIMARY KEY (notification_id)
 );
 
--- IDENTITY :: admins
+-- IOMDMS :: ADMINS
 CREATE TABLE iomdms.admins (
     user_id UUID NOT NULL,
     CONSTRAINT admins_pkey
@@ -120,7 +111,7 @@ CREATE TABLE iomdms.admins (
         FOREIGN KEY (user_id) REFERENCES iomdms.system_users(user_id) ON DELETE CASCADE
 );
 
--- IDENTITY :: company_staff
+-- IOMDMS :: COMPANY_STAFF
 CREATE TABLE iomdms.company_staff (
     user_id UUID NOT NULL,
     employee_code VARCHAR(40) NOT NULL,
@@ -143,7 +134,7 @@ CREATE TABLE iomdms.company_staff (
         UNIQUE (employee_code)
 );
 
--- FRAMEWORK :: routes
+-- IOMDMS :: ROUTES
 CREATE TABLE iomdms.routes (
     route_id UUID DEFAULT gen_random_uuid() NOT NULL,
     zone_id UUID NOT NULL,
@@ -164,7 +155,7 @@ CREATE TABLE iomdms.routes (
         PRIMARY KEY (route_id)
 );
 
--- SUPPORT :: user_notifications
+-- IOMDMS :: USER_NOTIFICATIONS
 CREATE TABLE iomdms.user_notifications (
     user_notification_id UUID DEFAULT gen_random_uuid() NOT NULL,
     notification_id UUID NOT NULL,
@@ -181,7 +172,7 @@ CREATE TABLE iomdms.user_notifications (
         PRIMARY KEY (user_notification_id)
 );
 
--- SUPPORT :: audit_logs
+-- IOMDMS :: AUDIT_LOGS
 CREATE TABLE iomdms.audit_logs (
     audit_id UUID DEFAULT gen_random_uuid() NOT NULL,
     actor_user_id UUID,
@@ -197,7 +188,7 @@ CREATE TABLE iomdms.audit_logs (
         FOREIGN KEY (actor_user_id) REFERENCES iomdms.system_users(user_id) ON DELETE RESTRICT
 );
 
--- IDENTITY :: managers
+-- IOMDMS :: MANAGERS
 CREATE TABLE iomdms.managers (
     user_id UUID NOT NULL,
     CONSTRAINT fk_managers_1
@@ -206,7 +197,7 @@ CREATE TABLE iomdms.managers (
         PRIMARY KEY (user_id)
 );
 
--- IDENTITY :: supervisors
+-- IOMDMS :: SUPERVISORS
 CREATE TABLE iomdms.supervisors (
     user_id UUID NOT NULL,
     CONSTRAINT fk_supervisors_1
@@ -215,7 +206,7 @@ CREATE TABLE iomdms.supervisors (
         PRIMARY KEY (user_id)
 );
 
--- IDENTITY :: outside_workers
+-- IOMDMS :: OUTSIDE_WORKERS
 CREATE TABLE iomdms.outside_workers (
     user_id UUID NOT NULL,
     zone_id UUID NOT NULL,
@@ -236,8 +227,7 @@ CREATE TABLE iomdms.outside_workers (
         PRIMARY KEY (user_id)
 );
 
--- IDENTITY :: supervisor_zone_assignments
--- Effective assignment occupancy and renewal history are enforced by PostgreSQL.
+-- IOMDMS :: SUPERVISOR_ZONE_ASSIGNMENTS
 CREATE TABLE iomdms.supervisor_zone_assignments (
     assignment_id UUID DEFAULT gen_random_uuid() NOT NULL,
     manager_id UUID NOT NULL,
@@ -285,7 +275,7 @@ END, '[)'::text)) STORED,
         PRIMARY KEY (assignment_id)
 );
 
--- FRAMEWORK :: route_stops
+-- IOMDMS :: ROUTE_STOPS
 CREATE TABLE iomdms.route_stops (
     stop_id UUID DEFAULT gen_random_uuid() NOT NULL,
     route_id UUID NOT NULL,
@@ -307,7 +297,7 @@ CREATE TABLE iomdms.route_stops (
         UNIQUE (route_id, stop_id)
 );
 
--- IDENTITY :: delivery_staff
+-- IOMDMS :: DELIVERY_STAFF
 CREATE TABLE iomdms.delivery_staff (
     user_id UUID NOT NULL,
     licence_no VARCHAR(100),
@@ -320,7 +310,7 @@ CREATE TABLE iomdms.delivery_staff (
         FOREIGN KEY (zone_id) REFERENCES iomdms.zones(zone_id) ON DELETE RESTRICT
 );
 
--- FRAMEWORK :: vehicles
+-- IOMDMS :: VEHICLES
 CREATE TABLE iomdms.vehicles (
     vehicle_id UUID DEFAULT gen_random_uuid() NOT NULL,
     number VARCHAR(40) NOT NULL,
@@ -338,10 +328,7 @@ CREATE TABLE iomdms.vehicles (
         PRIMARY KEY (vehicle_id)
 );
 
--- FINANCE :: driver_agreements
--- Legacy financial history only. New Supervisor route planning uses a common
--- company payment policy and never selects or writes an individual agreement.
--- Retain this table and its nullable assignment reference for historical data.
+-- IOMDMS :: DRIVER_AGREEMENTS
 CREATE TABLE iomdms.driver_agreements (
     agreement_id UUID DEFAULT gen_random_uuid() NOT NULL,
     delivery_staff_id UUID NOT NULL,
@@ -364,8 +351,7 @@ CREATE TABLE iomdms.driver_agreements (
         FOREIGN KEY (delivery_staff_id) REFERENCES iomdms.delivery_staff(user_id) ON DELETE RESTRICT
 );
 
--- FRAMEWORK :: worker_qualifications
--- Disqualification preserves the existing capacity and historical allocations.
+-- IOMDMS :: WORKER_QUALIFICATIONS
 CREATE TABLE iomdms.worker_qualifications (
     qualification_id UUID DEFAULT gen_random_uuid() NOT NULL,
     outside_worker_id UUID NOT NULL,
@@ -386,9 +372,7 @@ CREATE TABLE iomdms.worker_qualifications (
         PRIMARY KEY (qualification_id)
 );
 
--- FRAMEWORK :: stocks
--- One non-cancelled stock per Worker/delivery week; one planned Net Type per stock.
--- planned -> nets_assigned -> in_progress -> completed; only planned stock may be cancelled.
+-- IOMDMS :: STOCKS
 CREATE TABLE iomdms.stocks (
     stock_id UUID DEFAULT gen_random_uuid() NOT NULL,
     outside_worker_id UUID NOT NULL,
@@ -408,7 +392,7 @@ CREATE TABLE iomdms.stocks (
         PRIMARY KEY (stock_id)
 );
 
--- FINANCE :: monthly_earnings
+-- IOMDMS :: MONTHLY_EARNINGS
 CREATE TABLE iomdms.monthly_earnings (
     earning_id UUID DEFAULT gen_random_uuid() NOT NULL,
     outside_worker_id UUID NOT NULL,
@@ -437,7 +421,7 @@ CREATE TABLE iomdms.monthly_earnings (
         PRIMARY KEY (earning_id)
 );
 
--- MANUFACTURING :: availability_requests
+-- IOMDMS :: AVAILABILITY_REQUESTS
 CREATE TABLE iomdms.availability_requests (
     request_id UUID DEFAULT gen_random_uuid() NOT NULL,
     outside_worker_id UUID NOT NULL,
@@ -456,7 +440,7 @@ CREATE TABLE iomdms.availability_requests (
         FOREIGN KEY (outside_worker_id) REFERENCES iomdms.outside_workers(user_id) ON DELETE RESTRICT
 );
 
--- ROUTING :: driver_leave_requests
+-- IOMDMS :: DRIVER_LEAVE_REQUESTS
 CREATE TABLE iomdms.driver_leave_requests (
     leave_request_id UUID DEFAULT gen_random_uuid() NOT NULL,
     delivery_staff_id UUID NOT NULL,
@@ -474,7 +458,7 @@ CREATE TABLE iomdms.driver_leave_requests (
         FOREIGN KEY (delivery_staff_id) REFERENCES iomdms.delivery_staff(user_id) ON DELETE RESTRICT
 );
 
--- SUPPORT :: equipment_requests
+-- IOMDMS :: EQUIPMENT_REQUESTS
 CREATE TABLE iomdms.equipment_requests (
     request_id UUID DEFAULT gen_random_uuid() NOT NULL,
     outside_worker_id UUID NOT NULL,
@@ -488,13 +472,13 @@ CREATE TABLE iomdms.equipment_requests (
         FOREIGN KEY (outside_worker_id) REFERENCES iomdms.outside_workers(user_id) ON DELETE RESTRICT
 );
 
--- ROUTING :: route_assignments
+-- IOMDMS :: ROUTE_ASSIGNMENTS
 CREATE TABLE iomdms.route_assignments (
     assign_id UUID DEFAULT gen_random_uuid() NOT NULL,
     route_id UUID NOT NULL,
     delivery_staff_id UUID NOT NULL,
     vehicle_id UUID NOT NULL,
-    driver_agreement_id UUID, -- Legacy history; NULL for new route plans.
+    driver_agreement_id UUID,
     schedule_date DATE NOT NULL,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
@@ -534,7 +518,7 @@ CREATE TABLE iomdms.route_assignments (
         UNIQUE (assign_id, route_id)
 );
 
--- FRAMEWORK :: stock_items
+-- IOMDMS :: STOCK_ITEMS
 CREATE TABLE iomdms.stock_items (
     item_id UUID DEFAULT gen_random_uuid() NOT NULL,
     stock_id UUID NOT NULL,
@@ -569,7 +553,7 @@ CREATE TABLE iomdms.stock_items (
         UNIQUE (unique_net_no)
 );
 
--- SUPPORT :: equipment_request_items
+-- IOMDMS :: EQUIPMENT_REQUEST_ITEMS
 CREATE TABLE iomdms.equipment_request_items (
     request_item_id UUID DEFAULT gen_random_uuid() NOT NULL,
     equipment_request_id UUID NOT NULL,
@@ -593,7 +577,7 @@ CREATE TABLE iomdms.equipment_request_items (
         UNIQUE (equipment_request_id, equipment_id)
 );
 
--- FINANCE :: payments
+-- IOMDMS :: PAYMENTS
 CREATE TABLE iomdms.payments (
     payment_id UUID DEFAULT gen_random_uuid() NOT NULL,
     monthly_earning_id UUID NOT NULL,
@@ -613,7 +597,7 @@ CREATE TABLE iomdms.payments (
         PRIMARY KEY (payment_id)
 );
 
--- ROUTING :: route_stop_visits
+-- IOMDMS :: ROUTE_STOP_VISITS
 CREATE TABLE iomdms.route_stop_visits (
     visit_id UUID DEFAULT gen_random_uuid() NOT NULL,
     route_assignment_id UUID NOT NULL,
@@ -634,7 +618,7 @@ CREATE TABLE iomdms.route_stop_visits (
         UNIQUE (route_assignment_id, route_stop_id)
 );
 
--- ROUTING :: location_updates
+-- IOMDMS :: LOCATION_UPDATES
 CREATE TABLE iomdms.location_updates (
     location_id UUID DEFAULT gen_random_uuid() NOT NULL,
     route_assignment_id UUID NOT NULL,
@@ -657,7 +641,7 @@ CREATE TABLE iomdms.location_updates (
         PRIMARY KEY (location_id)
 );
 
--- FINANCE :: driver_earnings
+-- IOMDMS :: DRIVER_EARNINGS
 CREATE TABLE iomdms.driver_earnings (
     driver_earning_id UUID DEFAULT gen_random_uuid() NOT NULL,
     route_assignment_id UUID NOT NULL,
@@ -696,7 +680,7 @@ CREATE TABLE iomdms.driver_earnings (
         FOREIGN KEY (route_assignment_id) REFERENCES iomdms.route_assignments(assign_id) ON DELETE RESTRICT
 );
 
--- MANUFACTURING :: stock_handovers
+-- IOMDMS :: STOCK_HANDOVERS
 CREATE TABLE iomdms.stock_handovers (
     handover_id UUID DEFAULT gen_random_uuid() NOT NULL,
     stock_id UUID NOT NULL,
@@ -707,10 +691,18 @@ CREATE TABLE iomdms.stock_handovers (
     type VARCHAR(40) NOT NULL,
     handover_date TIMESTAMPTZ NOT NULL,
     status VARCHAR(40) NOT NULL,
+    protocol_version SMALLINT DEFAULT 1 NOT NULL,
+    offered_at TIMESTAMPTZ DEFAULT now() NOT NULL,
+    receiver_confirmed_by UUID,
+    receiver_confirmed_at TIMESTAMPTZ,
     CONSTRAINT ck_stock_handovers_distinct_users
         CHECK ((from_user_id <> to_user_id)),
+    CONSTRAINT ck_stock_handovers_protocol
+        CHECK ((protocol_version = ANY (ARRAY[0, 1]))),
+    CONSTRAINT ck_stock_handovers_receiver
+        CHECK (((protocol_version = 0) OR ((type)::text <> ALL ((ARRAY['company_to_driver'::character varying, 'driver_to_worker'::character varying])::text[])) OR (((status)::text = 'pending'::text) AND (receiver_confirmed_by IS NULL) AND (receiver_confirmed_at IS NULL) AND (handover_date = offered_at)) OR (((status)::text = ANY ((ARRAY['completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[])) AND (receiver_confirmed_by = to_user_id) AND (receiver_confirmed_by IS NOT NULL) AND (receiver_confirmed_at IS NOT NULL) AND (receiver_confirmed_at >= offered_at) AND (handover_date = receiver_confirmed_at)))),
     CONSTRAINT ck_stock_handovers_status
-        CHECK (((status)::text = ANY ((ARRAY['completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[]))),
+        CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'completed'::character varying, 'partial'::character varying, 'failed'::character varying])::text[]))),
     CONSTRAINT ck_stock_handovers_type_visit
         CHECK (((((type)::text = ANY ((ARRAY['company_to_driver'::character varying, 'driver_to_company'::character varying])::text[])) AND (route_stop_visit_id IS NULL)) OR (((type)::text = ANY ((ARRAY['driver_to_worker'::character varying, 'worker_to_driver'::character varying])::text[])) AND (route_stop_visit_id IS NOT NULL)))),
     CONSTRAINT fk_stock_handovers_assignment
@@ -724,25 +716,35 @@ CREATE TABLE iomdms.stock_handovers (
     CONSTRAINT fk_stock_handovers_visit
         FOREIGN KEY (route_stop_visit_id) REFERENCES iomdms.route_stop_visits(visit_id) ON DELETE RESTRICT,
     CONSTRAINT stock_handovers_pkey
-        PRIMARY KEY (handover_id)
+        PRIMARY KEY (handover_id),
+    CONSTRAINT stock_handovers_receiver_confirmed_by_fkey
+        FOREIGN KEY (receiver_confirmed_by) REFERENCES iomdms.system_users(user_id) ON DELETE RESTRICT
 );
 
--- MANUFACTURING :: stock_handover_items
+-- IOMDMS :: STOCK_HANDOVER_ITEMS
 CREATE TABLE iomdms.stock_handover_items (
     handover_id UUID NOT NULL,
     stock_item_id UUID NOT NULL,
     outcome VARCHAR(20) NOT NULL,
+    verification_required BOOLEAN DEFAULT false NOT NULL,
+    verified_by UUID,
+    verified_at TIMESTAMPTZ,
+    missing BOOLEAN DEFAULT false NOT NULL,
     CONSTRAINT ck_stock_handover_items_outcome
-        CHECK (((outcome)::text = ANY ((ARRAY['transferred'::character varying, 'not_transferred'::character varying])::text[]))),
+        CHECK (((outcome)::text = ANY ((ARRAY['pending'::character varying, 'transferred'::character varying, 'not_transferred'::character varying])::text[]))),
+    CONSTRAINT ck_stock_handover_items_verification
+        CHECK (((NOT verification_required) OR (((outcome)::text = 'pending'::text) AND (verified_by IS NULL) AND (verified_at IS NULL) AND (NOT missing)) OR (((outcome)::text = 'transferred'::text) AND (verified_by IS NOT NULL) AND (verified_at IS NOT NULL) AND (NOT missing)) OR (((outcome)::text = 'not_transferred'::text) AND (verified_by IS NOT NULL) AND (verified_at IS NOT NULL) AND missing))),
     CONSTRAINT fk_stock_handover_items_handover
         FOREIGN KEY (handover_id) REFERENCES iomdms.stock_handovers(handover_id) ON DELETE RESTRICT,
     CONSTRAINT fk_stock_handover_items_stock_item
         FOREIGN KEY (stock_item_id) REFERENCES iomdms.stock_items(item_id) ON DELETE RESTRICT,
     CONSTRAINT stock_handover_items_pkey
-        PRIMARY KEY (handover_id, stock_item_id)
+        PRIMARY KEY (handover_id, stock_item_id),
+    CONSTRAINT stock_handover_items_verified_by_fkey
+        FOREIGN KEY (verified_by) REFERENCES iomdms.system_users(user_id) ON DELETE RESTRICT
 );
 
--- MANUFACTURING :: stock_item_discrepancies
+-- IOMDMS :: STOCK_ITEM_DISCREPANCIES
 CREATE TABLE iomdms.stock_item_discrepancies (
     discrepancy_id UUID DEFAULT gen_random_uuid() NOT NULL,
     stock_item_id UUID NOT NULL,
@@ -770,7 +772,7 @@ CREATE TABLE iomdms.stock_item_discrepancies (
         PRIMARY KEY (discrepancy_id)
 );
 
--- FINANCE :: driver_payments
+-- IOMDMS :: DRIVER_PAYMENTS
 CREATE TABLE iomdms.driver_payments (
     driver_payment_id UUID DEFAULT gen_random_uuid() NOT NULL,
     driver_earning_id UUID NOT NULL,
@@ -790,7 +792,7 @@ CREATE TABLE iomdms.driver_payments (
         FOREIGN KEY (driver_earning_id) REFERENCES iomdms.driver_earnings(driver_earning_id) ON DELETE RESTRICT
 );
 
--- FRAMEWORK :: password_reset_tokens
+-- PUBLIC :: PASSWORD_RESET_TOKENS
 CREATE TABLE public.password_reset_tokens (
     email VARCHAR(255) NOT NULL,
     token VARCHAR(255) NOT NULL,
@@ -799,17 +801,19 @@ CREATE TABLE public.password_reset_tokens (
         PRIMARY KEY (email)
 );
 
--- FRAMEWORK :: migrations
+-- PUBLIC :: MIGRATIONS
 CREATE TABLE public.migrations (
-    id SERIAL NOT NULL,
+    id INTEGER DEFAULT nextval('public.migrations_id_seq'::regclass) NOT NULL,
     migration VARCHAR(255) NOT NULL,
     batch INTEGER NOT NULL,
     CONSTRAINT migrations_pkey
         PRIMARY KEY (id)
 );
 
--- INDEXES :: domain and framework lookup/uniqueness indexes
--- Constraint-backed indexes are created by the corresponding table constraints.
+-- Framework serial sequence ownership
+ALTER SEQUENCE public.migrations_id_seq OWNED BY public.migrations.id;
+
+-- INDEXES (constraint-backed indexes are created by their table constraints)
 CREATE INDEX idx_audit_logs_actor ON iomdms.audit_logs USING btree (actor_user_id);
 CREATE INDEX idx_availability_requests_worker_week ON iomdms.availability_requests USING btree (outside_worker_id, week_start_date);
 CREATE INDEX idx_delivery_staff_zone_id ON iomdms.delivery_staff USING btree (zone_id);
@@ -818,9 +822,11 @@ CREATE INDEX idx_driver_leave_requests_driver ON iomdms.driver_leave_requests US
 CREATE INDEX idx_driver_payments_earning ON iomdms.driver_payments USING btree (driver_earning_id);
 CREATE INDEX idx_equipment_request_items_equipment ON iomdms.equipment_request_items USING btree (equipment_id);
 CREATE INDEX idx_equipment_requests_worker ON iomdms.equipment_requests USING btree (outside_worker_id);
+CREATE INDEX idx_handover_pending_receiver ON iomdms.stock_handovers USING btree (to_user_id, offered_at) WHERE ((status)::text = 'pending'::text);
+CREATE INDEX idx_item_discrepancies_history ON iomdms.stock_item_discrepancies USING btree (stock_item_id, reported_at DESC);
+CREATE INDEX idx_item_discrepancies_open ON iomdms.stock_item_discrepancies USING btree (stock_item_id) WHERE ((status)::text = 'open'::text);
 CREATE INDEX idx_location_updates_assignment_recorded_at ON iomdms.location_updates USING btree (route_assignment_id, recorded_at DESC);
 CREATE INDEX idx_monthly_earnings_worker ON iomdms.monthly_earnings USING btree (outside_worker_id);
-CREATE UNIQUE INDEX uq_net_types_name_ci ON iomdms.net_types USING btree (lower((type_name)::text));
 CREATE INDEX idx_notifications_sender ON iomdms.notifications USING btree (sender_user_id);
 CREATE INDEX idx_outside_workers_zone ON iomdms.outside_workers USING btree (zone_id);
 CREATE INDEX idx_payments_monthly_earning ON iomdms.payments USING btree (monthly_earning_id);
@@ -839,27 +845,96 @@ CREATE INDEX idx_stock_handovers_from_user ON iomdms.stock_handovers USING btree
 CREATE INDEX idx_stock_handovers_stock ON iomdms.stock_handovers USING btree (stock_id);
 CREATE INDEX idx_stock_handovers_to_user ON iomdms.stock_handovers USING btree (to_user_id);
 CREATE INDEX idx_stock_handovers_visit ON iomdms.stock_handovers USING btree (route_stop_visit_id);
-CREATE INDEX idx_item_discrepancies_history ON iomdms.stock_item_discrepancies USING btree (stock_item_id, reported_at DESC);
-CREATE INDEX idx_item_discrepancies_open ON iomdms.stock_item_discrepancies USING btree (stock_item_id) WHERE ((status)::text = 'open'::text);
 CREATE INDEX idx_stock_items_monthly_earning ON iomdms.stock_items USING btree (monthly_earning_id);
 CREATE INDEX idx_stock_items_net_type ON iomdms.stock_items USING btree (net_type_id);
 CREATE INDEX idx_stock_items_stock ON iomdms.stock_items USING btree (stock_id);
 CREATE INDEX idx_stock_items_verifier ON iomdms.stock_items USING btree (verified_by);
 CREATE INDEX idx_stocks_net_type ON iomdms.stocks USING btree (net_type_id);
 CREATE INDEX idx_stocks_worker_week ON iomdms.stocks USING btree (outside_worker_id, week_start_date);
-CREATE UNIQUE INDEX uq_stocks_worker_week_active ON iomdms.stocks USING btree (outside_worker_id, week_start_date) WHERE ((status)::text <> 'cancelled'::text);
 CREATE INDEX idx_supervisor_zone_assignments_manager ON iomdms.supervisor_zone_assignments USING btree (manager_id);
 CREATE INDEX idx_supervisor_zone_assignments_supervisor ON iomdms.supervisor_zone_assignments USING btree (supervisor_id);
 CREATE INDEX idx_supervisor_zone_assignments_zone ON iomdms.supervisor_zone_assignments USING btree (zone_id);
+CREATE INDEX idx_user_notifications_user ON iomdms.user_notifications USING btree (user_id);
+CREATE INDEX idx_worker_qualifications_net_type ON iomdms.worker_qualifications USING btree (net_type_id);
 CREATE INDEX ix_supervisor_zone_assignments_cancelled_by ON iomdms.supervisor_zone_assignments USING btree (cancelled_by) WHERE (cancelled_by IS NOT NULL);
 CREATE INDEX ix_supervisor_zone_assignments_supervisor_dates ON iomdms.supervisor_zone_assignments USING btree (supervisor_id, effective_from, effective_to);
 CREATE INDEX ix_supervisor_zone_assignments_zone_dates ON iomdms.supervisor_zone_assignments USING btree (zone_id, effective_from, effective_to);
+CREATE UNIQUE INDEX uq_net_types_name_ci ON iomdms.net_types USING btree (lower((type_name)::text));
+CREATE UNIQUE INDEX uq_pending_net_receipt ON iomdms.stock_handover_items USING btree (stock_item_id) WHERE (verification_required AND ((outcome)::text = 'pending'::text));
+CREATE UNIQUE INDEX uq_stocks_worker_week_active ON iomdms.stocks USING btree (outside_worker_id, week_start_date) WHERE ((status)::text <> 'cancelled'::text);
 CREATE UNIQUE INDEX uq_supervisor_zone_assignments_renewal ON iomdms.supervisor_zone_assignments USING btree (renewed_from_assignment_id) WHERE (renewed_from_assignment_id IS NOT NULL);
 CREATE UNIQUE INDEX uq_system_users_email_ci ON iomdms.system_users USING btree (lower((email)::text));
-CREATE INDEX idx_user_notifications_user ON iomdms.user_notifications USING btree (user_id);
-CREATE INDEX idx_worker_qualifications_net_type ON iomdms.worker_qualifications USING btree (net_type_id);
 
--- Notification and audit references are intentionally polymorphic.
--- Role/subtype consistency and authenticated mutation authorization remain application responsibilities.
+-- RECEIVER VERIFICATION HISTORY GUARDS
+CREATE FUNCTION iomdms.guard_receiver_handover()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE offered_count BIGINT; received_count BIGINT;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.protocol_version = 1 AND NEW.type IN ('company_to_driver', 'driver_to_worker') AND NEW.status <> 'pending' THEN
+            RAISE EXCEPTION 'New issuance requires independent receiver verification' USING ERRCODE = '23514';
+        END IF;
+        RETURN NEW;
+    END IF;
+    IF OLD.protocol_version = 1 AND OLD.type IN ('company_to_driver', 'driver_to_worker') THEN
+        IF TG_OP = 'DELETE' OR OLD.status <> 'pending' THEN
+            RAISE EXCEPTION 'Receiver handover history is immutable' USING ERRCODE = '23514';
+        END IF;
+        IF (to_jsonb(NEW) - ARRAY['status','handover_date','receiver_confirmed_by','receiver_confirmed_at'])
+            IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['status','handover_date','receiver_confirmed_by','receiver_confirmed_at']) THEN
+            RAISE EXCEPTION 'Offered identities and NET context are immutable' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.status <> 'pending' THEN
+            SELECT count(*), count(*) FILTER (WHERE outcome = 'transferred') INTO offered_count, received_count
+                FROM iomdms.stock_handover_items WHERE handover_id = OLD.handover_id;
+            IF offered_count = 0 OR EXISTS (SELECT 1 FROM iomdms.stock_handover_items
+                WHERE handover_id = OLD.handover_id AND (NOT verification_required OR outcome = 'pending'
+                    OR verified_by IS DISTINCT FROM NEW.receiver_confirmed_by OR verified_at IS DISTINCT FROM NEW.receiver_confirmed_at))
+                OR NEW.status <> (CASE WHEN received_count = offered_count THEN 'completed' WHEN received_count = 0 THEN 'failed' ELSE 'partial' END) THEN
+                RAISE EXCEPTION 'Every offered NET requires a matching receiver result' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$function$
+
+CREATE FUNCTION iomdms.guard_receiver_handover_item()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE parent iomdms.stock_handovers%ROWTYPE; line_id UUID;
+BEGIN
+    IF TG_OP = 'DELETE' THEN line_id := OLD.handover_id; ELSE line_id := NEW.handover_id; END IF;
+    SELECT * INTO parent FROM iomdms.stock_handovers WHERE handover_id = line_id;
+    IF parent.protocol_version = 1 AND parent.type IN ('company_to_driver', 'driver_to_worker') THEN
+        IF TG_OP = 'DELETE' OR parent.status <> 'pending' THEN
+            RAISE EXCEPTION 'Offered NET history is immutable' USING ERRCODE = '23514';
+        END IF;
+        IF NOT NEW.verification_required OR NOT EXISTS (SELECT 1 FROM iomdms.stock_items
+            WHERE item_id = NEW.stock_item_id AND stock_id = parent.stock_id) THEN
+            RAISE EXCEPTION 'Receiver verification and matching stock are required' USING ERRCODE = '23514';
+        END IF;
+        IF TG_OP = 'INSERT' AND NEW.outcome <> 'pending' THEN
+            RAISE EXCEPTION 'NETs must first be offered without transferring custody' USING ERRCODE = '23514';
+        END IF;
+        IF TG_OP = 'UPDATE' THEN
+            IF OLD.outcome <> 'pending' OR (to_jsonb(NEW) - ARRAY['outcome','verified_by','verified_at','missing'])
+                IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['outcome','verified_by','verified_at','missing'])
+                OR NEW.verified_by IS DISTINCT FROM parent.to_user_id OR NEW.verified_at < parent.offered_at THEN
+                RAISE EXCEPTION 'Only one immutable receiver result is permitted' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$function$
+
+CREATE TRIGGER guard_receiver_handover BEFORE INSERT OR DELETE OR UPDATE ON iomdms.stock_handovers FOR EACH ROW EXECUTE FUNCTION iomdms.guard_receiver_handover();
+CREATE TRIGGER guard_receiver_handover_item BEFORE INSERT OR DELETE OR UPDATE ON iomdms.stock_handover_items FOR EACH ROW EXECUTE FUNCTION iomdms.guard_receiver_handover_item();
 
 COMMIT;

@@ -6,10 +6,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 require_once __DIR__.'/WorkerManufacturingFixtures.php';
+require_once __DIR__.'/ReceiverCustodyFixtures.php';
 
 function routeDeliveryFixture(int $quantity = 3): array
 {
     $f = workerManufacturingFixture($quantity);
+    DB::table('iomdms.outside_workers')->where('user_id', $f['worker']->getKey())
+        ->update(['latitude' => '7.150000', 'longitude' => '80.050000']);
     $driver = User::factory()->create(['role' => UserRole::Driver]);
     DB::table('iomdms.company_staff')->insert(['user_id' => $driver->user_id, 'employee_code' => 'D-'.Str::uuid(), 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->user_id, 'zone_id' => $f['zone']]);

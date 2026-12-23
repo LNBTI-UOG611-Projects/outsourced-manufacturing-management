@@ -6,6 +6,16 @@ import {
     type Journey,
 } from '@/components/application/driver-journey-card';
 import { Button } from '@/components/ui/button';
+import { useForm } from '@inertiajs/react';
+import { useState } from 'react';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import DriverRouteWorkspaceController from '@/actions/App/Http/Controllers/DriverRouteWorkspaceController';
 import { index } from '@/routes/driver/routes';
 
 type Stop = {
@@ -36,6 +46,8 @@ export default function RouteDetails({
         completed: 'Completed',
         skipped: 'Skipped',
     };
+    const startForm = useForm({ confirmed: true });
+    const [starting, setStarting] = useState(false);
     return (
         <div className="grid min-w-0 gap-5">
             <Head title={journey.route_name} />
@@ -57,6 +69,82 @@ export default function RouteDetails({
                     <JourneyStatus journey={journey} today={today} />
                 </div>
             </header>
+            {journey.status === 'scheduled' &&
+                journey.schedule_date === today &&
+                warnings.length === 0 && (
+                    <div className="grid justify-items-start gap-2">
+                        <p className="text-sm text-ash-500">
+                            Confirm your NET receipts before starting. Begin
+                            only when safely stopped and ready to leave.
+                        </p>
+                        <Button
+                            disabled={startForm.processing}
+                            onClick={() => setStarting(true)}
+                        >
+                            Start route
+                        </Button>
+                        {Object.values(startForm.errors).map((error) => (
+                            <p
+                                key={error}
+                                className="text-sm text-brand-red"
+                                role="alert"
+                            >
+                                {error}
+                            </p>
+                        ))}
+                    </div>
+                )}
+            <Dialog
+                open={starting}
+                onOpenChange={(open) => {
+                    if (!startForm.processing) setStarting(open);
+                }}
+            >
+                <DialogContent
+                    className="border-ash-200 bg-white text-brand-blue"
+                    overlayClassName="bg-brand-blue/45 backdrop-blur-sm"
+                >
+                    <DialogHeader>
+                        <DialogTitle>Start approved route?</DialogTitle>
+                        <DialogDescription>
+                            Confirm that you have checked your pending NET
+                            receipts and are ready to leave. Use route controls
+                            only while safely stopped.
+                        </DialogDescription>
+                    </DialogHeader>
+                    {Object.values(startForm.errors).map((error) => (
+                        <p
+                            key={error}
+                            className="text-sm text-brand-red"
+                            role="alert"
+                        >
+                            {error}
+                        </p>
+                    ))}
+                    <div className="flex justify-end gap-3">
+                        <Button
+                            variant="outline"
+                            disabled={startForm.processing}
+                            onClick={() => setStarting(false)}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            disabled={startForm.processing}
+                            onClick={() =>
+                                startForm.post(
+                                    DriverRouteWorkspaceController.start.url({
+                                        assignment: journey.assign_id,
+                                    }),
+                                    { onSuccess: () => setStarting(false) },
+                                )
+                            }
+                        >
+                            Start route
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
             <dl className="grid grid-cols-2 gap-3 rounded-xl border border-ash-200 bg-white p-4 text-sm">
                 <div>
                     <dt className="text-ash-500">Assigned vehicle</dt>

@@ -28,7 +28,7 @@ class StockCustodyController extends Controller
     public function issue(Request $request, string $assignment, string $stock): RedirectResponse
     {
         $result = $this->handover->issueBeforeJourney($request, $assignment, $stock);
-        Inertia::flash('toast', ['type' => 'success', 'message' => $result['saved'] ? 'Selected NETs handed over to Driver.' : 'This handover was already recorded.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $result['saved'] ? 'NETs offered. Awaiting Driver verification; custody has not transferred.' : 'This offer was already recorded.']);
 
         return back();
     }
