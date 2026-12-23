@@ -208,7 +208,9 @@ final class WorkerItemCustody
                     'id' => $event->handover_id, 'at' => $event->handover_date, 'direction' => $event->type,
                     'outcome' => $event->outcome, 'handover_status' => $event->status,
                     'sender' => $valid ? $event->sender_name : null, 'recipient' => $valid ? $event->recipient_name : null,
-                    'actor' => $structured || $legacyAudit ? (in_array($operation, ['collection', 'receipt'], true) ? $event->recipient_name : $event->sender_name) : null,
+                    'actor' => $structured || $legacyAudit ? ($event->receiver_confirmed_by !== null || in_array($operation, ['collection', 'receipt'], true) ? $event->recipient_name : $event->sender_name) : null,
+                    'offered_at' => $event->offered_at, 'receiver_verified_at' => $event->receiver_confirmed_at,
+                    'missing' => $event->verification_required && $event->outcome === 'not_transferred',
                     'route' => $valid ? $event->route_name : null, 'driver' => $valid ? $event->driver_name : null,
                     'assignment' => $valid ? $event->route_assignment_id : null, 'visit' => $valid ? $event->route_stop_visit_id : null,
                     'operation' => $structured ? $operation : null, 'snapshot' => $structured ? $snapshot : null,
@@ -223,6 +225,7 @@ final class WorkerItemCustody
     {
         return DB::table('iomdms.stock_handover_items as line')
             ->join('iomdms.stock_handovers as h', 'h.handover_id', '=', 'line.handover_id')
+            ->whereIn('h.status', ['completed', 'partial', 'failed'])
             ->join('iomdms.route_assignments as a', 'a.assign_id', '=', 'h.route_assignment_id')
             ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
             ->join('iomdms.system_users as sender', 'sender.user_id', '=', 'h.from_user_id')
@@ -239,6 +242,8 @@ final class WorkerItemCustody
             ->orderBy('h.handover_date')->orderBy('h.handover_id')
             ->select([
                 'line.stock_item_id', 'line.outcome', 'h.stock_id', 'h.type', 'h.status', 'h.route_stop_visit_id',
+                'h.protocol_version', 'h.receiver_confirmed_by', 'h.receiver_confirmed_at', 'h.offered_at',
+                'line.verified_by', 'line.verified_at', 'line.verification_required',
                 'h.from_user_id', 'h.to_user_id', 'h.handover_date', 'h.route_assignment_id',
                 'a.delivery_staff_id', 'a.schedule_date', 'a.started_at', 'a.finished_at', 'a.route_id', 'r.zone_id',
                 'a.status as assignment_status', 'r.status as route_status',
@@ -318,7 +323,14 @@ final class WorkerItemCustody
     private function validRecordedEvidence(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
     {
         $op = $facts['operation'];
-        $actor = in_array($op, ['collection', 'receipt'], true) ? $event->to_user_id : $event->from_user_id;
+        $receiverVerified = (int) $event->protocol_version === 1 && in_array($event->type, ['company_to_driver', 'driver_to_worker'], true);
+        if ($receiverVerified && ($event->receiver_confirmed_by !== $event->to_user_id || ! $event->verification_required
+            || $event->verified_by !== $event->to_user_id
+            || ! HandoverManufacturing::sameTime($event->receiver_confirmed_at, $event->handover_date)
+            || ! HandoverManufacturing::sameTime($event->verified_at, $event->handover_date))) {
+            return false;
+        }
+        $actor = $receiverVerified || in_array($op, ['collection', 'receipt'], true) ? $event->to_user_id : $event->from_user_id;
         if (! $this->validAuditContext($event, $facts, $worker, $actor) || ! HandoverManufacturing::valid($snapshot, $time)) {
             return false;
         }

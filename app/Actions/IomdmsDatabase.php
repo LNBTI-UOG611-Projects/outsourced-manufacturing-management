@@ -2,11 +2,69 @@
 
 namespace App\Actions;
 
+use Illuminate\Database\ConfigurationUrlParser;
 use Illuminate\Database\Connection;
 use RuntimeException;
 
 class IomdmsDatabase
 {
+    /**
+     * Resolve a URL before selecting an installation connection; never inherit
+     * localhost defaults from an incomplete explicitly selected Neon environment.
+     *
+     * @param  array<string, mixed>  $settings
+     * @return array<string, mixed>
+     */
+    public static function connectionSettings(array $settings, string $target, bool $requireNeon = false): array
+    {
+        $url = $settings['url'] ?? null;
+        $components = null;
+        if ($url !== null && $url !== '') {
+            if (! is_string($url)) {
+                throw new RuntimeException('The PostgreSQL connection URL is invalid.');
+            }
+            $components = parse_url($url);
+            if (! is_array($components) || ! in_array($components['scheme'] ?? null, ['postgres', 'postgresql', 'pgsql'], true)
+                || empty($components['host']) || empty($components['user']) || empty($components['path']) || $components['path'] === '/') {
+                throw new RuntimeException('The PostgreSQL URL must identify its host, database and user.');
+            }
+        }
+        try {
+            $resolved = (new ConfigurationUrlParser)->parseConfiguration($settings);
+        } catch (\Throwable) {
+            throw new RuntimeException('The PostgreSQL connection URL could not be resolved.');
+        }
+        if (($resolved['driver'] ?? null) !== 'pgsql' || ! is_string($resolved['host'] ?? null) || $resolved['host'] === '') {
+            throw new RuntimeException('An explicit PostgreSQL connection is required.');
+        }
+        if (is_array($components) && ($resolved['host'] !== rawurldecode($components['host'])
+            || ($resolved['database'] ?? null) !== rawurldecode(substr($components['path'], 1))
+            || $resolved['database'] !== $target)) {
+            throw new RuntimeException('The connection URL and explicitly requested database must match.');
+        }
+        $neon = preg_match('/\A[a-z0-9.-]+\.neon\.tech\z/iD', $resolved['host']) === 1;
+        if ($requireNeon && ! $neon) {
+            throw new RuntimeException('The selected Neon environment must identify a Neon host; local fallback is forbidden.');
+        }
+        if ($neon) {
+            if (is_array($components) && (! isset($components['pass']) || rawurldecode($components['pass']) === '')) {
+                throw new RuntimeException('A Neon URL must supply its own credentials; local credential fallback is forbidden.');
+            }
+            if (($resolved['database'] ?? null) !== $target || empty($resolved['username']) || empty($resolved['password'])) {
+                throw new RuntimeException('The Neon connection must contain the requested database and complete credentials.');
+            }
+            if (is_array($components)) {
+                $resolved['port'] = $components['port'] ?? 5432;
+            }
+            $resolved['sslmode'] = 'verify-full';
+            $resolved['sslrootcert'] = $settings['sslrootcert'] ?? $resolved['sslrootcert']
+                ?? (ini_get('openssl.cafile') ?: (ini_get('curl.cainfo') ?: 'system'));
+            unset($resolved['server_options'], $resolved['connect_via_database'], $resolved['connect_via_port']);
+        }
+
+        return array_replace($resolved, ['url' => null, 'database' => $target]);
+    }
+
     /** @return list<string> */
     public static function migrations(): array
     {
@@ -26,6 +84,7 @@ class IomdmsDatabase
             'database/migrations/2026_12_20_105451_enforce_stock_assignment_lifecycle.php',
             'database/migrations/2026_12_21_064745_replace_rejected_route_status_with_cancelled.php',
             'database/migrations/2026_12_21_091306_simplify_route_optimization_status.php',
+            'database/migrations/2026_12_23_034059_add_receiver_verification_to_stock_handovers.php',
         ];
     }
 

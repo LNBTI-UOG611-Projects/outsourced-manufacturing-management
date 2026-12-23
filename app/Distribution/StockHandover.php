@@ -48,7 +48,7 @@ final class StockHandover
                 && $assignment->vehicle_id === $candidate->vehicle_id && $assignment->zone_id === $zone, 409);
             abort_unless($this->workforce->lockAllocationWorker($stock->outside_worker_id) === $zone, 404);
             abort_unless($context->stocks($assignment)->where('stock.stock_id', $stockId)->exists(), 404);
-            $outcomes = array_fill_keys($data['item_ids'], 'transferred');
+            $outcomes = array_fill_keys($data['item_ids'], 'pending');
             ksort($outcomes, SORT_STRING);
             $payload = ['assignment' => $assignmentId, 'visit' => null, 'stock' => $stockId, 'type' => 'company_to_driver',
                 'recipient' => $assignment->delivery_staff_id, 'outcomes' => $outcomes, 'reason' => null, 'operation' => 'dispatch',
@@ -74,6 +74,7 @@ final class StockHandover
             if (array_diff($data['item_ids'], $items->pluck('item_id')->all()) !== []) {
                 abort(404);
             }
+            ReceiverVerification::assertNotPending($data['item_ids']);
             foreach ($items as $item) {
                 $item->outside_worker_id = $stock->outside_worker_id;
             }
@@ -87,16 +88,16 @@ final class StockHandover
                 }
                 $snapshots[$item->item_id] = $snapshot;
             }
-            $issued = count(array_filter($evidence, fn (array $state): bool => $state['state'] !== 'needs_review' && $state['dispatchAssignment'] === $assignmentId && $state['dispatchedAt'] !== null));
-            $status = $issued + count($outcomes) === $items->count() ? 'completed' : 'partial';
+            $status = 'pending';
             $created = DB::table('iomdms.stock_handovers')->insertOrIgnore(['handover_id' => $data['submission_id'], 'stock_id' => $stockId,
                 'route_assignment_id' => $assignmentId, 'route_stop_visit_id' => null, 'from_user_id' => $actor->getKey(),
-                'to_user_id' => $assignment->delivery_staff_id, 'type' => 'company_to_driver', 'handover_date' => $this->time($now), 'status' => $status]);
+                'to_user_id' => $assignment->delivery_staff_id, 'type' => 'company_to_driver', 'handover_date' => $this->time($now),
+                'offered_at' => $this->time($now), 'protocol_version' => 1, 'status' => $status]);
             if ($created === 0) {
                 return $this->replay(DB::table('iomdms.stock_handovers')->where('handover_id', $data['submission_id'])->firstOrFail(), $actor->getKey(), $payload);
             }
-            DB::table('iomdms.stock_handover_items')->insert(array_map(fn (string $id): array => ['handover_id' => $data['submission_id'], 'stock_item_id' => $id, 'outcome' => 'transferred'], array_keys($outcomes)));
-            $this->audit($actor->getKey(), 'stock_handover', $data['submission_id'], 'stock_company_to_driver', $now, [], $payload + ['status' => $status, 'snapshots' => $snapshots]);
+            DB::table('iomdms.stock_handover_items')->insert(array_map(fn (string $id): array => ['handover_id' => $data['submission_id'], 'stock_item_id' => $id, 'outcome' => 'pending', 'verification_required' => true], array_keys($outcomes)));
+            $this->audit($actor->getKey(), 'stock_handover', $data['submission_id'], 'stock_handover.offered', $now, [], $payload + ['status' => $status, 'snapshots' => $snapshots]);
 
             return ['id' => $data['submission_id'], 'status' => $status, 'saved' => true];
         }, 3);
@@ -167,6 +168,9 @@ final class StockHandover
             }
             $latest = $stop->visit_id === null ? null : DB::table('iomdms.stock_handovers')->where('route_stop_visit_id', $stop->visit_id)->max('handover_date');
             if ($action === 'depart') {
+                if (DB::table('iomdms.stock_handovers')->where('route_stop_visit_id', $stop->visit_id)->where('status', 'pending')->exists()) {
+                    $this->routes->invalid('Wait for the Worker to verify every pending NET offer before leaving this stop.');
+                }
                 if (($latest === null && $reason === null) || ($latest !== null && CarbonImmutable::parse($latest)->greaterThan($now))
                     || CarbonImmutable::parse($stop->arrived_at)->greaterThan($now)) {
                     $this->routes->invalid('Explain a departure without a handover, and check the visit chronology.');
@@ -204,7 +208,7 @@ final class StockHandover
      * @param  array<string, string>  $outcomes
      * @return array{id: string, status: string, saved: bool}
      */
-    public function transfer(string $actor, string $assignmentId, ?string $visitId, string $stockId, string $submission, array $outcomes, ?string $reason, TransferOperation $operation): array
+    public function transfer(string $actor, string $assignmentId, ?string $visitId, string $stockId, string $submission, array $outcomes, ?string $reason, TransferOperation $operation, ?Request $authenticatedRequest = null): array
     {
         ksort($outcomes);
         $reason = $reason === null || trim($reason) === '' ? null : trim($reason);
@@ -215,17 +219,23 @@ final class StockHandover
         if ($outcomes === [] || count($outcomes) > Stock::MAX_PLANNED_QUANTITY || array_diff($outcomes, ['transferred', 'not_transferred']) !== []) {
             $this->routes->invalid('Select valid individual item outcomes.');
         }
+        $requiresReceiver = in_array($operation, [TransferOperation::Dispatch, TransferOperation::Continue, TransferOperation::Deliver], true);
+        if ($requiresReceiver) {
+            $outcomes = array_fill_keys(array_keys($outcomes, 'transferred', true), 'pending');
+            if ($outcomes === []) {
+                $this->routes->invalid('Select at least one NET to offer to the receiver.');
+            }
+        }
         $transferred = count(array_keys($outcomes, 'transferred', true));
-        $status = $transferred === count($outcomes) ? 'completed' : ($transferred === 0 ? 'failed' : 'partial');
-        if (($status !== 'completed' || $operation === TransferOperation::Continue) && $reason === null) {
-            $this->routes->invalid($operation === TransferOperation::Continue
-                ? 'Enter an operational reason for continuing manufacturing.'
-                : 'Enter an operational reason for the partial or failed transfer.');
+        $status = $requiresReceiver ? 'pending' : ($transferred === count($outcomes) ? 'completed' : ($transferred === 0 ? 'failed' : 'partial'));
+        if (($operation === TransferOperation::Continue || (! $requiresReceiver && $status !== 'completed')) && $reason === null) {
+            $this->routes->invalid('Enter an operational reason for the partial or failed transfer.');
         }
         $type = $operation->direction();
 
-        return DB::transaction(function (Connection $db) use ($actor, $assignmentId, $visitId, $stockId, $submission, $outcomes, $reason, $operation, $office, $role, $status, $type): array {
+        return DB::transaction(function (Connection $db) use ($actor, $assignmentId, $visitId, $stockId, $submission, $outcomes, $reason, $operation, $office, $role, $status, $type, $requiresReceiver, $authenticatedRequest): array {
             $this->assertReadCommitted($db);
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
             $zone = $office ? $this->workforce->lockCurrentZoneId($actor, $now->setTimezone(Stock::BUSINESS_TIMEZONE)) : null;
@@ -241,6 +251,11 @@ final class StockHandover
             }
             abort_unless($office || $this->workforce->lockAllocationWorker($worker) === $stop->zone_id, 403);
             abort_unless($this->routes->activeStaff($actor, $role, lock: true), 403);
+            if ($requiresReceiver) {
+                abort_unless($authenticatedRequest !== null, 403);
+                $authenticatedActor = app(ReceiverVerification::class)->actor($authenticatedRequest, true);
+                abort_unless($authenticatedActor->getKey() === $actor && $authenticatedActor->supportedRole() === $role, 403);
+            }
             [$sender, $recipient] = match ($operation) {
                 TransferOperation::Dispatch, TransferOperation::Continue => [$actor, $assignment->delivery_staff_id],
                 TransferOperation::Deliver => [$actor, $worker],
@@ -292,10 +307,18 @@ final class StockHandover
                 $this->routes->invalid('Collection is outside the authorized window for this Stock.');
             }
             $snapshots = [];
+            if ($requiresReceiver) {
+                ReceiverVerification::assertNotPending(array_keys($outcomes));
+            }
             foreach ($items as $item) {
                 $snapshot = TransferEligibility::snapshot($operation, $item, $evidence[$item->item_id], $assignmentId, $assignment->delivery_staff_id, $now);
                 if ($snapshot === null) {
                     $this->routes->invalid('One or more nets are ineligible or have conflicting custody. Refresh before retrying.');
+                }
+                if ($operation === TransferOperation::Dispatch && ! ReceiverVerification::dispatchPeriodMatches(
+                    $stock->week_start_date->toDateString(), $assignment->schedule_date, $snapshot['classification'],
+                )) {
+                    $this->routes->invalid('New NET issuance must match the route delivery week.');
                 }
                 if ($operation === TransferOperation::Receive && in_array($snapshot['classification'], ['unused_stock', 'undelivered_continuation'], true) && $reason === null) {
                     $this->routes->invalid('Enter an operational reason for returning an undelivered net.');
@@ -305,16 +328,17 @@ final class StockHandover
             $handovers = DB::table('iomdms.stock_handovers');
             $created = $handovers->insertOrIgnore([
                 'handover_id' => $submission, 'stock_id' => $stockId, 'route_assignment_id' => $assignmentId, 'route_stop_visit_id' => $visitId,
-                'from_user_id' => $sender, 'to_user_id' => $recipient, 'type' => $type, 'status' => $status, 'handover_date' => $this->time($now),
+                'from_user_id' => $sender, 'to_user_id' => $recipient, 'type' => $type, 'status' => $status,
+                'handover_date' => $this->time($now), 'offered_at' => $this->time($now),
             ]);
             if ($created === 0) {
                 return $this->replay($handovers->where('handover_id', $submission)->firstOrFail(), $actor, $payload);
             }
             DB::table('iomdms.stock_handover_items')->insert(array_map(
-                fn (string $id, string $outcome) => ['handover_id' => $submission, 'stock_item_id' => $id, 'outcome' => $outcome],
+                fn (string $id, string $outcome) => ['handover_id' => $submission, 'stock_item_id' => $id, 'outcome' => $outcome, 'verification_required' => $requiresReceiver],
                 array_keys($outcomes), array_values($outcomes),
             ));
-            $this->audit($actor, 'stock_handover', $submission, 'stock_'.$type, $now, [], $payload + [
+            $this->audit($actor, 'stock_handover', $submission, $requiresReceiver ? 'stock_handover.offered' : 'stock_'.$type, $now, [], $payload + [
                 'status' => $status, 'worker' => $worker, 'snapshots' => $snapshots,
             ]);
 
@@ -328,7 +352,8 @@ final class StockHandover
      */
     private function replay(stdClass $prior, string $actor, array $payload): array
     {
-        $audit = $this->auditQuery('stock_handover', $prior->handover_id, 'stock_'.$prior->type)->first();
+        $newIssuance = (int) $prior->protocol_version === 1 && in_array($prior->type, ['company_to_driver', 'driver_to_worker'], true);
+        $audit = $this->auditQuery('stock_handover', $prior->handover_id, $newIssuance ? 'stock_handover.offered' : 'stock_'.$prior->type)->first();
         abort_unless($audit?->actor_user_id === $actor, 404);
         $record = json_decode($audit->new_values, true, flags: JSON_THROW_ON_ERROR);
         $record['operation'] ??= match ($prior->type) {

@@ -42,6 +42,9 @@ type Stock = {
     remaining: number;
     eligible_ids: string[];
     custody_status: string;
+    awaiting_receiver: number;
+    worker_received: number;
+    delivery_status: string;
 };
 type Detail = {
     stock: Stock;
@@ -499,6 +502,18 @@ export default function StockCustody({
                                             </dl>
                                             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ash-100 pt-3">
                                                 <p className="text-xs text-ash-500">
+                                                    Driver verified{' '}
+                                                    {stock.issued}/
+                                                    {stock.quantity}. Awaiting
+                                                    receipt:{' '}
+                                                    {stock.awaiting_receiver}.
+                                                    <br />
+                                                    {stock.delivery_status}:
+                                                    Worker verified{' '}
+                                                    {stock.worker_received}/
+                                                    {stock.quantity}.
+                                                </p>
+                                                <p className="sr-only">
                                                     Issued {stock.issued}/
                                                     {stock.quantity} · Remaining{' '}
                                                     {stock.remaining}
@@ -512,7 +527,7 @@ export default function StockCustody({
                                                         }
                                                     >
                                                         <PackageCheck className="size-4" />
-                                                        Hand Over to Driver
+                                                        Offer NETs to Driver
                                                     </Button>
                                                 )}
                                             </div>
@@ -572,9 +587,11 @@ export default function StockCustody({
             >
                 <DialogContent className="application-shell flex max-h-[90dvh] flex-col overflow-hidden rounded-2xl border border-ash-200 bg-white p-0 text-brand-blue shadow-xl sm:max-w-2xl [&>button]:text-ash-500">
                     <DialogHeader className="shrink-0 border-b border-ash-100 p-5 pr-12">
-                        <DialogTitle>Hand Over to Driver</DialogTitle>
+                        <DialogTitle>Offer NETs to Driver</DialogTitle>
                         <DialogDescription className="text-ash-600">
-                            Confirm the individual NETs being transferred.
+                            Select NETs to offer. Custody remains with the
+                            company until the Driver independently confirms
+                            receipt.
                         </DialogDescription>
                     </DialogHeader>
                     {!detail ? (
@@ -712,8 +729,9 @@ export default function StockCustody({
                                             )
                                         }
                                     />
-                                    I confirm handover of only the selected
-                                    NETs.
+                                    I confirm that only these NETs are being
+                                    offered. The Driver must independently
+                                    verify receipt.
                                 </label>
                                 {Object.entries(form.errors).map(
                                     ([key, message]) => (
@@ -746,7 +764,7 @@ export default function StockCustody({
                                 >
                                     {form.processing
                                         ? 'Recording…'
-                                        : 'Confirm Handover'}
+                                        : 'Record NET offer'}
                                 </Button>
                             </div>
                         </form>

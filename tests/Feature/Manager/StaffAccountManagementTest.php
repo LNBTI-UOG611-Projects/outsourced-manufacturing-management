@@ -1,7 +1,6 @@
 <?php
 
 use App\Actions\StaffOnboarding;
-use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -165,7 +164,7 @@ test('unresolved item custody blocks a Driver even after the route header is com
     try {
         $f = routeDeliveryFixture(1);
         giveStaffTestPhoto($f['driver']);
-        app(StockHandover::class)->transfer($f['supervisor']->getKey(), $f['journey'], null, $f['stock']->getKey(), (string) Str::uuid(), [$f['items'][0] => 'transferred'], null, TransferOperation::Dispatch);
+        receiverVerifiedTransfer($f['supervisor']->getKey(), $f['journey'], null, $f['stock']->getKey(), (string) Str::uuid(), [$f['items'][0] => 'transferred'], null, TransferOperation::Dispatch);
         DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['status' => 'completed', 'finished_at' => '2026-12-07T12:01:00+05:30']);
         CarbonImmutable::setTestNow('2026-12-07T12:02:00+05:30');
         $this->putJson(route('manager.staff-accounts.status', $f['driver']), managerStaffStatus())->assertUnprocessable()->assertJsonValidationErrors('target_status');

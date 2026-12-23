@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\Distribution;
 
+use App\Actions\StaffOnboarding;
 use App\Distribution\CollectionWindow;
 use App\Distribution\OutstandingCustody;
+use App\Distribution\ReceiverVerification;
 use App\Distribution\RouteExecution;
 use App\Distribution\StockHandover;
 use App\Distribution\SupervisorStockCustody;
@@ -146,6 +148,9 @@ final class StockHandoverController extends Controller
                     $state = $evidence[$row->item_id];
                     $operations = [];
                     foreach (TransferOperation::cases() as $operation) {
+                        if (in_array($operation, [TransferOperation::Collect, TransferOperation::Receive], true) && ! EnableStockHandover::enabled()) {
+                            continue;
+                        }
                         $open = match ($operation) {
                             TransferOperation::Receive => $next === null,
                             TransferOperation::Dispatch, TransferOperation::Continue => in_array($stop?->status, ['pending', 'arrived'], true),
@@ -187,7 +192,11 @@ final class StockHandoverController extends Controller
             default => 'driver/stock-route',
         };
 
-        return Inertia::render($page, $data + ['enabled' => $role !== UserRole::Manager && EnableStockHandover::enabled()]);
+        return Inertia::render($page, $data + [
+            ...($role === UserRole::Driver ? ['pendingStockReceipts' => fn (): array => StaffOnboarding::ready($request->user(), 'completed')
+                ? app(ReceiverVerification::class)->pending($request) : []] : []),
+            'enabled' => $role === UserRole::Driver || ($role !== UserRole::Manager && EnableStockHandover::enabled()),
+        ]);
     }
 
     public function visit(Request $request, string $assignmentId, string $stopId, string $action): JsonResponse|RedirectResponse
@@ -253,7 +262,7 @@ final class StockHandoverController extends Controller
             $outcomes[strtolower($item['item_id'])] = $item['outcome'];
         }
         $result = $this->handover->transfer($this->user($request)->user_id, $assignmentId, $visitId, strtolower($data['stock_id']),
-            strtolower($data['submission_id']), $outcomes, $data['reason'] ?? null, $operation);
+            strtolower($data['submission_id']), $outcomes, $data['reason'] ?? null, $operation, $request);
 
         return $this->respond($request, $result, $assignmentId, $data['stock_id']);
     }

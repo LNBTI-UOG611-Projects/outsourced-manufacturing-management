@@ -46,22 +46,25 @@ final class ZoneController extends Controller
         }
         $zones = $query->orderBy('zone_name')->orderBy('zone_id')->paginate(12)->withQueryString();
         $assignments = (clone $current)->join('iomdms.system_users as person', 'person.user_id', '=', 'supervisor_id')
-            ->whereIn('zone_id', $zones->getCollection()->pluck('zone_id'))->selectRaw('supervisor_zone_assignments.*, supervisor_zone_assignments.xmin::text as version, person.name as supervisor_name')->get()->groupBy('zone_id');
-        $zones->through(function (stdClass $zone) use ($assignments): array {
+            ->whereIn('zone_id', $zones->getCollection()->pluck('zone_id'))->selectRaw('supervisor_zone_assignments.*, supervisor_zone_assignments.xmin::text as version, person.name as supervisor_name')
+            ->selectRaw('EXISTS (SELECT 1 FROM iomdms.supervisor_zone_assignments renewal WHERE renewal.renewed_from_assignment_id = supervisor_zone_assignments.assignment_id) AS has_renewal')->get()->groupBy('zone_id');
+        $latestAssignments = DB::table('iomdms.supervisor_zone_assignments')->whereIn('zone_id', $zones->getCollection()->pluck('zone_id'))
+            ->selectRaw('DISTINCT ON (zone_id) *')->orderBy('zone_id')->orderByDesc('effective_from')->orderByDesc('assigned_at')->get()->keyBy('zone_id');
+        $zones->through(function (stdClass $zone) use ($assignments, $latestAssignments): array {
             $rows = $assignments->get($zone->zone_id, collect());
-            $latest = DB::table('iomdms.supervisor_zone_assignments')->where('zone_id', $zone->zone_id)->orderByDesc('effective_from')->orderByDesc('assigned_at')->first();
+            $latest = $latestAssignments->get($zone->zone_id);
 
             return [...(array) $zone, 'current_supervisors' => $rows->pluck('supervisor_name')->all(),
                 'current_assignment' => $rows->count() === 1 ? $this->assignment($rows->first()) : null,
                 'last_assignment' => $latest,
                 'assignment_state' => $rows->isNotEmpty() ? 'active' : ($latest === null || $latest->effective_from > AssignmentPeriod::today() ? 'unassigned' : AssignmentPeriod::status($latest))];
         });
-        $candidates = User::query()->where('role', 'supervisor')->where('account_status', 'active')->whereNotNull('email_verified_at')->whereNotNull('password_set_at')->when(StaffOnboarding::photoRequired(), fn ($query) => $query->whereNotNull('profile_pic'))
+        $candidateQuery = User::query()->where('role', 'supervisor')->where('account_status', 'active')->whereNotNull('email_verified_at')->whereNotNull('password_set_at')->when(StaffOnboarding::photoRequired(), fn ($query) => $query->whereNotNull('profile_pic'))
             ->whereNotExists(fn ($assignments) => $assignments->selectRaw('1')->from('iomdms.supervisor_zone_assignments as assignment')
                 ->whereColumn('assignment.supervisor_id', 'system_users.user_id')
                 ->whereRaw("assignment.occupancy_period && daterange(?::date, NULL, '[)')", [AssignmentPeriod::today()]))
-            ->orderBy('name')->get()
-            ->filter(fn (User $user): bool => $this->access->eligible($user))->map(fn (User $user): array => ['user_id' => $user->getKey(), 'name' => $user->name, 'email' => $user->email])->values();
+            ->orderBy('name');
+        $candidates = $this->access->eligibleAccounts($candidateQuery)->map(fn (User $user): array => ['user_id' => $user->getKey(), 'name' => $user->name, 'email' => $user->email])->values();
         $created = $request->session()->get('created_zone_id');
 
         return Inertia::render('manager/zones', ['zones' => $zones, 'supervisors' => $candidates, 'days' => ManageZones::DAYS, 'today' => AssignmentPeriod::today(),
@@ -77,7 +80,9 @@ final class ZoneController extends Controller
         $history = DB::table('iomdms.supervisor_zone_assignments as assignment')->join('iomdms.system_users as person', 'person.user_id', '=', 'assignment.supervisor_id')
             ->join('iomdms.system_users as manager', 'manager.user_id', '=', 'assignment.manager_id')
             ->leftJoin('iomdms.system_users as canceller', 'canceller.user_id', '=', 'assignment.cancelled_by')
-            ->where('zone_id', $zoneId)->selectRaw('assignment.*, assignment.xmin::text as version, person.name as supervisor_name, manager.name as manager_name, canceller.name as cancelled_by_name')->orderByDesc('assigned_at')->orderByDesc('effective_from')->orderBy('assignment_id')->get()
+            ->where('zone_id', $zoneId)->selectRaw('assignment.*, assignment.xmin::text as version, person.name as supervisor_name, manager.name as manager_name, canceller.name as cancelled_by_name')
+            ->selectRaw('EXISTS (SELECT 1 FROM iomdms.supervisor_zone_assignments renewal WHERE renewal.renewed_from_assignment_id = assignment.assignment_id) AS has_renewal')
+            ->orderByDesc('assigned_at')->orderByDesc('effective_from')->orderBy('assignment_id')->get()
             ->map(fn (stdClass $row): array => $this->assignment($row));
 
         return response()->json(['zone' => $zone, 'assignments' => $history])->header('Cache-Control', 'private, no-store');
@@ -129,7 +134,8 @@ final class ZoneController extends Controller
     /** @return array<string, mixed> */
     private function assignment(stdClass $row): array
     {
-        $renewed = DB::table('iomdms.supervisor_zone_assignments')->where('renewed_from_assignment_id', $row->assignment_id)->exists();
+        $renewed = (bool) $row->has_renewal;
+        unset($row->has_renewal);
 
         return [...(array) $row, 'status' => AssignmentPeriod::status($row), 'effective' => AssignmentPeriod::effective($row),
             'can_renew' => ! $renewed && AssignmentPeriod::effective($row) && $row->effective_to === AssignmentPeriod::today(),

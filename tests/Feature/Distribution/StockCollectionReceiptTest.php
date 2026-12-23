@@ -30,17 +30,17 @@ function collectionClock(int $minute): void
 
 function collectionOrder(array $f, bool $historicalWeek = true, int $quantity = 4): array
 {
-    if ($historicalWeek) {
-        DB::table('iomdms.stocks')->where('stock_id', $f['stock']->getKey())->update(['week_start_date' => '2026-11-30']);
-    }
     $service = app(StockHandover::class);
     $outcomes = array_fill_keys($f['items'], 'transferred');
-    $service->transfer($f['supervisor']->user_id, $f['journey'], null, $f['stock']->getKey(), (string) Str::uuid(), $outcomes, null, TransferOperation::Dispatch);
+    receiverVerifiedTransfer($f['supervisor']->user_id, $f['journey'], null, $f['stock']->getKey(), (string) Str::uuid(), $outcomes, null, TransferOperation::Dispatch);
     collectionClock(1);
     $visit = $service->visit($f['driver']->user_id, $f['journey'], $f['stop'], 'arrive', null)['id'];
     collectionClock(2);
-    $service->transfer($f['driver']->user_id, $f['journey'], $visit, $f['stock']->getKey(), (string) Str::uuid(),
+    receiverVerifiedTransfer($f['driver']->user_id, $f['journey'], $visit, $f['stock']->getKey(), (string) Str::uuid(),
         array_slice($outcomes, 0, $quantity, true), null, TransferOperation::Deliver);
+    if ($historicalWeek) {
+        DB::table('iomdms.stocks')->where('stock_id', $f['stock']->getKey())->update(['week_start_date' => '2026-11-30']);
+    }
     collectionClock(3);
 
     return $f + ['visit' => $visit];
@@ -204,13 +204,19 @@ test('a different Driver collects and redelivers incomplete stock without reusin
     collectionClock(9);
     $reason = 'Resume weaving with the original Worker.';
     $supervisor->postJson(route('supervisor.stock-dispatch.resume', $journey), routeTransferPayload($f, [$item => 'transferred']))->assertUnprocessable();
-    $supervisor->postJson(route('supervisor.stock-dispatch.resume', $journey), routeTransferPayload($f, [$item => 'transferred'], $reason))->assertOk();
-    $supervisor->postJson(route('supervisor.stock-dispatch.store', $journey), routeTransferPayload($f, [$unused => 'transferred']))->assertOk();
+    $continuation = routeTransferPayload($f, [$item => 'transferred'], $reason);
+    $supervisor->postJson(route('supervisor.stock-dispatch.resume', $journey), $continuation)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $continuation['submission_id'], $alternate['driver'], [$item]);
+    $initial = routeTransferPayload($f, [$unused => 'transferred']);
+    $this->actingAs($f['supervisor'])->postJson(route('supervisor.stock-dispatch.store', $journey), $initial)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $initial['submission_id'], $alternate['driver'], [$unused]);
     $blocked();
     collectionClock(10);
     $visit = $service->visit($driver, $journey, $f['stop'], 'arrive', null)['id'];
     collectionClock(11);
-    $this->actingAs($alternate['driver'])->postJson(route('driver.stock-route.deliver', [$journey, $visit]), routeTransferPayload($f, [$item => 'transferred']))->assertOk();
+    $delivery = routeTransferPayload($f, [$item => 'transferred']);
+    $this->actingAs($alternate['driver'])->postJson(route('driver.stock-route.deliver', [$journey, $visit]), $delivery)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $delivery['submission_id'], $f['worker'], [$item]);
     collectionClock(12);
     expect($progress->record($worker, $item, 5, 20))->toBeTrue();
     $verify = route('supervisor.production-items.verify', $item);
@@ -261,7 +267,10 @@ test('an undelivered continuation may be returned with its own reason and origin
     DB::table('iomdms.route_assignments')->where('assign_id', $another['journey'])->update(['route_id' => $f['route']]);
     $journey = [...$f, 'journey' => $another['journey']];
     collectionClock(7);
-    $this->postJson(route('supervisor.stock-dispatch.resume', $journey['journey']), routeTransferPayload($f, [$item => 'transferred'], 'Continue the net at the original workshop.'))->assertOk();
+    $offer = routeTransferPayload($f, [$item => 'transferred'], 'Continue the net at the original workshop.');
+    $this->postJson(route('supervisor.stock-dispatch.resume', $journey['journey']), $offer)->assertOk()->assertJson(['status' => 'pending']);
+    confirmCustodyOffer($this, $offer['submission_id'], $another['driver'], [$item]);
+    $this->actingAs($f['supervisor']);
     collectionClock(8);
     $service->visit($another['driver']->user_id, $journey['journey'], $f['stop'], 'skip', 'The workshop was closed.');
     $returned = routeTransferPayload($f, [$item => 'transferred'], 'Continuation stock was returned after the workshop closed.');

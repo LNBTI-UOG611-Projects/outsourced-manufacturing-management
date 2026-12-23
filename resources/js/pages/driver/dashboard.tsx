@@ -1,4 +1,5 @@
 ﻿import { Head, Link, usePage } from '@inertiajs/react';
+import PendingStockReceipts from '@/components/application/pending-stock-receipts';
 import DriverJourneyCard, {
     scheduledDate,
     type Journey,
@@ -23,6 +24,7 @@ export default function Dashboard({
     return (
         <div className="grid gap-6">
             <Head title="Driver dashboard" />
+            <PendingStockReceipts />
             <header className="grid gap-1">
                 <h1 className="text-2xl font-bold text-brand-blue">
                     Driver dashboard

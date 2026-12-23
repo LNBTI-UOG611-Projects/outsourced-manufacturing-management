@@ -35,7 +35,7 @@ class ZoneStaffController extends Controller
         if (filled($filters['role'] ?? null)) {
             $query->where('system_users.role', $filters['role']);
         }
-        $ids = (clone $query)->get()->filter(fn (User $account): bool => $this->access->verified($account))->modelKeys();
+        $ids = $this->access->verifiedAccounts($query)->modelKeys();
         $accounts = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $account): array => $this->details($account));

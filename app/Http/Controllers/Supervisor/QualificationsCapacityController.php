@@ -28,7 +28,7 @@ class QualificationsCapacityController extends Controller
             $search = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search'])).'%';
             $query->where('system_users.name', 'ilike', $search);
         }
-        $ids = (clone $query)->get()->filter(fn (User $worker): bool => $this->access->verified($worker))->modelKeys();
+        $ids = $this->access->verifiedAccounts($query)->modelKeys();
         $workers = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(12)->withQueryString();
         $skills = DB::table('iomdms.worker_qualifications as skill')->join('iomdms.net_types as net', 'net.net_type_id', '=', 'skill.net_type_id')

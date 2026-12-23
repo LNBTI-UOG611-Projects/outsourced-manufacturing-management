@@ -30,7 +30,11 @@ class IomdmsDatabaseCommand extends Command
             if (! is_array($settings)) {
                 throw new RuntimeException('A PostgreSQL connection must be configured.');
             }
-            config(['database.connections.iomdms_install' => array_replace($settings, ['url' => null, 'database' => $target])]);
+            $neonEnvironment = $this->option('env') === 'neon.local' || $this->laravel->environmentFile() === '.env.neon.local';
+            if ($neonEnvironment && ($this->laravel->configurationIsCached() || $this->laravel->environmentFile() !== '.env.neon.local')) {
+                throw new RuntimeException('Select --env=neon.local with uncached configuration before initializing Neon.');
+            }
+            config(['database.connections.iomdms_install' => IomdmsDatabase::connectionSettings($settings, $target, $neonEnvironment)]);
             DB::setDefaultConnection('iomdms_install');
             $connection = DB::connection();
             if ($connection->getDriverName() !== 'pgsql' || $connection->scalar('SELECT current_database()') !== $target) {
@@ -61,7 +65,8 @@ class IomdmsDatabaseCommand extends Command
         } catch (Throwable $exception) {
             $this->error($exception instanceof QueryException
                 ? 'Database operation failed with SQLSTATE '.$exception->getCode().'. No destructive reset was attempted.'
-                : $exception->getMessage());
+                : ($exception instanceof RuntimeException && ! $exception instanceof \PDOException
+                    ? $exception->getMessage() : 'Database initialization failed. Connection details are withheld.'));
 
             return self::FAILURE;
         } finally {

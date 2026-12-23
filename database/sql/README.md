@@ -8,7 +8,7 @@
 
 **Do not import either final snapshot before the existing migrations.** Doing so applies structural changes twice. Do not import these references into existing databases. Use the initializer for a fresh installation and versioned migrations for upgrades; the final snapshots are not a replacement for migration-ledger initialization.
 
-The fifteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+The sixteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -25,8 +25,56 @@ The fifteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are th
 13. `2026_12_20_105451_enforce_stock_assignment_lifecycle`.
 14. `2026_12_21_064745_replace_rejected_route_status_with_cancelled`.
 15. `2026_12_21_091306_simplify_route_optimization_status`.
+16. `2026_12_23_034059_add_receiver_verification_to_stock_handovers`.
 
-Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Migration 14 replaces rejected routes with cancelled routes, safely cancels their scheduled assignments, and refuses automatic conversion if protected operational history exists. Route statuses are proposed/approved/cancelled; journey statuses remain scheduled/in_progress/completed/cancelled. Approved and cancelled routes are immutable to Supervisors. Cancellation reasons are retained in transactional audit history. Migration 15 sets optimization status to optimized/not_optimized (non-null, default not_optimized). Legacy pending/succeeded/failed/NULL flags do not prove final stop-order equality, so existing routes become not_optimized. New routes compare complete ordered Worker IDs against a server-retained recommendation for the same Worker coordinates and warehouse origin; missing/expired comparison evidence is conservatively not_optimized. Recommendations and road-preview evidence expire after 30 minutes; saving makes no optimization API call. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, fifteen migration entries and the domain password-reset table; it does not automatically create session/cache/job tables.
+## Receiver-verified issuance (migration 16)
+
+The initializer resolves `DATABASE_URL` (or `DB_URL` when it is absent/empty)
+before selecting a connection. A URL's database must match the explicit
+`--database` target. For a private Neon environment, select `--env=neon.local`
+with uncached configuration; incomplete settings fail before connecting and
+cannot inherit localhost defaults. Neon initialization enforces `verify-full`
+TLS and retains the configured CA and schema search path. Environment files and
+credentials remain local; the initializer never overwrites `.env`.
+
+For focused tests against an already-upgraded local `127.0.0.1:5432/iomdms_test`,
+set `IOMDMS_TEST_EXISTING_SCHEMA=true` in the test process. This opt-in mode
+validates the live connection and complete migration ledger before using test
+transactions. It never automatically migrates, drops or rebuilds the schema;
+missing migrations stop execution. Independent-process concurrency tests use
+committed synthetic fixtures and guarded cleanup exclusively in `iomdms_test`.
+
+New company-to-Driver and Driver-to-Worker handovers start as `pending` offers.
+They do not transfer custody. The authenticated recipient independently records
+the received NET IDs; unchecked offered NETs are recorded as missing and stay
+with the sender. Missing NETs may be offered again after the earlier receipt is
+finalized. One pending offer per NET is protected by a partial unique index.
+Stock delivery counts come from verified item custody, independently of stock
+manufacturing status and progress. A stock is delivered only after every NET has
+been confirmed by its Worker.
+
+The existing handover tables retain sender, receiver and offer timestamps, plus
+receiver confirmation identity/time and individual receipt results. Existing
+history remains protocol 0; new issuance uses protocol 1. Database guards reject
+old sender-only issuance writes and edits/deletes of finalized protocol-1 history.
+Returns and completed manufacturing/payments are not introduced by this change.
+
+**Shared-database cutover requires all applications to update together.** Pause
+team writes, verify a full backup, deploy the new sender/receiver code and apply
+the migration before reopening writes. An old application's issuance requests
+fail closed rather than transferring custody without recipient verification.
+The Driver verifies incoming offers from Home or Handovers; the Worker verifies
+incoming offers from Home. An approved route can start on its scheduled day after
+pending Driver receipts are resolved. Pending Worker receipts must be finalized
+before departure from that stop. These controls require no location tracking.
+
+Both schema references now describe all 16 migrations: 35 domain tables, two
+public framework tables, five domain sequences and the framework ledger sequence.
+They include the receiver history guard functions/triggers. The migration ledger
+is initialized by the supported command, not by importing either reference.
+Earlier dated migration descriptions below document historical checkpoints.
+
+Migration 8 introduces the shared revised identity contract; migration 9 adds the approved Supervisor assignment lifecycle; migration 10 restores scheduled status for linked renewals. Migration 14 replaces rejected routes with cancelled routes, safely cancels their scheduled assignments, and refuses automatic conversion if protected operational history exists. Route statuses are proposed/approved/cancelled; journey statuses remain scheduled/in_progress/completed/cancelled. Approved and cancelled routes are immutable to Supervisors. Cancellation reasons are retained in transactional audit history. Migration 15 sets optimization status to optimized/not_optimized (non-null, default not_optimized). Legacy pending/succeeded/failed/NULL flags do not prove final stop-order equality, so existing routes become not_optimized. New routes compare complete ordered Worker IDs against a server-retained recommendation for the same Worker coordinates and warehouse origin; missing/expired comparison evidence is conservatively not_optimized. Recommendations and road-preview evidence expire after 30 minutes; saving makes no optimization API call. Neither the historical testing overlay nor the destructive reset helper participates in this path. The default starter user/cache/job migrations are deliberately excluded. An initialized database has 35 domain tables, sixteen migration entries and the public password-reset table; it does not automatically create session/cache/job tables.
 
 ## Delivery-week Stock Assignment
 

@@ -62,9 +62,12 @@ final class WorkerWeeklyStockController extends Controller
             $items = null;
             if ($headers->isNotEmpty()) {
                 $base = DB::table('iomdms.stock_items as item')->whereIn('item.stock_id', $headers->keys());
-                $counts = (clone $base)->select('item.stock_id')->selectRaw('count(*) AS quantity')->groupBy('item.stock_id')->pluck('quantity', 'stock_id');
-                $assigned = (clone $base)->count();
-                $completed = (clone $base)->whereIn('item.status', ['completed', 'verified'])->count();
+                $totals = (clone $base)->select('item.stock_id')
+                    ->selectRaw("count(*) AS quantity, count(*) FILTER (WHERE item.status IN ('completed', 'verified')) AS completed")
+                    ->groupBy('item.stock_id')->get();
+                $counts = $totals->pluck('quantity', 'stock_id');
+                $assigned = (int) $totals->sum('quantity');
+                $completed = (int) $totals->sum('completed');
                 if (isset($filters['search'])) {
                     $base->whereRaw('strpos(lower(item.unique_net_no), lower(?)) > 0', [$filters['search']]);
                 }

@@ -4,11 +4,31 @@ namespace App\Actions;
 
 use App\Models\User;
 use App\UserRole;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class StaffOnboarding
 {
+    /**
+     * Read-only directory verification; mutation checks still use the locked account.
+     *
+     * @param  Collection<int, User>  $accounts
+     * @return Collection<int, User>
+     */
+    public static function verifiedAccounts(Collection $accounts): Collection
+    {
+        $candidates = $accounts->filter(static fn (User $user): bool => $user->hasVerifiedEmail()
+            && $user->password_set_at !== null && $user->supportedRole() !== null
+            && (! self::photoRequired($user) || self::hasPhoto($user)));
+        $workers = $candidates->filter(static fn (User $user): bool => $user->supportedRole() === UserRole::Worker)->modelKeys();
+        $located = $workers === [] ? [] : DB::table('iomdms.outside_workers')->whereIn('user_id', $workers)
+            ->whereBetween('latitude', [-90, 90])->whereBetween('longitude', [-180, 180])->pluck('user_id')->all();
+
+        return $candidates->filter(static fn (User $user): bool => $user->supportedRole() !== UserRole::Worker
+            || in_array($user->getKey(), $located, true));
+    }
+
     public static function photoRequired(?User $user = null): bool
     {
         return $user?->supportedRole() === UserRole::Admin || config('onboarding.profile_photo_required', true) === true;

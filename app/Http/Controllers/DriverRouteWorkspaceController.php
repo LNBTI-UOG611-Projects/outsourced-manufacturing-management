@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Actions\StaffOnboarding;
+use App\Distribution\ReceiverVerification;
+use App\Distribution\RouteExecution;
 use App\UserRole;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +19,15 @@ use stdClass;
 class DriverRouteWorkspaceController extends Controller
 {
     private const STATUSES = ['scheduled', 'in_progress', 'completed', 'cancelled'];
+
+    public function start(Request $request, string $assignment): RedirectResponse
+    {
+        $request->validate(['confirmed' => ['required', 'accepted']]);
+        app(RouteExecution::class)->start($request, $assignment);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Route started. Record arrival before offering NETs to a Worker.']);
+
+        return to_route('driver.stock-route.index', ['assignment' => $assignment]);
+    }
 
     public function dashboard(Request $request): Response
     {
@@ -35,6 +47,8 @@ class DriverRouteWorkspaceController extends Controller
             ->orderBy('a.schedule_date')->orderBy('a.assign_id')->first();
 
         return Inertia::render('driver/dashboard', [
+            'pendingStockReceipts' => fn (): array => StaffOnboarding::ready($request->user(), 'completed')
+                ? app(ReceiverVerification::class)->pending($request) : [],
             'today' => $today, 'counts' => $counts, 'todayJourneys' => $todayJourneys,
             'upcoming' => $upcoming, 'priority' => $priority,
         ]);

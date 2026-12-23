@@ -92,12 +92,15 @@ final class SupervisorStockCustody
 
     /** @param Collection<int, stdClass> $items
      * @param  array<string, array<string, mixed>>  $evidence
+     * @param  list<string>  $pendingItems
      * @return array<string, mixed>
      */
-    private function card(stdClass $stock, stdClass $assignment, Collection $items, array $evidence, bool $ready): array
+    private function card(stdClass $stock, stdClass $assignment, Collection $items, array $evidence, bool $ready, array $pendingItems): array
     {
         $eligible = [];
         $issued = 0;
+        $delivered = 0;
+        $pendingIds = array_values(array_intersect($items->pluck('item_id')->all(), $pendingItems));
         $consistent = $stock->status === 'nets_assigned' && $items->count() === (int) $stock->planned_quantity
             && ! $items->contains(fn (stdClass $item) => $item->net_type_id !== $stock->net_type_id || $item->status !== 'planned');
         $now = CarbonImmutable::now();
@@ -105,9 +108,12 @@ final class SupervisorStockCustody
             $state = $evidence[$item->item_id];
             if ($state['state'] !== 'needs_review' && $state['dispatchAssignment'] === $assignment->assign_id && $state['dispatchedAt'] !== null) {
                 $issued++;
+                if ($state['deliveredAt'] !== null) {
+                    $delivered++;
+                }
             }
             $snapshot = $consistent && $ready ? TransferEligibility::snapshot(TransferOperation::Dispatch, $item, $state, $assignment->assign_id, $assignment->delivery_staff_id, $now) : null;
-            if ($snapshot !== null && $snapshot['classification'] === 'initial_dispatch') {
+            if ($snapshot !== null && $snapshot['classification'] === 'initial_dispatch' && ! in_array($item->item_id, $pendingIds, true)) {
                 $eligible[] = $item->item_id;
             }
         }
@@ -115,6 +121,8 @@ final class SupervisorStockCustody
         return ['stock_id' => $stock->stock_id, 'worker_name' => $stock->worker_name, 'employee_code' => $stock->employee_code,
             'type_name' => $stock->type_name, 'quantity' => (int) $stock->planned_quantity, 'sequence' => (int) $stock->stop_sequence,
             'issued' => $issued, 'remaining' => max(0, (int) $stock->planned_quantity - $issued), 'eligible_ids' => $eligible,
+            'awaiting_receiver' => count($pendingIds), 'worker_received' => $delivered,
+            'delivery_status' => $delivered === (int) $stock->planned_quantity ? 'Delivered' : ($delivered > 0 ? 'Partially Delivered' : 'Not Delivered'),
             'custody_status' => $issued === (int) $stock->planned_quantity ? 'Issued' : ($issued > 0 ? 'Partially Issued' : 'Not Issued')];
     }
 
@@ -138,6 +146,7 @@ final class SupervisorStockCustody
         $selected = $routeId === '' ? null : $routes->firstWhere('assign_id', $routeId);
         abort_if($routeId !== '' && $selected === null, 404);
         $stocks = null;
+        $ready = $selected !== null && $this->ready($selected);
         if ($selected !== null && $mode === 'issue') {
             $query = $this->stocks($selected);
             if ($filters['search'] !== '') {
@@ -149,14 +158,14 @@ final class SupervisorStockCustody
             $items = $this->items(array_values(collect($stocks->items())->pluck('stock_id')->all()));
             $evidence = $this->custody->evidence($items);
             $groups = $items->groupBy('stock_id');
-            $ready = $this->ready($selected);
-            $stocks->through(fn (stdClass $stock): array => $this->card($stock, $selected, $groups->get($stock->stock_id, collect()), $evidence, $ready));
+            $pendingItems = $this->pendingItems($items);
+            $stocks->through(fn (stdClass $stock): array => $this->card($stock, $selected, $groups->get($stock->stock_id, collect()), $evidence, $ready, $pendingItems));
         }
 
         return ['zone' => $zone, 'weeks' => $selection['weeks'], 'viewingPeriod' => $selection['viewingPeriod'],
             'filters' => ['search' => $filters['search'], 'week' => $filters['week'], 'week_start' => $filters['week_start'], 'assignment' => $routeId, 'mode' => $mode],
             'routes' => $routes->map(fn (stdClass $row): array => ['assign_id' => $row->assign_id, 'route_name' => $row->route_name, 'driver_name' => $row->driver_name, 'vehicle_number' => $row->vehicle_number, 'schedule_date' => $row->schedule_date])->all(),
-            'selectedRoute' => $selected === null ? null : ['assign_id' => $selected->assign_id, 'route_name' => $selected->route_name, 'driver_name' => $selected->driver_name, 'vehicle_number' => $selected->vehicle_number, 'schedule_date' => $selected->schedule_date, 'can_issue' => $this->ready($selected)], 'stocks' => $stocks];
+            'selectedRoute' => $selected === null ? null : ['assign_id' => $selected->assign_id, 'route_name' => $selected->route_name, 'driver_name' => $selected->driver_name, 'vehicle_number' => $selected->vehicle_number, 'schedule_date' => $selected->schedule_date, 'can_issue' => $ready], 'stocks' => $stocks];
     }
 
     /** @return array<string, mixed> */
@@ -166,9 +175,20 @@ final class SupervisorStockCustody
         $stock = $this->stocks($assignment)->where('stock.stock_id', $stockId)->first();
         abort_if($stock === null, 404);
         $items = $this->items([$stockId]);
-        $card = $this->card($stock, $assignment, $items, $this->custody->evidence($items), $this->ready($assignment));
+        $card = $this->card($stock, $assignment, $items, $this->custody->evidence($items), $this->ready($assignment), $this->pendingItems($items));
 
         return ['stock' => $card, 'route' => ['route_name' => $assignment->route_name, 'driver_name' => $assignment->driver_name, 'vehicle_number' => $assignment->vehicle_number],
             'items' => $items->map(fn (stdClass $item): array => ['item_id' => $item->item_id, 'net_number' => $item->unique_net_no, 'eligible' => in_array($item->item_id, $card['eligible_ids'], true)])->all()];
+    }
+
+    /**
+     * @param  Collection<int, stdClass>  $items
+     * @return list<string>
+     */
+    private function pendingItems(Collection $items): array
+    {
+        return $items->isEmpty() ? [] : array_values(DB::table('iomdms.stock_handover_items')->whereIn('stock_item_id', $items->pluck('item_id'))
+            ->where('verification_required', true)->where('outcome', 'pending')->pluck('stock_item_id')
+            ->map(static fn (string $id): string => $id)->all());
     }
 }

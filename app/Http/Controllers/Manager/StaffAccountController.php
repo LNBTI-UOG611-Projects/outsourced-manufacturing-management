@@ -57,7 +57,7 @@ final class StaffAccountController extends Controller
                         ->where(fn ($dates) => $dates->whereNull('assignment.effective_to')->orWhere('assignment.effective_to', '>=', AssignmentPeriod::today())))));
         }
         // Storage existence is authoritative; filter before pagination so totals and pages cannot reveal excluded staff.
-        $ids = (clone $query)->get()->filter(fn (User $user): bool => $this->access->eligible($user))->modelKeys();
+        $ids = $this->access->eligibleAccounts(clone $query)->modelKeys();
         $accounts = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $user): array => [

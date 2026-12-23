@@ -1,5 +1,6 @@
 <?php
 
+use App\Distribution\ReceiverVerification;
 use App\Distribution\RouteExecution;
 use App\Distribution\StockHandover;
 use App\Distribution\TransferOperation;
@@ -64,17 +65,18 @@ test('independent route operations serialize and recheck committed state', funct
             $db->table('iomdms.route_assignments')->where('assign_id', $alternate['journey'])->update(['route_id' => $f['route']]);
         }
         $visit = null;
+        $receiverRace = in_array($scenario, ['duplicate receiver confirmation', 'competing receiver confirmation'], true);
+        if ($receiverRace) {
+            $service->transfer(...[...$dispatchArgs, custodySessionRequest($supervisor)]);
+        }
         $collectionScenarios = ['duplicate collection', 'competing collection', 'collection before progress', 'completion before collection', 'collection before departure',
             'departure before collection', 'receipt before verification', 'duplicate receipt', 'revocation before receipt', 'collection before receipt',
             'redelivery before progress', 'progress before redelivery', 'receipt during stock history'];
         $collecting = in_array($scenario, $collectionScenarios, true);
         $continuing = in_array($scenario, ['redelivery before progress', 'progress before redelivery'], true);
         $unused = in_array($scenario, ['unused receipt before delivery', 'unused redispatch before repeated receipt'], true);
-        if ($collecting) {
-            $db->table('iomdms.stocks')->where('stock_id', $stock)->update(['week_start_date' => '2026-11-30']);
-        }
         if ($collecting || in_array($scenario, ['same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery'], true)) {
-            $service->transfer(...$dispatchArgs);
+            receiverVerifiedTransfer(...$dispatchArgs);
             $visit = $service->visit(...$arrival)['id'];
         }
         $delivery = [$driver, $journey, $visit, $stock, (string) Str::uuid(), [$item => 'transferred'], null, TransferOperation::Deliver];
@@ -82,21 +84,22 @@ test('independent route operations serialize and recheck committed state', funct
         $receipt = [$supervisor, $journey, null, $stock, (string) Str::uuid(), [$item => 'transferred'], null, TransferOperation::Receive];
         $depart = [$driver, $journey, $f['stop'], 'depart', null];
         if ($unused) {
-            $service->transfer(...$dispatchArgs);
+            receiverVerifiedTransfer(...$dispatchArgs);
             $delivery[2] = $service->visit(...$arrival)['id'];
             $receipt[6] = 'The delivery was cancelled at the stop.';
             $service->visit($driver, $journey, $f['stop'], 'depart', $receipt[6]);
         }
         if ($collecting) {
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:02:00', Stock::BUSINESS_TIMEZONE));
-            expect($service->transfer(...$delivery)['saved'])->toBeTrue();
+            expect(receiverVerifiedTransfer(...$delivery)['saved'])->toBeTrue();
+            $db->table('iomdms.stocks')->where('stock_id', $stock)->update(['week_start_date' => '2026-11-30']);
         }
         $terminal = in_array($scenario, ['receipt before verification', 'duplicate receipt', 'revocation before receipt', 'receipt during stock history'], true);
         if ($terminal) {
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:02:30', Stock::BUSINESS_TIMEZONE));
             app(RecordWorkerProgress::class)->record($worker, $item, 5, 0);
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:03:00', Stock::BUSINESS_TIMEZONE));
-            expect($service->transfer(...$collection)['saved'])->toBeTrue();
+            expect(receiverVerifiedTransfer(...$collection)['saved'])->toBeTrue();
             expect($service->visit(...$depart)['saved'])->toBeTrue();
         }
         if ($continuing || $scenario === 'unused redispatch before repeated receipt') {
@@ -104,11 +107,11 @@ test('independent route operations serialize and recheck committed state', funct
             if ($continuing) {
                 app(RecordWorkerProgress::class)->record($worker, $item, 1, 0);
                 CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:03:00', Stock::BUSINESS_TIMEZONE));
-                $service->transfer(...$collection);
+                receiverVerifiedTransfer(...$collection);
                 $service->visit(...$depart);
             }
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:03:10', Stock::BUSINESS_TIMEZONE));
-            $service->transfer(...$receipt);
+            receiverVerifiedTransfer(...$receipt);
             $db->table('iomdms.route_assignments')->where('assign_id', $journey)->update(['status' => 'completed', 'finished_at' => '2026-12-07T12:03:20+05:30']);
             $laterJourney = $db->table('iomdms.route_assignments')->insertGetId([
                 'route_id' => $f['route'], 'delivery_staff_id' => $driver, 'vehicle_id' => $f['vehicle'], 'schedule_date' => '2026-12-07',
@@ -117,7 +120,7 @@ test('independent route operations serialize and recheck committed state', funct
             $redispatch = array_replace($dispatchArgs, [1 => $laterJourney, 4 => (string) Str::uuid()]);
             CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-07 12:03:30', Stock::BUSINESS_TIMEZONE));
             if ($continuing) {
-                $service->transfer(...array_replace($redispatch, [6 => 'Continue weaving with the assigned Worker.', 7 => TransferOperation::Continue]));
+                receiverVerifiedTransfer(...array_replace($redispatch, [6 => 'Continue weaving with the assigned Worker.', 7 => TransferOperation::Continue]));
                 $laterVisit = $service->visit(...array_replace($arrival, [1 => $laterJourney]))['id'];
                 $redelivery = array_replace($delivery, [1 => $laterJourney, 2 => $laterVisit, 4 => (string) Str::uuid()]);
             }
@@ -126,6 +129,8 @@ test('independent route operations serialize and recheck committed state', funct
         $db->beginTransaction();
         $readBarrier = (int) $db->scalar('SELECT pg_backend_pid()');
         [$operation, $args, $expected] = match ($scenario) {
+            'duplicate receiver confirmation' => ['confirm', [$driver, $dispatchArgs[4], [$item]], ['saved' => false]],
+            'competing receiver confirmation' => ['confirm', [$driver, $dispatchArgs[4], []], ['http' => 409]],
             'same arrival' => ['visit', $arrival, ['saved' => false]],
             'different stops' => ['visit', [$driver, $journey, $next, 'arrive', null], ['errors' => ['operation']]],
             'same dispatch' => ['transfer', $dispatchArgs, ['saved' => false]],
@@ -156,6 +161,12 @@ test('independent route operations serialize and recheck committed state', funct
             ]],
         };
         switch ($scenario) {
+            case 'duplicate receiver confirmation':
+            case 'competing receiver confirmation':
+                $request = custodySessionRequest($driver);
+                $request->merge(['confirmed' => true, 'received_ids' => [$item]]);
+                expect(app(ReceiverVerification::class)->confirm($request, $dispatchArgs[4])['saved'])->toBeTrue();
+                break;
             case 'same arrival':
             case 'different stops':
                 expect($service->visit(...$arrival)['saved'])->toBeTrue();
@@ -163,7 +174,7 @@ test('independent route operations serialize and recheck committed state', funct
             case 'same dispatch':
             case 'different drivers':
             case 'dispatch before zone change':
-                expect($service->transfer(...$dispatchArgs)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$dispatchArgs)['saved'])->toBeTrue();
                 break;
             case 'departure before delivery':
                 expect($service->visit($driver, $journey, $f['stop'], 'depart', 'The Worker was unavailable.')['saved'])->toBeTrue();
@@ -184,7 +195,7 @@ test('independent route operations serialize and recheck committed state', funct
             case 'collection before progress':
             case 'collection before departure':
             case 'collection before receipt':
-                expect($service->transfer(...$collection)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$collection)['saved'])->toBeTrue();
                 break;
             case 'completion before collection':
                 expect(app(RecordWorkerProgress::class)->record($worker, $item, 5, 0))->toBeTrue();
@@ -195,17 +206,17 @@ test('independent route operations serialize and recheck committed state', funct
             case 'receipt before verification':
             case 'duplicate receipt':
             case 'unused receipt before delivery':
-                expect($service->transfer(...$receipt)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$receipt)['saved'])->toBeTrue();
                 break;
             case 'receipt during stock history':
                 $db->select('SELECT pg_advisory_xact_lock(?::bigint)', [$readBarrier]);
-                expect($service->transfer(...$receipt)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$receipt)['saved'])->toBeTrue();
                 break;
             case 'unused redispatch before repeated receipt':
-                expect($service->transfer(...$redispatch)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$redispatch)['saved'])->toBeTrue();
                 break;
             case 'redelivery before progress':
-                expect($service->transfer(...$redelivery)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$redelivery)['saved'])->toBeTrue();
                 break;
             case 'progress before redelivery':
                 $db->table('iomdms.stocks')->where('stock_id', $stock)->lockForUpdate()->firstOrFail();
@@ -215,11 +226,11 @@ test('independent route operations serialize and recheck committed state', funct
                 $db->table('iomdms.stocks')->where('stock_id', $stock)->lockForUpdate()->first();
                 break;
             default:
-                expect($service->transfer(...$delivery)['saved'])->toBeTrue();
+                expect(receiverVerifiedTransfer(...$delivery)['saved'])->toBeTrue();
         }
 
         $process = new Process([PHP_BINARY, base_path('tests/Support/RouteDeliveryParticipant.php')], base_path(), [
-            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => 'iomdms_test', 'DB_URL' => '',
+            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => 'iomdms_test', 'DB_URL' => '', 'DATABASE_URL' => '',
         ], json_encode(compact('operation', 'args'), JSON_THROW_ON_ERROR).PHP_EOL, 25);
         $process->start();
         $pid = (int) deliveryParticipantMarker($process, 'pid');
@@ -261,12 +272,17 @@ test('independent route operations serialize and recheck committed state', funct
             $snapshot = json_decode($db->table('iomdms.audit_logs')->where('entity_id', $collection[4])->value('new_values'), true, flags: JSON_THROW_ON_ERROR);
             expect($snapshot['snapshots'][$item]['classification'])->toBe($scenario === 'completion before collection' ? 'completed_manufacturing' : 'incomplete_manufacturing');
         }
+        if ($receiverRace) {
+            expect($db->table('iomdms.stock_handover_items')->where('handover_id', $dispatchArgs[4])->where('outcome', 'transferred')->count())->toBe(1);
+            expect($db->table('iomdms.audit_logs')->where('entity_id', $dispatchArgs[4])->count())->toBe(2);
+            expect($db->table('iomdms.stock_handovers')->where('handover_id', $dispatchArgs[4])->value('status'))->toBe('completed');
+        }
         if (str_contains($scenario, 'zone change')) {
             expect($db->table('iomdms.supervisor_zone_assignments')->where('assignment_id', $f['assignment'])->value('status'))->toBe('cancelled');
-            expect($db->table('iomdms.audit_logs')->where('entity_id', $dispatchArgs[4])->count())->toBe($handoverCount);
+            expect($db->table('iomdms.audit_logs')->where('entity_id', $dispatchArgs[4])->count())->toBe($handoverCount * 2);
         }
         if ($scenario === 'progress before delivery') {
-            expect($service->transfer(...$delivery)['saved'])->toBeTrue();
+            expect(receiverVerifiedTransfer(...$delivery)['saved'])->toBeTrue();
         }
     } finally {
         $process?->stop(0);
@@ -275,7 +291,7 @@ test('independent route operations serialize and recheck committed state', funct
         }
         DB::setDefaultConnection($default);
         if ($f !== null) {
-            $db->transaction(function () use ($db, $f, $second, $alternate, $laterJourney): void {
+            cleanupReceiverCustodyFixtures($db, function () use ($db, $f, $second, $alternate, $laterJourney): void {
                 foreach (array_filter([$alternate, $f]) as $case) {
                     $stock = $case['stock']->getKey();
                     $worker = $case['worker']->user_id;
@@ -305,7 +321,7 @@ test('independent route operations serialize and recheck committed state', funct
         DB::purge($db->getName());
         CarbonImmutable::setTestNow();
     }
-})->with(['same arrival', 'different stops', 'same dispatch', 'different drivers', 'same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery', 'zone change before dispatch', 'dispatch before zone change',
+})->with(['duplicate receiver confirmation', 'competing receiver confirmation', 'same arrival', 'different stops', 'same dispatch', 'different drivers', 'same delivery', 'delivery before departure', 'departure before delivery', 'delivery before progress', 'progress before delivery', 'assignment before delivery', 'zone change before dispatch', 'dispatch before zone change',
     'duplicate collection', 'competing collection', 'collection before progress', 'completion before collection', 'collection before departure', 'departure before collection',
     'receipt before verification', 'duplicate receipt', 'revocation before receipt', 'collection before receipt',
     'unused receipt before delivery', 'unused redispatch before repeated receipt', 'redelivery before progress', 'progress before redelivery', 'receipt during stock history']);

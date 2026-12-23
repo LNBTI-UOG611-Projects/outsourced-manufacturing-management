@@ -341,7 +341,7 @@ class SupervisorRoutePlanning
     /** @return list<array<string, mixed>> */
     private function workers(User $actor, string $date, ?string $exclude = null): array
     {
-        return array_values($this->access->query($actor)->where('system_users.role', UserRole::Worker->value)
+        return array_values($this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', UserRole::Worker->value)
             ->join('iomdms.stocks as stock', 'stock.outside_worker_id', '=', 'system_users.user_id')
             ->whereDate('stock.week_start_date', $date)->where('stock.status', 'nets_assigned')->whereNotNull('stock.net_type_id')
             ->whereRaw('(SELECT count(*) FROM iomdms.stock_items item WHERE item.stock_id = stock.stock_id) = stock.planned_quantity')
@@ -349,8 +349,7 @@ class SupervisorRoutePlanning
             ->whereNotExists(fn (Builder $q) => $q->from('iomdms.route_stops as stop')->join('iomdms.route_assignments as a', 'a.route_id', '=', 'stop.route_id')
                 ->whereColumn('stop.outside_worker_id', 'system_users.user_id')->whereDate('a.schedule_date', $date)->where('a.status', '<>', 'cancelled')
                 ->when($exclude !== null, fn (Builder $q) => $q->where('a.assign_id', '<>', $exclude)))
-            ->addSelect('stock.planned_quantity')->orderBy('system_users.name')->orderBy('system_users.user_id')->get()
-            ->filter(fn (User $worker): bool => $this->access->verified($worker))
+            ->addSelect('stock.planned_quantity')->orderBy('system_users.name')->orderBy('system_users.user_id'))
             ->map(fn (User $worker): array => ['user_id' => $worker->getKey(), 'name' => $worker->name,
                 'employee_code' => $worker->getAttribute('employee_code'), 'latitude' => $worker->getAttribute('latitude'),
                 'longitude' => $worker->getAttribute('longitude'), 'net_count' => (int) $worker->getAttribute('planned_quantity')])->all());
@@ -359,7 +358,7 @@ class SupervisorRoutePlanning
     /** @return list<array<string, mixed>> */
     private function drivers(User $actor, string $date, ?string $exclude = null): array
     {
-        return array_values($this->access->query($actor)->where('system_users.role', UserRole::Driver->value)->where('vehicle.status', 'available')
+        return array_values($this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', UserRole::Driver->value)->where('vehicle.status', 'available')
             ->whereRaw("btrim(driver_profile.licence_no) <> ''")
             ->whereNotExists(fn (Builder $q) => $q->from('iomdms.driver_leave_requests as leave')->whereColumn('leave.delivery_staff_id', 'system_users.user_id')
                 ->where('leave.status', 'approved')->whereDate('leave.start_date', '<=', $date)->whereDate('leave.end_date', '>=', $date))
@@ -367,8 +366,7 @@ class SupervisorRoutePlanning
                 ->when($exclude !== null, fn (Builder $q) => $q->where('a.assign_id', '<>', $exclude))
                 ->where(fn (Builder $resource) => $resource->whereColumn('a.delivery_staff_id', 'system_users.user_id')->orWhereColumn('a.vehicle_id', 'vehicle.vehicle_id'))
                 ->where(fn (Builder $time) => $time->whereDate('a.schedule_date', $date)->orWhere('a.status', 'in_progress')))
-            ->addSelect('vehicle.vehicle_id')->orderBy('system_users.name')->orderBy('system_users.user_id')->get()
-            ->filter(fn (User $driver): bool => $this->access->verified($driver))
+            ->addSelect('vehicle.vehicle_id')->orderBy('system_users.name')->orderBy('system_users.user_id'))
             ->map(fn (User $driver): array => ['user_id' => $driver->getKey(), 'name' => $driver->name,
                 'vehicle_id' => $driver->getAttribute('vehicle_id'), 'vehicle_number' => $driver->getAttribute('vehicle_number')])->all());
     }
