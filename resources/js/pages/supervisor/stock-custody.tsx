@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePoll } from '@inertiajs/react';
 import {
     useCallback,
     useEffect,
@@ -38,13 +38,22 @@ type Stock = {
     type_name: string;
     quantity: number;
     sequence: number;
-    issued: number;
-    remaining: number;
     eligible_ids: string[];
-    custody_status: string;
-    awaiting_receiver: number;
-    worker_received: number;
-    delivery_status: string;
+    custody_status:
+        | 'At Company'
+        | 'Pending Driver Confirmation'
+        | 'With Driver'
+        | 'Pending Worker Confirmation'
+        | 'With Worker'
+        | 'Mixed Custody'
+        | 'Needs Review';
+    custody_counts: {
+        company: number;
+        driver: number;
+        worker: number;
+        pending: number;
+        review: number;
+    };
 };
 type Detail = {
     stock: Stock;
@@ -78,6 +87,15 @@ type Props = {
     } | null;
 };
 const date = (value: string) => value.split('-').reverse().join('/');
+const custodyBadge: Record<Stock['custody_status'], string> = {
+    'At Company': 'bg-ash-100 text-ash-700',
+    'Pending Driver Confirmation': 'bg-amber-50 text-amber-700',
+    'With Driver': 'bg-brand-blue-light text-brand-blue',
+    'Pending Worker Confirmation': 'bg-amber-50 text-amber-700',
+    'With Worker': 'bg-green-50 text-green-700',
+    'Mixed Custody': 'bg-orange-50 text-orange-700',
+    'Needs Review': 'bg-brand-red-light text-brand-red',
+};
 
 export default function StockCustody({
     zone,
@@ -104,6 +122,42 @@ export default function StockCustody({
         item_ids: [] as string[],
         confirmed: false,
     });
+    const refreshEnabled =
+        selectedRoute !== null &&
+        filters.mode === 'issue' &&
+        !opened &&
+        !form.processing;
+    const awaitingTransfer =
+        refreshEnabled &&
+        stocks?.data.some(
+            (stock) =>
+                stock.custody_counts.pending > 0 ||
+                stock.custody_counts.driver > 0,
+        );
+    const { start, stop } = usePoll(
+        15000,
+        { only: ['stocks', 'selectedRoute'] },
+        {
+            autoStart: false,
+            background: 'pause',
+            mode: 'rest',
+        },
+    );
+    useEffect(() => {
+        if (awaitingTransfer) start();
+        else stop();
+        return stop;
+    }, [awaitingTransfer, start, stop]);
+    useEffect(() => {
+        if (!refreshEnabled || awaitingTransfer) return;
+        const refresh = () => {
+            if (document.visibilityState === 'visible') {
+                router.reload({ only: ['stocks', 'selectedRoute'] });
+            }
+        };
+        window.addEventListener('focus', refresh);
+        return () => window.removeEventListener('focus', refresh);
+    }, [refreshEnabled, awaitingTransfer]);
     useEffect(() => () => request.current?.abort(), []);
 
     function filter(changes: Partial<Props['filters']> = {}) {
@@ -477,7 +531,7 @@ export default function StockCustody({
                                                     </p>
                                                 </div>
                                                 <span
-                                                    className={`shrink-0 rounded-md px-2 py-1 text-xs font-medium ${stock.custody_status === 'Issued' ? 'bg-green-50 text-green-700' : stock.custody_status === 'Partially Issued' ? 'bg-amber-50 text-amber-700' : 'bg-brand-blue-light text-brand-blue'}`}
+                                                    className={`max-w-[55%] shrink-0 rounded-md px-2 py-1 text-center text-xs font-medium ${custodyBadge[stock.custody_status]}`}
                                                 >
                                                     {stock.custody_status}
                                                 </span>
@@ -502,21 +556,38 @@ export default function StockCustody({
                                             </dl>
                                             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ash-100 pt-3">
                                                 <p className="text-xs text-ash-500">
-                                                    Driver verified{' '}
-                                                    {stock.issued}/
-                                                    {stock.quantity}. Awaiting
-                                                    receipt:{' '}
-                                                    {stock.awaiting_receiver}.
-                                                    <br />
-                                                    {stock.delivery_status}:
-                                                    Worker verified{' '}
-                                                    {stock.worker_received}/
-                                                    {stock.quantity}.
-                                                </p>
-                                                <p className="sr-only">
-                                                    Issued {stock.issued}/
-                                                    {stock.quantity} · Remaining{' '}
-                                                    {stock.remaining}
+                                                    Company:{' '}
+                                                    {
+                                                        stock.custody_counts
+                                                            .company
+                                                    }{' '}
+                                                    &middot; Driver:{' '}
+                                                    {
+                                                        stock.custody_counts
+                                                            .driver
+                                                    }{' '}
+                                                    &middot; Worker:{' '}
+                                                    {
+                                                        stock.custody_counts
+                                                            .worker
+                                                    }{' '}
+                                                    &middot; Pending:{' '}
+                                                    {
+                                                        stock.custody_counts
+                                                            .pending
+                                                    }
+                                                    {stock.custody_counts
+                                                        .review > 0 && (
+                                                        <>
+                                                            {' '}
+                                                            &middot; Review:{' '}
+                                                            {
+                                                                stock
+                                                                    .custody_counts
+                                                                    .review
+                                                            }
+                                                        </>
+                                                    )}
                                                 </p>
                                                 {stock.eligible_ids.length >
                                                     0 && (
