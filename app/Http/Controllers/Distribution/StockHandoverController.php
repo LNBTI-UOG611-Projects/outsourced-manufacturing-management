@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Distribution;
 use App\Actions\StaffOnboarding;
 use App\Distribution\CollectionWindow;
 use App\Distribution\DriverHandovers;
+use App\Distribution\DriverStopArrival;
 use App\Distribution\OutstandingCustody;
 use App\Distribution\ReceiverVerification;
 use App\Distribution\RouteExecution;
@@ -205,6 +206,12 @@ final class StockHandoverController extends Controller
 
     public function visit(Request $request, string $assignmentId, string $stopId, string $action): JsonResponse|RedirectResponse
     {
+        if ($action === 'arrive') {
+            $result = app(DriverStopArrival::class)->confirm($request, $assignmentId, $stopId);
+
+            return $request->expectsJson() ? response()->json($result, $result['saved'] ? 201 : 200)
+                : to_route('driver.stock-route.index', array_filter(['assignment' => $assignmentId, 'week' => 'all', 'stock' => $result['stock']]));
+        }
         $data = $this->payload($request, ['confirmed' => ['required', 'accepted'], 'reason' => [
             $action === 'skip' ? 'required' : 'nullable', 'string', 'max:2000', 'regex:/[^\s]/u',
         ]]);
@@ -305,7 +312,7 @@ final class StockHandoverController extends Controller
             $navigation = Validator::make($request->query(), [
                 'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])], 'week_start' => ['nullable', 'date_format:Y-m-d'],
                 'direction' => ['nullable', Rule::in(['receive', 'deliver'])], 'search' => ['nullable', 'string', 'max:180'],
-                'page' => ['nullable', 'integer', 'between:1,1000000'],
+                'page' => ['nullable', 'integer', 'between:1,1000000'], 'assignment' => ['nullable', 'uuid'], 'stock' => ['nullable', 'uuid'],
             ])->validate();
 
             return to_route('driver.stock-route.index', array_filter($navigation));

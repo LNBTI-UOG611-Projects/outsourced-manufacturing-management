@@ -84,3 +84,38 @@ test('only receiver-confirmed NETs count as verified received', function (array 
     'pending line' => [[], ['outcome' => 'pending'], false],
     'unconfirmed protocol line' => [[], ['verification_required' => false], false],
 ]);
+
+test('approved route choices follow zone delivery weeks and preserve a valid selected route', function (string $week, ?string $start, array $expected) {
+    $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00:00', 'Asia/Colombo'));
+    $routes = [
+        (object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'delivery_day' => 1, 'schedule_date' => '2026-12-21', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+        (object) ['assign_id' => '22222222-2222-4222-8222-222222222222', 'delivery_day' => 1, 'schedule_date' => '2026-12-28', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+        (object) ['assign_id' => '33333333-3333-4333-8333-333333333333', 'delivery_day' => 2, 'schedule_date' => '2026-12-22', 'route_name' => 'Gampaha', 'vehicle_number' => 'CD-5678'],
+        (object) ['assign_id' => '44444444-4444-4444-8444-444444444444', 'delivery_day' => 1, 'schedule_date' => '2026-12-14', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+    ];
+    $service = app(DriverHandoverWeeks::class);
+    $selection = $service->resolve(Request::create('/', 'GET', ['week' => $week, 'week_start' => $start, 'assignment' => $routes[$expected[0]]->assign_id, 'search' => 'NET-000042']), $routes);
+    $result = $service->withRoutes($selection, $routes);
+    expect(array_column($result['routes'], 'assign_id'))->toBe(array_map(fn ($i) => $routes[$i]->assign_id, $expected))
+        ->and($result['filters']['assignment'])->toBe($routes[$expected[0]]->assign_id)
+        ->and($result['filters']['search'])->toBe('NET-000042')
+        ->and($result['routes'][0]['vehicle_number'])->toBe($routes[$expected[0]]->vehicle_number);
+})->with([
+    ['current', null, [0, 2]], ['upcoming', null, [1]], ['previous', '2026-12-14', [3]], ['all', null, [0, 1, 2, 3]],
+]);
+
+test('a route unavailable in the selected week resets to All Routes without affecting search', function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00:00', 'Asia/Colombo'));
+    $routes = [(object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'delivery_day' => 1, 'schedule_date' => '2026-12-28']];
+    $service = app(DriverHandoverWeeks::class);
+    $selection = $service->resolve(Request::create('/', 'GET', ['week' => 'current', 'assignment' => $routes[0]->assign_id, 'search' => 'Anusha']), $routes);
+    $result = $service->withRoutes($selection, $routes);
+    expect($result['routes'])->toBe([])->and($result['filters']['assignment'])->toBe('')->and($result['filters']['search'])->toBe('Anusha');
+});
+
+test('unavailable assignment identifiers never become route options and empty previous weeks stay empty', function () {
+    $service = app(DriverHandoverWeeks::class);
+    $selection = $service->resolve(Request::create('/', 'GET', ['week' => 'previous', 'assignment' => '99999999-9999-4999-8999-999999999999']), []);
+    $result = $service->withRoutes($selection, []);
+    expect($result['routes'])->toBe([])->and($result['previousWeeks'])->toBe([])->and($result['filters']['assignment'])->toBe('');
+});

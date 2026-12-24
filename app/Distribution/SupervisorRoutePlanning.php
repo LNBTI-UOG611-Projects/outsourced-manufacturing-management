@@ -3,8 +3,10 @@
 namespace App\Distribution;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\BusinessClock;
 use App\Manufacturing\DeliveryStockPlanning;
 use App\Manufacturing\WeeklyStockWorkforce;
+use App\Manufacturing\WorkerItemCustody;
 use App\Models\Stock;
 use App\Models\User;
 use App\UserRole;
@@ -33,7 +35,7 @@ class SupervisorRoutePlanning
         $selection = app(RouteAssignmentFilters::class)->resolve($request, $zone === null ? null : (int) $zone->delivery_day, array_values($dates));
         $filters = $selection['filters'];
         $search = $filters['search'];
-        $period = $zone === null ? null : $this->weeks->upcoming((int) $zone->delivery_day);
+        $period = $zone === null ? null : $this->weeks->upcoming((int) $zone->delivery_day, app(BusinessClock::class)->today());
         $query = $this->assignments($zone?->zone_id);
         if ($search !== '') {
             $needle = '%'.addcslashes($search, '\\%_').'%';
@@ -63,6 +65,20 @@ class SupervisorRoutePlanning
                 return $row;
             });
 
+        $outstanding = CompanyReceiptFinalization::outstandingRoutes(array_values(collect($assignments->items())->map(static fn (stdClass $row): string => $row->assign_id)->all()));
+        $progress = JourneyProgress::forAssignments(array_values(collect($assignments->items())->map(static fn (stdClass $row): string => $row->assign_id)->all()));
+        $assignments->through(function (stdClass $row) use ($outstanding, $progress): stdClass {
+            $row->needs_handover = $outstanding[$row->assign_id] ?? false;
+            $row->journey_progress = $progress[$row->assign_id] ?? ['completed' => 0, 'total' => 0, 'current_number' => null, 'current_worker' => null];
+
+            return $row;
+        });
+
+        if ($request->header('X-Inertia-Partial-Component') === 'supervisor/route-assignment'
+            && $request->header('X-Inertia-Partial-Data') === 'assignments') {
+            return ['assignments' => $assignments];
+        }
+
         return ['assignments' => $assignments,
             'zone' => $zone, 'period' => $period, 'company' => self::COMPANY,
             'suggestedName' => $zone === null ? '' : $this->suggestedName($zone, $period['start']),
@@ -72,34 +88,55 @@ class SupervisorRoutePlanning
     }
 
     /** @return array{assignment: stdClass, workers: Collection<int, stdClass>, company: array{latitude: float, longitude: float}} */
-    public function show(Request $request, string $id): array
+    public function show(Request $request, string $id, bool $withHistory = true): array
     {
         $actor = $this->actor($request);
         $zone = $this->zone($actor);
-        $assignment = $this->assignments($zone?->zone_id)->where('a.assign_id', $id)->first();
+        $assignment = $this->assignments($zone?->zone_id)->where('a.assign_id', $id)->addSelect('r.zone_id')->first();
         abort_if($assignment === null, 404);
         $assignment->stop_names = json_decode($assignment->stop_names, true, flags: JSON_THROW_ON_ERROR);
         $stops = DB::table('iomdms.route_stops as stop')->join('iomdms.outside_workers as worker', 'worker.user_id', '=', 'stop.outside_worker_id')
             ->join('iomdms.system_users as account', 'account.user_id', '=', 'worker.user_id')->join('iomdms.company_staff as staff', 'staff.user_id', '=', 'worker.user_id')
+            ->leftJoin('iomdms.route_stop_visits as visit', fn ($join) => $join->on('visit.route_stop_id', '=', 'stop.stop_id')->where('visit.route_assignment_id', $id))
             ->where('stop.route_id', $assignment->route_id)->orderBy('stop.stop_sequence')->orderBy('stop.stop_id')
-            ->get(['worker.user_id', 'account.name', 'staff.employee_code', 'worker.latitude', 'worker.longitude', 'stop.stop_sequence']);
+            ->get(['worker.user_id', 'account.name', 'staff.employee_code', 'worker.latitude', 'worker.longitude', 'stop.stop_sequence', 'visit.status as visit_status', 'visit.arrived_at', 'visit.departed_at']);
+        if (! $withHistory) {
+            return ['assignment' => $assignment, 'workers' => $stops, 'company' => self::COMPANY];
+        }
+        $stockService = app(SupervisorStockCustody::class);
+        $stocks = $stockService->stocks($assignment)->get();
+        $stockIds = array_values($stocks->map(fn (stdClass $stock): string => $stock->stock_id)->all());
+        $items = $stockService->items($stockIds);
+        $evidence = app(WorkerItemCustody::class)->evidence($items);
+        $history = app(StockReceiptHistory::class)->forStocks($stockIds);
+        foreach ($stops as $stop) {
+            $ownStocks = $stocks->where('outside_worker_id', $stop->user_id);
+            $ownItems = $items->whereIn('stock_id', $ownStocks->pluck('stock_id'));
+            $receipts = $ownStocks->flatMap(fn ($stock) => $history[$stock->stock_id] ?? [])->where('assignment_id', $id)->values();
+            $pending = $receipts->where('status', 'pending')->flatMap(fn (array $receipt): array => $receipt['offered_numbers'])->unique()->count();
+            $itemIds = array_values($ownItems->map(fn (stdClass $item): string => $item->item_id)->all());
+            $summary = StockCustodySummary::summarize($itemIds, $evidence, [], (int) $ownStocks->sum('planned_quantity'));
+            $summary['counts']['pending'] = $pending;
+            $stop->delivery = ['custody_status' => $summary['status'], 'counts' => $summary['counts'], 'receipts' => $receipts->all()];
+        }
 
         return ['assignment' => $assignment, 'workers' => $stops, 'company' => self::COMPANY];
     }
 
     public function create(Request $request): string
     {
+        app(BusinessClock::class)->assertWritable();
         $this->requireSupervisor($request);
         $data = RoutePlanInput::validate($request);
 
         return DB::transaction(function () use ($request, $data): string {
             DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $actor = $this->actor($request);
-            $zoneId = $this->workforce->lockCurrentZoneId($actor->getKey(), CarbonImmutable::today(Stock::BUSINESS_TIMEZONE));
+            $zoneId = $this->workforce->lockCurrentZoneId($actor->getKey(), app(BusinessClock::class)->today());
             abort_unless($zoneId !== null && $this->access->currentAssignments($actor)->where('zone_id', $zoneId)->exists(), 403);
             $actor = $this->access->actor($request, lock: true);
             $zone = DB::table('iomdms.zones')->where('zone_id', $zoneId)->firstOrFail();
-            $period = $this->weeks->upcoming((int) $zone->delivery_day);
+            $period = $this->weeks->upcoming((int) $zone->delivery_day, app(BusinessClock::class)->today());
             RoutePlanInput::deliveryDate($data['schedule_date'], $period);
             if (! $this->covered($actor, $zoneId, $period['start'])) {
                 throw ValidationException::withMessages(['schedule_date' => 'Your zone assignment must cover the complete delivery week without conflicts.']);
@@ -155,6 +192,7 @@ class SupervisorRoutePlanning
 
     public function transition(Request $request, string $id, string $action): void
     {
+        app(BusinessClock::class)->assertWritable();
         $this->requireSupervisor($request);
         $data = $request->validate(['reason' => [$action === 'cancel' ? 'required' : 'nullable', 'string', 'max:1000']]);
         $reason = trim($data['reason'] ?? '');
@@ -164,7 +202,7 @@ class SupervisorRoutePlanning
         DB::transaction(function () use ($request, $id, $action, $reason): void {
             DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $actor = $this->actor($request);
-            $zone = $this->workforce->lockCurrentZoneId($actor->getKey(), CarbonImmutable::today(Stock::BUSINESS_TIMEZONE));
+            $zone = $this->workforce->lockCurrentZoneId($actor->getKey(), app(BusinessClock::class)->today());
             abort_unless($zone !== null && $this->access->currentAssignments($actor)->where('zone_id', $zone)->exists(), 403);
             $actor = $this->access->actor($request, lock: true);
             $candidate = $this->assignments($zone)->where('a.assign_id', $id)->first();
@@ -180,7 +218,7 @@ class SupervisorRoutePlanning
                 $this->protectedAssignments()->where('p.route_id', $route->route_id)->exists());
             if ($action === 'approve') {
                 foreach ($assignments->where('status', 'scheduled') as $assignment) {
-                    if ($assignment->schedule_date < CarbonImmutable::today(Stock::BUSINESS_TIMEZONE)->toDateString()
+                    if ($assignment->schedule_date < app(BusinessClock::class)->today()->toDateString()
                         || ! $this->covered($actor, $zone, $assignment->schedule_date)) {
                         throw ValidationException::withMessages(['lifecycle' => 'The delivery date or your zone coverage is no longer eligible.']);
                     }
@@ -237,7 +275,7 @@ class SupervisorRoutePlanning
         $data = $request->validate(['schedule_date' => ['required', 'date_format:Y-m-d']]);
         $zone = $this->zone($actor);
         abort_if($zone === null, 403);
-        $period = $this->weeks->upcoming((int) $zone->delivery_day);
+        $period = $this->weeks->upcoming((int) $zone->delivery_day, app(BusinessClock::class)->today());
         RoutePlanInput::deliveryDate($data['schedule_date'], $period);
 
         return ['route_name' => $this->suggestedName($zone, $period['start']), 'schedule_date' => $period['start']];
@@ -277,13 +315,13 @@ class SupervisorRoutePlanning
         $zone = $this->zone($actor);
         abort_if($zone === null, 403);
         if (isset($data['assignment_id'])) {
-            $saved = $this->show($request, $data['assignment_id']);
+            $saved = $this->show($request, $data['assignment_id'], withHistory: false);
             $workers = $saved['workers']->map(fn (stdClass $worker): array => get_object_vars($worker))->values()->all();
             if (array_column($workers, 'user_id') !== $ids || DB::table('iomdms.outside_workers')->whereIn('user_id', $ids)->where('zone_id', $zone->zone_id)->count() !== count($ids)) {
                 throw ValidationException::withMessages(['worker_ids' => 'Use the saved stop sequence for this zone route.']);
             }
         } else {
-            $workers = $this->workers($actor, $this->weeks->upcoming((int) $zone->delivery_day)['start']);
+            $workers = $this->workers($actor, $this->weeks->upcoming((int) $zone->delivery_day, app(BusinessClock::class)->today())['start']);
         }
         $byId = array_column($workers, null, 'user_id');
         $points = [self::COMPANY];
@@ -313,7 +351,7 @@ class SupervisorRoutePlanning
 
     private function zone(User $actor): ?stdClass
     {
-        $id = $this->workforce->currentZone($actor->getKey(), CarbonImmutable::today(Stock::BUSINESS_TIMEZONE))['zoneId'];
+        $id = $this->workforce->currentZone($actor->getKey(), app(BusinessClock::class)->today())['zoneId'];
 
         return $id !== null && $this->access->currentAssignments($actor)->where('zone_id', $id)->exists()
             ? DB::table('iomdms.zones')->where('zone_id', $id)->first(['zone_id', 'zone_name', 'delivery_day']) : null;
@@ -323,7 +361,7 @@ class SupervisorRoutePlanning
     {
         $week = CarbonImmutable::parse($date, Stock::BUSINESS_TIMEZONE);
 
-        return $this->workforce->coversWeek($actor->getKey(), $zone, CarbonImmutable::today(Stock::BUSINESS_TIMEZONE), $week)
+        return $this->workforce->coversWeek($actor->getKey(), $zone, app(BusinessClock::class)->today(), $week)
             && ! $this->workforce->hasWeekConflict($actor->getKey(), $zone, $week);
     }
 

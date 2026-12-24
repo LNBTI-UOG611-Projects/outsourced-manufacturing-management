@@ -22,6 +22,7 @@ type Props = {
     selected: string[];
     onToggle?: (id: string) => void;
     assignmentId?: string;
+    completed?: boolean;
 };
 
 function fitPointsKey(company: RoutePoint, workers: RouteWorker[]): string {
@@ -60,20 +61,20 @@ const workerPinPath =
 const houseSymbol =
     '<path d="m6.5 10.5 5.5-4.2 5.5 4.2v1.3H16v4.8h-3v-3.4h-2v3.4H8v-4.8H6.5Z" fill="white"/>';
 
-function workerIcon(sequence: number | null) {
+export function workerIcon(sequence: number | null, completed = false) {
     const number =
         sequence === null
             ? ''
             : `<text class="route-stop-number" x="12" y="22" text-anchor="middle" fill="white">${sequence}</text>`;
     return divIcon({
         className: '',
-        html: `<span class="route-worker-pin ${sequence === null ? '' : 'is-selected'}"><svg viewBox="0 0 24 30" aria-hidden="true">${workerPinPath}${houseSymbol}${number}</svg></span>`,
+        html: `<span class="route-worker-pin ${completed ? 'is-completed' : sequence === null ? '' : 'is-selected'}"><svg viewBox="0 0 24 30" aria-hidden="true">${workerPinPath}${houseSymbol}${number}</svg></span>`,
         iconSize: [22, 28],
         iconAnchor: [11, 28],
         popupAnchor: [0, -25],
     });
 }
-const warehouseIcon = divIcon({
+export const warehouseIcon = divIcon({
     className: '',
     html: '<span class="route-warehouse-pin"><span class="route-warehouse-pulse"></span><svg viewBox="0 0 26 32" aria-hidden="true"><path d="M13 31.5S1.5 18.5 1.5 12a11.5 11.5 0 0 1 23 0C24.5 18.5 13 31.5 13 31.5Z" fill="currentColor" stroke="white" stroke-width="1" stroke-linejoin="round"/><path d="m6 11 7-4 7 4v8H6Z" fill="white"/><path d="M10 13h6v6h-6z" fill="currentColor"/><path d="M10 15h6m-6 2h6" stroke="white" stroke-width=".9"/></svg></span>',
     iconSize: [26, 30],
@@ -81,7 +82,7 @@ const warehouseIcon = divIcon({
     popupAnchor: [0, -28],
 });
 
-function WorkerMarkers({ workers, selected, onToggle }: Props) {
+function WorkerMarkers({ workers, selected, onToggle, completed }: Props) {
     return workers.map((worker) => {
         const point = manufacturingPoint(worker.latitude, worker.longitude);
         if (!point) return null;
@@ -91,7 +92,10 @@ function WorkerMarkers({ workers, selected, onToggle }: Props) {
             <Marker
                 key={worker.user_id}
                 position={[point.latitude, point.longitude]}
-                icon={workerIcon(sequence)}
+                icon={workerIcon(
+                    sequence,
+                    completed === true && worker.visit_status === 'completed',
+                )}
                 zIndexOffset={sequence === null ? 0 : 500}
                 title={`${sequence === null ? 'Unselected' : `Stop ${sequence}`}: ${worker.name}`}
                 eventHandlers={
@@ -127,6 +131,7 @@ export default function RouteAssignmentMap({
     selected,
     onToggle,
     assignmentId,
+    completed = false,
 }: Props) {
     const [tileError, setTileError] = useState(false);
     const road = useRoadRoutePreview(selected, assignmentId);
@@ -162,12 +167,13 @@ export default function RouteAssignmentMap({
                     workers={workers}
                     selected={selected}
                     onToggle={onToggle}
+                    completed={completed}
                 />
                 {line.length > 1 && (
                     <Polyline
                         positions={line}
                         pathOptions={{
-                            color: '#102340',
+                            color: completed ? '#15803d' : '#102340',
                             weight: 3,
                         }}
                     />

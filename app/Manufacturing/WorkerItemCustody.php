@@ -2,6 +2,7 @@
 
 namespace App\Manufacturing;
 
+use App\BusinessClock;
 use App\Distribution\PreJourneyDispatch;
 use App\Models\Stock;
 use App\UserRole;
@@ -287,7 +288,9 @@ final class WorkerItemCustody
         if ((! $preJourney && ($event->route_status !== 'approved' || ! in_array($event->assignment_status, ['in_progress', 'completed'], true)
             || $event->started_at === null || $time->lessThan(CarbonImmutable::parse($event->started_at))
             || ($event->finished_at !== null && $time->greaterThan(CarbonImmutable::parse($event->finished_at)))
-            || $time->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() !== $event->schedule_date))
+            || ($time->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() !== $event->schedule_date
+                && ! (app(BusinessClock::class)->state()['enabled'] && ($event->assignment_status === 'completed' || app(BusinessClock::class)->today()->toDateString() === $event->schedule_date)
+                    && app(BusinessClock::class)->startDateMatches($event->route_assignment_id, $event->schedule_date, $event->started_at)))))
             || ($event->status === 'completed' && $event->outcome !== 'transferred')) {
             return false;
         }

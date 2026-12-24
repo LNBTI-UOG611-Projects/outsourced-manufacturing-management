@@ -15,6 +15,10 @@
     color: #102340;
 }
 
+.route-planning-map .route-worker-pin.is-completed {
+    color: #15803d;
+}
+
 .route-planning-map .route-worker-pin svg {
     width: 22px;
     height: 28px;

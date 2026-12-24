@@ -3,10 +3,10 @@
 namespace App\Distribution;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\BusinessClock;
 use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
-use App\Models\Stock;
 use App\Models\User;
 use App\UserRole;
 use Carbon\CarbonImmutable;
@@ -31,7 +31,7 @@ final class SupervisorStockCustody
 
     private function zone(User $actor): ?stdClass
     {
-        $zone = $this->workforce->currentZone($actor->getKey(), CarbonImmutable::today(Stock::BUSINESS_TIMEZONE))['zoneId'];
+        $zone = $this->workforce->currentZone($actor->getKey(), app(BusinessClock::class)->today())['zoneId'];
 
         return $zone !== null && $this->access->currentAssignments($actor)->where('zone_id', $zone)->exists()
             ? DB::table('iomdms.zones')->where('zone_id', $zone)->first(['zone_id', 'zone_name', 'delivery_day']) : null;
@@ -62,7 +62,7 @@ final class SupervisorStockCustody
 
     public function ready(stdClass $assignment): bool
     {
-        return PreJourneyDispatch::canIssue($assignment, CarbonImmutable::today(Stock::BUSINESS_TIMEZONE)->toDateString())
+        return PreJourneyDispatch::canIssue($assignment, app(BusinessClock::class)->today()->toDateString())
             && CarbonImmutable::parse($assignment->schedule_date)->isoWeekday() === (int) $assignment->delivery_day
             && $this->execution->activeStaff($assignment->delivery_staff_id, UserRole::Driver)
             && ! DB::table('iomdms.driver_leave_requests')->where('delivery_staff_id', $assignment->delivery_staff_id)->where('status', 'approved')
@@ -93,10 +93,11 @@ final class SupervisorStockCustody
 
     /** @param Collection<int, stdClass> $items
      * @param  array<string, array<string, mixed>>  $evidence
+     * @param  array<string, bool>  $notReceived
      * @param  array<string, string>  $pendingItems
      * @return array<string, mixed>
      */
-    private function card(stdClass $stock, stdClass $assignment, Collection $items, array $evidence, bool $ready, array $pendingItems): array
+    private function card(stdClass $stock, stdClass $assignment, Collection $items, array $evidence, bool $ready, array $pendingItems, array $notReceived = []): array
     {
         $eligible = [];
         $issued = 0;
@@ -116,17 +117,22 @@ final class SupervisorStockCustody
                 }
             }
             $snapshot = $consistent && $ready ? TransferEligibility::snapshot(TransferOperation::Dispatch, $item, $state, $assignment->assign_id, $assignment->delivery_staff_id, $now) : null;
-            if ($snapshot !== null && $snapshot['classification'] === 'initial_dispatch' && ! in_array($item->item_id, $pendingIds, true)) {
+            if ($snapshot !== null && $snapshot['classification'] === 'initial_dispatch' && ! in_array($item->item_id, $pendingIds, true) && ! isset($notReceived[$item->item_id])) {
                 $eligible[] = $item->item_id;
             }
         }
+
+        $notReceivedNumbers = $items->filter(fn (stdClass $item): bool => isset($notReceived[$item->item_id])
+            && ! isset($pendingItems[$item->item_id]) && in_array($evidence[$item->item_id]['holderKind'], [null, 'company'], true)
+            && $evidence[$item->item_id]['state'] !== 'needs_review')->pluck('unique_net_no')->values()->all();
+        $custodyStatus = $notReceivedNumbers !== [] && $summary['status'] === 'Mixed Custody' ? 'Partial Receipt / Mixed Custody' : $summary['status'];
 
         return ['stock_id' => $stock->stock_id, 'worker_name' => $stock->worker_name, 'employee_code' => $stock->employee_code,
             'type_name' => $stock->type_name, 'quantity' => (int) $stock->planned_quantity, 'sequence' => (int) $stock->stop_sequence,
             'issued' => $issued, 'remaining' => max(0, (int) $stock->planned_quantity - $issued), 'eligible_ids' => $eligible,
             'awaiting_receiver' => count($pendingIds), 'worker_received' => $delivered,
             'delivery_status' => $delivered === (int) $stock->planned_quantity ? 'Delivered' : ($delivered > 0 ? 'Partially Delivered' : 'Not Delivered'),
-            'custody_status' => $summary['status'], 'custody_counts' => $summary['counts']];
+            'custody_status' => $custodyStatus, 'custody_counts' => $summary['counts'], 'not_received_numbers' => $notReceivedNumbers];
     }
 
     /** @return array<string, mixed> */
@@ -168,7 +174,8 @@ final class SupervisorStockCustody
             $evidence = $this->custody->evidence($items);
             $groups = $items->groupBy('stock_id');
             $pendingItems = $this->pendingItems($items);
-            $stocks->through(fn (stdClass $stock): array => $this->card($stock, $selected, $groups->get($stock->stock_id, collect()), $evidence, $ready, $pendingItems));
+            $notReceived = $this->notReceivedItems($items);
+            $stocks->through(fn (stdClass $stock): array => $this->card($stock, $selected, $groups->get($stock->stock_id, collect()), $evidence, $ready, $pendingItems, $notReceived));
         }
 
         return ['zone' => $zone, 'weeks' => $selection['weeks'], 'viewingPeriod' => $selection['viewingPeriod'],
@@ -190,10 +197,22 @@ final class SupervisorStockCustody
         $stock = $this->stocks($assignment)->where('stock.stock_id', $stockId)->first();
         abort_if($stock === null, 404);
         $items = $this->items([$stockId]);
-        $card = $this->card($stock, $assignment, $items, $this->custody->evidence($items), $this->ready($assignment), $this->pendingItems($items));
+        $card = $this->card($stock, $assignment, $items, $this->custody->evidence($items), $this->ready($assignment), $this->pendingItems($items), $this->notReceivedItems($items));
 
-        return ['stock' => $card, 'route' => ['route_name' => $assignment->route_name, 'driver_name' => $assignment->driver_name, 'vehicle_number' => $assignment->vehicle_number],
+        return ['history' => app(StockReceiptHistory::class)->forStocks([$stockId])[$stockId] ?? [], 'stock' => $card, 'route' => ['route_name' => $assignment->route_name, 'driver_name' => $assignment->driver_name, 'vehicle_number' => $assignment->vehicle_number],
             'items' => $items->map(fn (stdClass $item): array => ['item_id' => $item->item_id, 'net_number' => $item->unique_net_no, 'eligible' => in_array($item->item_id, $card['eligible_ids'], true)])->all()];
+    }
+
+    /** @param Collection<int, stdClass> $items
+     * @return array<string, bool>
+     */
+    private function notReceivedItems(Collection $items): array
+    {
+        if ($items->isEmpty()) {
+            return [];
+        }
+
+        return array_fill_keys(CompanyReceiptFinalization::shortages(array_values($items->map(static fn (stdClass $item): string => $item->item_id)->all())), true);
     }
 
     /**

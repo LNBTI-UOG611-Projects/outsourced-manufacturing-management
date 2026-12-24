@@ -1,5 +1,6 @@
 ﻿import { Link } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
+import { receiptConfirmationTime } from '@/lib/driver-handovers';
 import { show } from '@/routes/driver/routes';
 
 export type Journey = {
@@ -83,15 +84,36 @@ export default function DriverJourneyCard({
                 {journey.stop_count}{' '}
                 {journey.stop_count === 1 ? 'stop' : 'stops'}
             </p>
+            {journey.status === 'completed' && (
+                <div className="space-y-1 text-xs text-ash-600">
+                    <p>
+                        Started ?{' '}
+                        {receiptConfirmationTime(journey.started_at ?? null)}
+                    </p>
+                    <p>
+                        Finished ?{' '}
+                        {receiptConfirmationTime(journey.finished_at ?? null)} ?
+                        Asia/Colombo
+                    </p>
+                </div>
+            )}
             <Button
                 className="min-h-11 justify-self-start bg-brand-blue text-white hover:bg-brand-blue-hover"
                 asChild
             >
                 <Link
-                    href={show(journey.assign_id)}
+                    href={
+                        journey.status === 'completed'
+                            ? '/driver/routes/' +
+                              journey.assign_id +
+                              '/map?week=all'
+                            : show(journey.assign_id)
+                    }
                     aria-label={`View route for ${journey.route_name} on ${scheduledDate(journey.schedule_date)}`}
                 >
-                    View route
+                    {journey.status === 'completed'
+                        ? 'View Completed Route'
+                        : 'View route'}
                 </Link>
             </Button>
         </article>

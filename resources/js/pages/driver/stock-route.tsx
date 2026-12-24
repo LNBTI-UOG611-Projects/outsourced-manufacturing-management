@@ -1,35 +1,29 @@
-﻿import { Head, Link, router, useForm } from '@inertiajs/react';
+import { takeWorkerHandover } from '@/lib/worker-handover-intent';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     ArrowRight,
     ArrowLeft,
     ArrowUpFromLine,
     CalendarDays,
     PackageCheck,
-    Search,
-    X,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import PendingStockReceipts, {
     type ReceiptOffer,
 } from '@/components/application/pending-stock-receipts';
-import {
-    Transfer,
-    VisitDialog,
-    type Net,
-} from '@/components/manufacturing/distribution-workspace';
+import type { Net } from '@/components/manufacturing/distribution-workspace';
+import WorkerNetOffer from '@/components/application/worker-net-offer';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogDescription,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import SearchOptions from '@/components/accounts/search-options';
 import { Label } from '@/components/ui/label';
+import { useDriverRouteSelection } from '@/hooks/use-driver-route-selection';
 import { cn } from '@/lib/utils';
-import { deliveryDate, driverHandoverStatus } from '@/lib/driver-handovers';
-import { show as journey } from '@/routes/driver/routes';
+import {
+    deliveryDate,
+    deliveryWeekRange,
+    workerDeliveryProgress,
+    receiptConfirmationTime,
+} from '@/lib/driver-handovers';
 import { index } from '@/routes/driver/stock-route';
 
 type Filters = {
@@ -54,7 +48,19 @@ type Card = {
     withDriver: number;
     delivered: number;
     awaitingWorker: number;
+    companyNotReceived: number;
+    workerNotReceived: number;
+    needsReview: number;
+    stopDeliveryReady: boolean;
     pendingOffers: ReceiptOffer[];
+    receiptHistory: {
+        handover_id: string;
+        status: string;
+        offered: number;
+        confirmed_at: string | null;
+        received: string[];
+        not_received: string[];
+    }[];
     deliveryItems: Net[];
     visit_id: string | null;
     journey_status: string;
@@ -68,10 +74,27 @@ type Card = {
         status: 'pending' | 'arrived' | 'completed' | 'skipped';
     };
 };
+type Period = { start: string; end: string };
+type ApprovedRoute = {
+    assign_id: string;
+    route_name: string;
+    schedule_date: string;
+    vehicle_number: string | null;
+    delivery_day: number;
+};
 type Props = {
     filters: Filters;
-    previousWeeks: { start: string; end: string }[];
+    previousWeeks: Period[];
+    periods: Record<string, { current: Period; upcoming: Period }>;
+    routes: ApprovedRoute[];
     today: string;
+    routeReady: boolean;
+    workerOptions: {
+        value: string;
+        label: string;
+        stock: string;
+        search: string;
+    }[];
     stocks: {
         data: Card[];
         current_page: number;
@@ -84,10 +107,38 @@ type Props = {
 export default function DriverHandovers({
     filters,
     previousWeeks,
+    periods,
+    routes,
     stocks,
     today,
+    workerOptions,
 }: Props) {
+    useDriverRouteSelection(filters);
     const form = useForm(filters);
+    const completion = useForm({ confirmed: true });
+    const completionPending = useRef(false);
+    function completeStop(card: Card) {
+        if (!card.stopDeliveryReady || completionPending.current) return;
+        completionPending.current = true;
+        completion.clearErrors();
+        completion.post(
+            '/driver/routes/' +
+                card.assignment_id +
+                '/stops/' +
+                card.stop.stop_id +
+                '/complete?' +
+                new URLSearchParams({
+                    week: filters.week,
+                    week_start: filters.week_start,
+                }),
+            {
+                preserveScroll: false,
+                onFinish: () => {
+                    completionPending.current = false;
+                },
+            },
+        );
+    }
     const [section, setSection] = useState<'delivery' | 'collection'>(
         'delivery',
     );
@@ -105,22 +156,54 @@ export default function DriverHandovers({
         }
     }, [filters]);
     const [offering, setOffering] = useState<Card | null>(null);
-    const [visit, setVisit] = useState<{
-        card: Card;
-        action: 'arrive' | 'depart';
-    } | null>(null);
+    const driver = usePage<{ auth: { user: { user_id: string } } }>().props.auth
+        .user.user_id;
+    useEffect(() => {
+        let storage: Storage;
+        try {
+            storage = sessionStorage;
+        } catch {
+            return;
+        }
+        const intent = takeWorkerHandover(
+            storage,
+            driver,
+            filters.assignment,
+            filters.stock,
+        );
+        if (!intent) return;
+        const card = stocks.data.find(
+            (candidate) =>
+                candidate.assignment_id === intent.assignment &&
+                candidate.stock_id === intent.stock &&
+                candidate.stop.stop_id === intent.stop &&
+                candidate.stop.status === 'arrived' &&
+                candidate.journey_status === 'in_progress' &&
+                candidate.visit_id !== null &&
+                candidate.deliveryItems.some((item) => item.eligible),
+        );
+        if (card) setOffering(card);
+    }, [driver, filters.assignment, filters.stock, stocks.data]);
     const navigation = {
         week: filters.week,
         week_start: filters.week_start,
         direction: 'receive',
         search: filters.search,
+        stock: filters.stock,
+        assignment: filters.assignment,
         workspace: 'handovers',
     };
     function apply(changes: Partial<Filters> = {}) {
+        setOffering(null);
         router.get(
             index.url(),
             { ...form.data, ...changes, direction: 'receive' },
-            { preserveScroll: true, preserveState: false },
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: (page) =>
+                    form.setData(page.props.filters as Filters),
+            },
         );
     }
     function search(event: FormEvent) {
@@ -128,7 +211,12 @@ export default function DriverHandovers({
         apply();
     }
     return (
-        <div className="space-y-4">
+        <div
+            className={cn(
+                'space-y-4',
+                filters.assignment && section === 'delivery' && 'pb-28',
+            )}
+        >
             <Head title="Handovers" />
             <header className="space-y-1">
                 <h1 className="text-2xl font-semibold tracking-tight text-brand-blue">
@@ -146,30 +234,81 @@ export default function DriverHandovers({
                 onSubmit={search}
                 className="space-y-3 rounded-2xl border border-ash-200 bg-white p-4"
             >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <Label
-                            htmlFor="handover-week"
-                            className="text-sm text-brand-blue"
-                        >
-                            Delivery week
-                        </Label>
-                        <select
-                            id="handover-week"
-                            value={form.data.week}
-                            onChange={(event) =>
-                                apply({
-                                    week: event.target.value,
-                                    week_start: '',
-                                })
-                            }
-                            className="min-h-11 w-full rounded-lg border border-ash-200 bg-white px-3 text-sm text-brand-blue"
-                        >
-                            <option value="current">Current Week</option>
-                            <option value="upcoming">Next Week</option>
-                            <option value="previous">Previous Weeks</option>
-                            <option value="all">All Weeks</option>
-                        </select>
+                <fieldset className="space-y-2">
+                    <legend className="mb-1.5 text-sm font-medium text-brand-blue">
+                        Delivery week
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+                        {(
+                            [
+                                ['previous', 'Previous Weeks'],
+                                ['current', 'Current Week'],
+                                ['upcoming', 'Upcoming Week'],
+                                ['all', 'All Weeks'],
+                            ] as const
+                        ).map(([value, label]) => {
+                            const selectedRoute = routes.find(
+                                (route) =>
+                                    route.assign_id === filters.assignment,
+                            );
+                            const zonePeriods = selectedRoute
+                                ? [periods[String(selectedRoute.delivery_day)]]
+                                : Object.values(periods);
+                            const previous =
+                                previousWeeks.find(
+                                    (week) => week.start === filters.week_start,
+                                ) ?? previousWeeks[0];
+                            const ranges =
+                                value === 'previous'
+                                    ? previous
+                                        ? [deliveryWeekRange(previous)]
+                                        : []
+                                    : value === 'all'
+                                      ? []
+                                      : [
+                                            ...new Set(
+                                                zonePeriods
+                                                    .filter(Boolean)
+                                                    .map((period) =>
+                                                        deliveryWeekRange(
+                                                            period[value],
+                                                        ),
+                                                    ),
+                                            ),
+                                        ];
+                            return (
+                                <Button
+                                    key={value}
+                                    type="button"
+                                    variant="outline"
+                                    aria-pressed={filters.week === value}
+                                    onClick={() =>
+                                        apply({
+                                            week: value,
+                                            week_start: '',
+                                            stock: '',
+                                        })
+                                    }
+                                    className={cn(
+                                        'h-auto min-h-16 min-w-0 flex-col gap-1 px-2 py-3 whitespace-normal',
+                                        filters.week === value
+                                            ? 'border-brand-blue bg-brand-blue text-white hover:bg-brand-blue-hover hover:text-white dark:hover:bg-brand-blue-hover'
+                                            : 'border-ash-200 bg-white text-brand-blue hover:bg-brand-blue-light hover:text-brand-blue',
+                                    )}
+                                >
+                                    <span>{label}</span>
+                                    <span className="text-[11px] font-normal opacity-80">
+                                        {ranges.length
+                                            ? ranges.join(' / ')
+                                            : value === 'all'
+                                              ? 'Every week'
+                                              : value === 'previous'
+                                                ? 'No previous weeks'
+                                                : 'No approved routes'}
+                                    </span>
+                                </Button>
+                            );
+                        })}
                     </div>
                     {filters.week === 'previous' && (
                         <div className="space-y-1.5">
@@ -184,7 +323,10 @@ export default function DriverHandovers({
                                 value={form.data.week_start}
                                 disabled={previousWeeks.length === 0}
                                 onChange={(event) =>
-                                    apply({ week_start: event.target.value })
+                                    apply({
+                                        week_start: event.target.value,
+                                        stock: '',
+                                    })
                                 }
                                 className="min-h-11 w-full rounded-lg border border-ash-200 bg-white px-3 text-sm text-brand-blue"
                             >
@@ -193,11 +335,44 @@ export default function DriverHandovers({
                                 )}
                                 {previousWeeks.map((week) => (
                                     <option key={week.start} value={week.start}>
-                                        Week of {deliveryDate(week.start)}
+                                        {deliveryWeekRange(week)}
                                     </option>
                                 ))}
                             </select>
                         </div>
+                    )}
+                </fieldset>
+                <div className="space-y-1.5">
+                    <Label
+                        htmlFor="handover-route"
+                        className="text-sm text-brand-blue"
+                    >
+                        Approved Route
+                    </Label>
+                    <SearchOptions
+                        key={filters.week + filters.week_start}
+                        id="handover-route"
+                        value={filters.assignment}
+                        floating
+                        placeholder="Select a route"
+                        options={routes.map((route) => ({
+                            value: route.assign_id,
+                            label:
+                                route.route_name +
+                                ' - ' +
+                                deliveryDate(route.schedule_date) +
+                                (route.vehicle_number
+                                    ? ' - ' + route.vehicle_number
+                                    : ''),
+                        }))}
+                        onChange={(assignment) =>
+                            apply({ assignment, stock: '', search: '' })
+                        }
+                    />
+                    {routes.length === 0 && (
+                        <p className="text-xs text-ash-600">
+                            No approved routes for this delivery week.
+                        </p>
                     )}
                 </div>
                 <fieldset>
@@ -243,57 +418,42 @@ export default function DriverHandovers({
                         ))}
                     </div>
                 </fieldset>
-                <div className="space-y-1.5">
-                    <Label
-                        htmlFor="handover-worker-search"
-                        className="text-sm text-brand-blue"
-                    >
-                        Worker or NET search
-                    </Label>
-                    <div className="flex gap-2">
-                        <Input
+                {filters.assignment && (
+                    <div className="space-y-1.5">
+                        <Label
+                            htmlFor="handover-worker-search"
+                            className="text-sm text-brand-blue"
+                        >
+                            Worker / NET
+                        </Label>
+                        <SearchOptions
+                            key={filters.assignment}
                             id="handover-worker-search"
-                            placeholder="Name, employee code or NET number"
-                            value={form.data.search}
-                            onChange={(event) =>
-                                form.setData('search', event.target.value)
+                            floating
+                            placeholder="Select Worker or NET"
+                            value={
+                                workerOptions.find(
+                                    (option) =>
+                                        option.stock === filters.stock &&
+                                        option.search === filters.search,
+                                )?.value ?? ''
                             }
-                            maxLength={180}
-                            className="min-h-11 min-w-0 border-ash-200 bg-white"
+                            options={[
+                                { value: '', label: 'All Workers / NETs' },
+                                ...workerOptions,
+                            ]}
+                            onChange={(value) => {
+                                const option = workerOptions.find(
+                                    (option) => option.value === value,
+                                );
+                                apply({
+                                    stock: option?.stock ?? '',
+                                    search: option?.search ?? '',
+                                });
+                            }}
                         />
-                        <Button
-                            type="submit"
-                            aria-label="Apply Worker or NET search"
-                            className="min-h-11 shrink-0"
-                        >
-                            <Search className="size-4" aria-hidden="true" />
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            aria-label="Clear all handover filters"
-                            onClick={() =>
-                                router.get(
-                                    index.url(),
-                                    {},
-                                    { preserveState: false },
-                                )
-                            }
-                            className="min-h-11 shrink-0 border-ash-200 text-brand-blue"
-                        >
-                            <X className="size-4" aria-hidden="true" />
-                        </Button>
                     </div>
-                    {Object.values(form.errors).map((error) => (
-                        <p
-                            key={error}
-                            role="alert"
-                            className="text-sm text-brand-red"
-                        >
-                            {error}
-                        </p>
-                    ))}
-                </div>
+                )}
             </form>
             {section === 'collection' ? (
                 <section
@@ -311,12 +471,25 @@ export default function DriverHandovers({
                         returning them to Company will be available later.
                     </p>
                 </section>
+            ) : !filters.assignment ? (
+                <div className="rounded-2xl border border-ash-200 bg-white p-6 text-center text-sm text-ash-600">
+                    Select an approved route to view its stocks and receipts.
+                </div>
             ) : (
                 <section
                     id="stock-batches"
                     aria-label="Filtered Worker stocks"
                     className="space-y-3"
                 >
+                    {Object.entries(completion.errors).map(([key, error]) => (
+                        <p
+                            role="alert"
+                            key={key}
+                            className="rounded-lg border border-brand-red/30 bg-brand-red/5 p-3 text-sm text-brand-red"
+                        >
+                            {error}
+                        </p>
+                    ))}
                     {stocks.data.length === 0 && (
                         <div className="rounded-2xl border border-ash-200 bg-white p-6 text-center">
                             <PackageCheck
@@ -334,10 +507,7 @@ export default function DriverHandovers({
                         </div>
                     )}
                     {stocks.data.map((card) => {
-                        const status = driverHandoverStatus(
-                            card,
-                            card.awaitingWorker > 0 ? 'deliver' : 'receive',
-                        );
+                        const progress = workerDeliveryProgress(card);
                         return (
                             <article
                                 key={`${card.assignment_id}-${card.stock_id}`}
@@ -352,19 +522,34 @@ export default function DriverHandovers({
                                             {card.employee_code}
                                         </p>
                                     </div>
-                                    <span
-                                        className={cn(
-                                            'max-w-full rounded-full px-2.5 py-1 text-xs font-medium',
-                                            status === 'Received' ||
-                                                status === 'Delivered'
-                                                ? 'bg-green-50 text-green-700'
-                                                : status === 'Not Received'
-                                                  ? 'bg-brand-red-light text-brand-red'
-                                                  : 'bg-brand-blue-light text-brand-blue',
-                                        )}
-                                    >
-                                        {status}
-                                    </span>
+                                    <div className="flex max-w-full flex-wrap gap-2 sm:max-w-[55%] sm:justify-end">
+                                        <span
+                                            className={cn(
+                                                'rounded-xl px-2.5 py-1.5 text-xs',
+                                                progress.tone === 'complete'
+                                                    ? 'bg-green-50 text-green-700'
+                                                    : progress.tone ===
+                                                        'warning'
+                                                      ? 'bg-brand-red-light text-brand-red'
+                                                      : 'bg-brand-blue-light text-brand-blue',
+                                            )}
+                                        >
+                                            <span className="block text-[10px] font-medium opacity-75">
+                                                Current State
+                                            </span>
+                                            <span className="font-semibold">
+                                                {progress.current}
+                                            </span>
+                                        </span>
+                                        <span className="rounded-xl border border-ash-200 bg-ash-50 px-2.5 py-1.5 text-xs text-brand-blue">
+                                            <span className="block text-[10px] font-medium text-ash-600">
+                                                Next Step
+                                            </span>
+                                            <span className="font-semibold">
+                                                {progress.next}
+                                            </span>
+                                        </span>
+                                    </div>
                                 </header>
                                 <div className="space-y-1 text-sm">
                                     <p className="break-words text-ash-600">
@@ -381,50 +566,134 @@ export default function DriverHandovers({
                                         {card.type_name || 'NET stock'}
                                     </p>
                                 </div>
-                                <dl className="grid grid-cols-3 gap-2 rounded-xl bg-ash-50 p-3 text-center">
-                                    {[
-                                        ['Total NETs', card.total],
-                                        ['Verified received', card.received],
-                                        ['Missing / pending', card.missing],
-                                    ].map(([label, count]) => (
-                                        <div key={label}>
-                                            <dt className="text-[11px] leading-snug text-ash-600">
-                                                {label}
-                                            </dt>
-                                            <dd className="mt-1 text-lg font-semibold text-brand-blue">
-                                                {count}
-                                            </dd>
-                                        </div>
-                                    ))}
-                                </dl>
-                                <>
-                                    {card.pendingOffers.length > 0 ? (
-                                        <PendingStockReceipts
-                                            providedOffers={card.pendingOffers}
-                                            compact
-                                        />
-                                    ) : (
-                                        <p className="text-xs text-ash-600">
-                                            {card.missing > 0
-                                                ? 'Missing or unoffered NETs remain with Company. A new offer is needed to verify another receipt.'
-                                                : 'Company receipt verified. Only verified NETs can be offered to the Worker.'}
+                                <section
+                                    aria-label="Worker Delivery"
+                                    className="space-y-2"
+                                >
+                                    <h3 className="text-sm font-semibold text-brand-blue">
+                                        Worker Delivery
+                                    </h3>
+                                    <dl className="grid grid-cols-2 gap-3 rounded-xl bg-ash-50 p-3 text-center sm:grid-cols-4">
+                                        {[
+                                            ['With Driver', card.withDriver],
+                                            [
+                                                'Awaiting Worker',
+                                                card.awaitingWorker,
+                                            ],
+                                            [
+                                                'Worker Confirmed',
+                                                card.delivered,
+                                            ],
+                                            [
+                                                'Not Received by Worker',
+                                                card.workerNotReceived,
+                                            ],
+                                        ].map(([label, count]) => (
+                                            <div key={label}>
+                                                <dt className="text-[11px] leading-snug text-ash-600">
+                                                    {label}
+                                                </dt>
+                                                <dd className="mt-1 text-lg font-semibold text-brand-blue">
+                                                    {count}
+                                                </dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                </section>
+                                <PendingStockReceipts
+                                    providedOffers={card.pendingOffers}
+                                    compact
+                                />
+                                <details className="rounded-lg border border-ash-200 p-3 text-sm">
+                                    <summary className="cursor-pointer font-medium text-brand-blue">
+                                        Company &rarr; Driver &middot; Receipt
+                                        History
+                                    </summary>
+                                    <p className="mt-2 text-xs text-ash-600">
+                                        Historical Company receipts, separate
+                                        from Worker delivery.
+                                    </p>
+                                    {card.receiptHistory.length === 0 && (
+                                        <p className="mt-2 text-ash-600">
+                                            No finalized Company receipt yet.
                                         </p>
                                     )}
-                                </>
+                                    {card.receiptHistory.map((receipt) => (
+                                        <div
+                                            key={receipt.handover_id}
+                                            className="mt-3 space-y-2 border-t border-ash-100 pt-3"
+                                        >
+                                            <p className="font-medium">
+                                                {receipt.status === 'completed'
+                                                    ? 'Full Receipt'
+                                                    : receipt.status ===
+                                                        'partial'
+                                                      ? 'Partial Receipt'
+                                                      : 'No NETs Received'}{' '}
+                                                &mdash;{' '}
+                                                {receipt.received.length}{' '}
+                                                received,{' '}
+                                                {receipt.not_received.length}{' '}
+                                                not received
+                                            </p>
+                                            <p className="text-xs text-ash-600">
+                                                Offered: {receipt.offered}{' '}
+                                                &middot; Verified received:{' '}
+                                                {receipt.received.length}{' '}
+                                                &middot; Explicitly not
+                                                received:{' '}
+                                                {receipt.not_received.length}
+                                            </p>
+                                            <p className="text-xs text-ash-600">
+                                                Verified by Driver &middot;{' '}
+                                                {receiptConfirmationTime(
+                                                    receipt.confirmed_at,
+                                                )}
+                                            </p>
+                                            <details>
+                                                <summary className="cursor-pointer text-xs font-medium text-brand-blue">
+                                                    View NET numbers
+                                                </summary>
+                                                <p className="mt-2 break-words">
+                                                    Received:{' '}
+                                                    <span className="font-mono">
+                                                        {receipt.received.join(
+                                                            ', ',
+                                                        ) || 'None'}
+                                                    </span>
+                                                </p>
+                                                <p className="mt-2 break-words">
+                                                    Not received:{' '}
+                                                    <span className="font-mono">
+                                                        {receipt.not_received.join(
+                                                            ', ',
+                                                        ) || 'None'}
+                                                    </span>
+                                                </p>
+                                            </details>
+                                        </div>
+                                    ))}
+                                </details>
                                 <div className="space-y-2 border-t border-ash-100 pt-3">
-                                    <p className="text-xs text-ash-600">
-                                        With you: {card.withDriver} ·
-                                        Worker-confirmed: {card.delivered}
-                                        {card.awaitingWorker > 0
-                                            ? ` · Awaiting Worker verification: ${card.awaitingWorker}`
-                                            : ''}
-                                    </p>
                                     {card.awaitingWorker > 0 && (
-                                        <p className="text-xs font-medium text-brand-blue">
-                                            Offered NETs stay in your custody
-                                            until the Worker independently
-                                            verifies receipt.
+                                        <p
+                                            role="status"
+                                            className="text-sm font-medium text-brand-blue"
+                                        >
+                                            Awaiting Worker Verification
                                         </p>
+                                    )}
+                                    {card.stopDeliveryReady && (
+                                        <Button
+                                            type="button"
+                                            disabled={completion.processing}
+                                            onClick={() => completeStop(card)}
+                                            className="w-full bg-brand-blue text-white hover:bg-brand-blue-hover dark:hover:bg-brand-blue-hover"
+                                        >
+                                            {completion.processing
+                                                ? 'Completing Stop...'
+                                                : 'Complete Stop'}
+                                        </Button>
                                     )}
                                     {card.deliveryItems.length > 0 && (
                                         <Button
@@ -438,132 +707,85 @@ export default function DriverHandovers({
                                             Offer NETs to Worker
                                         </Button>
                                     )}
-                                    {card.canArrive && (
-                                        <Button
-                                            variant="outline"
-                                            className="w-full border-ash-200 text-brand-blue"
-                                            onClick={() =>
-                                                setVisit({
-                                                    card,
-                                                    action: 'arrive',
-                                                })
-                                            }
-                                        >
-                                            Record arrival
-                                        </Button>
-                                    )}
-                                    {card.canDepart && (
-                                        <Button
-                                            variant="outline"
-                                            className="w-full border-ash-200 text-brand-blue"
-                                            onClick={() =>
-                                                setVisit({
-                                                    card,
-                                                    action: 'depart',
-                                                })
-                                            }
-                                        >
-                                            Complete visit
-                                        </Button>
-                                    )}
-                                    {!card.canArrive &&
-                                        !card.canDepart &&
-                                        card.deliveryItems.length === 0 &&
-                                        card.awaitingWorker === 0 && (
-                                            <p className="text-xs text-ash-600">
-                                                Offering requires today’s
-                                                started journey and recorded
-                                                arrival at the correct stop.
-                                                Existing custody protections
-                                                still apply.
-                                            </p>
-                                        )}
-                                    <Link
-                                        href={journey.url(card.assignment_id)}
-                                        className="inline-flex min-h-11 items-center text-sm font-medium text-brand-blue underline underline-offset-4"
-                                    >
-                                        Journey details
-                                    </Link>
                                 </div>
                             </article>
                         );
                     })}
                 </section>
             )}
-            {section === 'delivery' && stocks.last_page > 1 && (
-                <nav
-                    aria-label="Handover stock pages"
-                    className="flex items-center justify-between gap-2"
-                >
-                    {stocks.prev_page_url ? (
-                        <Button asChild variant="outline">
-                            <Link preserveScroll href={stocks.prev_page_url}>
+            {section === 'delivery' &&
+                filters.assignment &&
+                stocks.last_page > 1 && (
+                    <nav
+                        aria-label="Handover stock pages"
+                        className="flex items-center justify-between gap-2"
+                    >
+                        {stocks.prev_page_url ? (
+                            <Button asChild variant="outline">
+                                <Link
+                                    preserveScroll
+                                    href={stocks.prev_page_url}
+                                >
+                                    Previous
+                                </Link>
+                            </Button>
+                        ) : (
+                            <Button variant="outline" disabled>
                                 Previous
-                            </Link>
-                        </Button>
-                    ) : (
-                        <Button variant="outline" disabled>
-                            Previous
-                        </Button>
-                    )}
-                    <span className="text-xs text-ash-600">
-                        Page {stocks.current_page} of {stocks.last_page}
-                    </span>
-                    {stocks.next_page_url ? (
-                        <Button asChild variant="outline">
-                            <Link preserveScroll href={stocks.next_page_url}>
+                            </Button>
+                        )}
+                        <span className="text-xs text-ash-600">
+                            Page {stocks.current_page} of {stocks.last_page}
+                        </span>
+                        {stocks.next_page_url ? (
+                            <Button asChild variant="outline">
+                                <Link
+                                    preserveScroll
+                                    href={stocks.next_page_url}
+                                >
+                                    Next
+                                </Link>
+                            </Button>
+                        ) : (
+                            <Button variant="outline" disabled>
                                 Next
+                            </Button>
+                        )}
+                    </nav>
+                )}
+            {section === 'delivery' && filters.assignment && (
+                <div className="fixed inset-x-0 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] z-20 border-t border-ash-200 bg-white/95 px-4 py-3 backdrop-blur-sm">
+                    <div className="mx-auto max-w-3xl">
+                        <Button
+                            asChild
+                            className="h-12 w-full bg-brand-blue text-white hover:bg-brand-blue-hover dark:hover:bg-brand-blue-hover"
+                        >
+                            <Link
+                                href={
+                                    '/driver/routes?' +
+                                    new URLSearchParams({
+                                        week: filters.week,
+                                        week_start: filters.week_start,
+                                        assignment: filters.assignment,
+                                    })
+                                }
+                            >
+                                Open Routes
                             </Link>
                         </Button>
-                    ) : (
-                        <Button variant="outline" disabled>
-                            Next
-                        </Button>
-                    )}
-                </nav>
+                    </div>
+                </div>
             )}
-            <Dialog
-                open={offering !== null}
-                onOpenChange={(open) => {
-                    if (!open) setOffering(null);
-                }}
-            >
-                <DialogContent
-                    className="application-shell max-h-[90dvh] overflow-y-auto rounded-2xl border-ash-200 bg-white text-soft-black sm:max-w-2xl"
-                    overlayClassName="bg-brand-blue/45 backdrop-blur-sm"
-                >
-                    <DialogHeader>
-                        <DialogTitle className="text-brand-blue">
-                            Offer NETs to Worker
-                        </DialogTitle>
-                        <DialogDescription>
-                            Select only the verified NETs you are offering.
-                            Custody stays with you until the Worker confirms
-                            receipt.
-                        </DialogDescription>
-                    </DialogHeader>
-                    {offering && (
-                        <Transfer
-                            key={`${offering.assignment_id}-${offering.stock_id}`}
-                            kind="delivery"
-                            assignment={offering.assignment_id}
-                            stock={offering.stock_id}
-                            items={offering.deliveryItems}
-                            visitId={offering.visit_id}
-                            navigation={navigation}
-                            onSuccess={() => setOffering(null)}
-                        />
-                    )}
-                </DialogContent>
-            </Dialog>
-            {visit && (
-                <VisitDialog
-                    assignment={visit.card.assignment_id}
-                    stock={visit.card.stock_id}
-                    stop={visit.card.stop}
-                    action={visit.action}
+            {offering && (
+                <WorkerNetOffer
+                    key={`${offering.assignment_id}-${offering.stock_id}`}
+                    assignment={offering.assignment_id}
+                    stock={offering.stock_id}
+                    worker={offering.worker_name}
+                    items={offering.deliveryItems}
+                    visitId={offering.visit_id}
                     navigation={navigation}
-                    onClose={() => setVisit(null)}
+                    onClose={() => setOffering(null)}
                 />
             )}
         </div>

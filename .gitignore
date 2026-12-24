@@ -44,3 +44,7 @@ yarn-error.log
 /boost.json
 /opencode.json
 /opencode.jsonc
+
+/.env.business-clock.local
+
+/.env.journey-demo.local

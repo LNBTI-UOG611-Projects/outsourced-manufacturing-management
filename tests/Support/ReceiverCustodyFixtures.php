@@ -31,7 +31,7 @@ function confirmCustodyOffer(TestCase $test, string $id, User $receiver, array $
 {
     CarbonImmutable::setTestNow(CarbonImmutable::now()->addMicrosecond());
     $test->actingAs($receiver)->post(route('stock-receipts.confirm', $id), [
-        'confirmed' => true, 'received_ids' => $received,
+        'confirmed' => true, 'received_ids' => $received, 'not_received_confirmed' => true,
     ])->assertRedirect()->assertSessionHasNoErrors();
 }
 
@@ -55,7 +55,7 @@ function receiverVerifiedTransfer(string $actor, string $assignment, ?string $vi
     if ($header->status === 'pending') {
         CarbonImmutable::setTestNow(CarbonImmutable::now()->addMicrosecond());
         $request = custodySessionRequest($header->to_user_id);
-        $request->merge(['confirmed' => true, 'received_ids' => array_keys($outcomes, 'transferred', true)]);
+        $request->merge(['confirmed' => true, 'not_received_confirmed' => true, 'received_ids' => array_keys($outcomes, 'transferred', true)]);
         $receipt = app(ReceiverVerification::class)->confirm($request, $offer['id']);
         $offer['status'] = $receipt['status'];
     } else {

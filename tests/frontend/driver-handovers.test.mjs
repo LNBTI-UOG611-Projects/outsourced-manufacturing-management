@@ -9,7 +9,13 @@ const source = await readFile(
 const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext },
 }).outputText;
-const { driverHandoverStatus, deliveryDate } = await import(
+const {
+    driverHandoverStatus,
+    deliveryDate,
+    deliveryWeekRange,
+    workerDeliveryProgress,
+    receiptConfirmationTime,
+} = await import(
     `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`
 );
 const base = {
@@ -55,3 +61,131 @@ test('failed receipt is not falsely shown as pending verification', () =>
     assert.equal(driverHandoverStatus(base, 'receive'), 'Not Received'));
 test('delivery dates are stable in Sri Lankan business time', () =>
     assert.equal(deliveryDate('2026-12-23'), '23 Dec 2026'));
+
+test('delivery week labels show inclusive dates across year boundaries', () => {
+    assert.equal(
+        deliveryWeekRange({ start: '2026-12-28', end: '2027-01-04' }),
+        '28 Dec 2026 - 3 Jan 2027',
+    );
+    assert.equal(
+        deliveryWeekRange({ start: '2026-12-21', end: '2026-12-28' }),
+        '21 Dec 2026 - 27 Dec 2026',
+    );
+});
+
+const delivery = {
+    ...base,
+    total: 25,
+    received: 25,
+    missing: 0,
+    withDriver: 25,
+    awaitingWorker: 0,
+    delivered: 0,
+    companyNotReceived: 0,
+    workerNotReceived: 0,
+    needsReview: 0,
+    stopDeliveryReady: false,
+};
+test('Company verified never means delivered to Worker', () => {
+    const result = workerDeliveryProgress(delivery);
+    assert.equal(result.current, 'With Driver');
+    assert.equal(result.next, 'Deliver to Worker');
+    assert.equal(result.complete, false);
+});
+test('Company offer and Worker offer have distinct pending stages and no custody transfer', () => {
+    assert.equal(
+        workerDeliveryProgress({
+            ...delivery,
+            pendingOffers: [{}],
+            received: 0,
+            withDriver: 0,
+        }).current,
+        'Awaiting Company Receipt',
+    );
+    assert.equal(
+        workerDeliveryProgress({ ...delivery, awaitingWorker: 25 }).current,
+        'Pending Worker Verification',
+    );
+    assert.equal(
+        workerDeliveryProgress({ ...delivery, awaitingWorker: 25 }).next,
+        'Await Worker Verification',
+    );
+});
+test('24 deliverable NETs accepted completes responsibility despite one Company shortage', () => {
+    const result = workerDeliveryProgress({
+        ...delivery,
+        received: 24,
+        companyNotReceived: 1,
+        delivered: 24,
+        withDriver: 0,
+        stopDeliveryReady: true,
+    });
+    assert.equal(result.current, 'Delivered to Worker');
+    assert.equal(result.next, 'Complete Stop');
+    assert.equal(result.complete, true);
+});
+test('partial Worker confirmation leaves responsibility with Driver', () => {
+    const result = workerDeliveryProgress({
+        ...delivery,
+        delivered: 24,
+        withDriver: 1,
+        workerNotReceived: 1,
+    });
+    assert.equal(result.current, 'Partial Worker Receipt');
+    assert.equal(result.next, 'Resolve Remaining NETs');
+    assert.equal(result.complete, false);
+});
+test('a full receipt of only some offered stock still leaves more to deliver', () => {
+    const result = workerDeliveryProgress({
+        ...delivery,
+        delivered: 5,
+        withDriver: 20,
+    });
+    assert.equal(result.current, 'With Driver');
+    assert.equal(result.next, 'Deliver to Worker');
+});
+test('unaccounted NETs and reviewed custody cannot falsely indicate completion', () => {
+    assert.equal(
+        workerDeliveryProgress({
+            ...delivery,
+            received: 24,
+            delivered: 24,
+            withDriver: 0,
+        }).complete,
+        false,
+    );
+    assert.equal(
+        workerDeliveryProgress({
+            ...delivery,
+            delivered: 25,
+            withDriver: 0,
+            needsReview: 1,
+        }).complete,
+        false,
+    );
+    assert.equal(
+        workerDeliveryProgress({
+            ...delivery,
+            delivered: 25,
+            withDriver: 0,
+            stopDeliveryReady: false,
+        }).next,
+        'Complete Delivery',
+    );
+});
+test('no NETs received from Company creates no Worker responsibility', () => {
+    const result = workerDeliveryProgress({
+        ...delivery,
+        received: 0,
+        withDriver: 0,
+        companyNotReceived: 25,
+    });
+    assert.equal(result.current, 'No NETs to Deliver');
+    assert.equal(result.complete, true);
+});
+test('Company receipt time uses its actual confirmation instant in Sri Lanka', () => {
+    assert.match(
+        receiptConfirmationTime('2026-12-23T17:14:28Z'),
+        /23 Dec 2026.*22:44:28.*Asia\/Colombo/,
+    );
+});
