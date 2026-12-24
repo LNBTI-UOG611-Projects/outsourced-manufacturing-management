@@ -3,6 +3,7 @@
 namespace App\Distribution;
 
 use App\Actions\StaffOnboarding;
+use App\BusinessClock;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Manufacturing\HandoverManufacturing;
 use App\Manufacturing\WeeklyStockWorkforce;
@@ -76,10 +77,12 @@ final class ReceiverVerification
             ->join('iomdms.route_assignments as a', 'a.assign_id', '=', 'h.route_assignment_id')
             ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
             ->join('iomdms.net_types as net', 'net.net_type_id', '=', 's.net_type_id')
-            ->where('h.to_user_id', $actor->getKey())->where('h.protocol_version', 1)->where('h.status', 'pending')
-            ->whereIn('h.type', ['company_to_driver', 'driver_to_worker'])->orderBy('h.offered_at')->orderBy('h.handover_id')
-            ->get(['h.handover_id', 'h.offered_at', 'h.type', 'worker.name as worker_name', 'sender.name as sender_name',
-                'r.route_name', 'a.schedule_date', 'net.type_name'])
+            ->where('h.to_user_id', $actor->getKey())->where('h.protocol_version', 1)->where('h.status', 'pending')->whereNull('h.receiver_confirmed_at')
+            ->when($actor->supportedRole() === UserRole::Worker, fn ($q) => $q->where('s.outside_worker_id', $actor->getKey()))
+            ->where('h.type', $actor->supportedRole() === UserRole::Driver ? 'company_to_driver' : 'driver_to_worker')->orderBy('h.offered_at')->orderBy('h.handover_id')
+            ->selectSub(DB::table('iomdms.stock_handover_items as offered_line')->selectRaw('count(*)')->whereColumn('offered_line.handover_id', 'h.handover_id'), 'offered_count')
+            ->addSelect(['h.handover_id', 'h.stock_id', 'h.offered_at', 'h.type', 'worker.name as worker_name', 'sender.name as sender_name',
+                'r.route_name', 'a.schedule_date', 'net.type_name'])->get()
             ->map(fn ($row): array => (array) $row)->all());
     }
 
@@ -99,8 +102,9 @@ final class ReceiverVerification
     /** @return array{id: string, status: string, saved: bool} */
     public function confirm(Request $request, string $id): array
     {
+        app(BusinessClock::class)->assertWritable();
         $data = $request->validate(['confirmed' => ['required', 'accepted'], 'received_ids' => ['present', 'array', 'list', 'max:'.Stock::MAX_PLANNED_QUANTITY],
-            'received_ids.*' => ['required', 'uuid', 'distinct:ignore_case']]);
+            'not_received_confirmed' => ['sometimes', 'boolean'], 'received_ids.*' => ['required', 'uuid', 'distinct:ignore_case']]);
         $received = array_map(strtolower(...), $data['received_ids']);
         sort($received, SORT_STRING);
 
@@ -121,6 +125,9 @@ final class ReceiverVerification
                 abort_unless($header->receiver_confirmed_by === $actor->getKey() && $received === $prior, 409, 'This receipt was already confirmed with different results.');
 
                 return ['id' => $id, 'status' => $header->status, 'saved' => false];
+            }
+            if (count($received) < count($offered) && ! $request->boolean('not_received_confirmed')) {
+                throw ValidationException::withMessages(['not_received_confirmed' => 'Confirm that the unchecked NETs were not physically received.']);
             }
             $offer = DB::table('iomdms.audit_logs')->where('entity_type', 'stock_handover')->where('entity_id', $id)->where('action', 'stock_handover.offered')->sole();
             abort_unless($offer->actor_user_id === $header->from_user_id, 409);
@@ -185,7 +192,10 @@ final class ReceiverVerification
                 'action' => 'stock_'.$header->type, 'timestamp' => $at, 'old_values' => json_encode(['status' => 'pending'], JSON_THROW_ON_ERROR),
                 'new_values' => json_encode(array_replace($facts, ['status' => $status, 'outcomes' => $outcomes, 'snapshots' => $snapshots,
                     'receiver_verified' => true, 'offered_at' => $header->offered_at,
-                    'reason' => $status === 'completed' ? null : 'Receiver marked the unselected NETs as missing.']), JSON_THROW_ON_ERROR)]);
+                    'received_net_numbers' => $items->whereIn('item_id', $received)->pluck('unique_net_no')->values()->all(),
+                    'not_received_net_numbers' => $items->whereNotIn('item_id', $received)->pluck('unique_net_no')->values()->all(),
+                    'not_received_acknowledged' => $request->boolean('not_received_confirmed'),
+                    'reason' => $status === 'completed' ? null : 'Receiver confirmed the unselected NETs were not physically received; custody remains with the sender.']), JSON_THROW_ON_ERROR)]);
 
             return ['id' => $id, 'status' => $status, 'saved' => true];
         }, 3);

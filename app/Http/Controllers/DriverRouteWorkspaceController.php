@@ -3,36 +3,66 @@
 namespace App\Http\Controllers;
 
 use App\Actions\StaffOnboarding;
+use App\BusinessClock;
+use App\Distribution\DriverJourneys;
+use App\Distribution\DriverStopArrival;
+use App\Distribution\OpenRouteServiceDirections;
 use App\Distribution\ReceiverVerification;
+use App\Distribution\RoadPreviewUnavailable;
 use App\Distribution\RouteExecution;
+use App\Distribution\StockHandover;
 use App\UserRole;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use stdClass;
 
 class DriverRouteWorkspaceController extends Controller
 {
-    private const STATUSES = ['scheduled', 'in_progress', 'completed', 'cancelled'];
-
     public function start(Request $request, string $assignment): RedirectResponse
     {
         $request->validate(['confirmed' => ['required', 'accepted']]);
         app(RouteExecution::class)->start($request, $assignment);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Route started. Record arrival before offering NETs to a Worker.']);
 
-        return to_route('driver.stock-route.index', ['assignment' => $assignment]);
+        return to_route('driver.routes.map', array_filter(['assignment' => $assignment, 'week' => $request->query('week'), 'week_start' => $request->query('week_start')]));
+    }
+
+    public function finish(Request $request, string $assignment): RedirectResponse
+    {
+        $request->validate(['confirmed' => ['required', 'accepted']]);
+        app(RouteExecution::class)->finish($request, $assignment);
+
+        return to_route('driver.routes.map', array_filter(['assignment' => $assignment, 'week' => $request->query('week', 'all'), 'week_start' => $request->query('week_start')]));
+    }
+
+    public function completeStop(Request $request, string $assignment, string $stop): RedirectResponse
+    {
+        $request->validate(['confirmed' => ['required', 'accepted']]);
+        app(BusinessClock::class)->assertWritable();
+        DB::transaction(function () use ($request, $assignment, $stop): void {
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
+            $actor = app(ReceiverVerification::class)->actor($request, true);
+            abort_unless($actor->supportedRole() === UserRole::Driver, 403);
+            DB::table('iomdms.route_assignments')->where('assign_id', $assignment)->where('delivery_staff_id', $actor->getKey())->firstOrFail();
+            if (! DB::table('iomdms.stock_handovers')->where('route_assignment_id', $assignment)->where('to_user_id', $actor->getKey())->where('type', 'company_to_driver')->where('protocol_version', 1)->exists()) {
+                app(RouteExecution::class)->invalid('This journey has no independently verified Company delivery context.');
+            }
+            app(StockHandover::class)->visit($actor->getKey(), $assignment, $stop, 'depart', null, strictDelivery: true);
+        }, 3);
+
+        return to_route('driver.routes.map', array_filter(['assignment' => $assignment, 'week' => $request->query('week', 'all'), 'week_start' => $request->query('week_start')]));
     }
 
     public function dashboard(Request $request): Response
     {
         $scope = $this->journeys($request);
-        $today = now()->toDateString();
+        $today = app(BusinessClock::class)->today()->toDateString();
         $counts = (clone $scope)->selectRaw(
             "count(*) filter (where a.schedule_date = ? and a.status <> 'cancelled') as today, count(*) filter (where a.status = 'scheduled' and a.schedule_date > ?) as upcoming, count(*) filter (where a.status = 'in_progress') as active",
             [$today, $today],
@@ -56,15 +86,46 @@ class DriverRouteWorkspaceController extends Controller
 
     public function index(Request $request): Response
     {
-        $scope = $this->journeys($request);
-        $data = $request->validate(['date' => ['nullable', 'date_format:Y-m-d'], 'status' => ['nullable', Rule::in(self::STATUSES)]]);
-        $filters = ['date' => $data['date'] ?? '', 'status' => $data['status'] ?? ''];
-        $journeys = $this->summary($scope)
-            ->when($filters['date'] !== '', fn (Builder $q) => $q->where('a.schedule_date', $filters['date']))
-            ->when($filters['status'] !== '', fn (Builder $q) => $q->where('a.status', $filters['status']))
-            ->orderByDesc('a.schedule_date')->orderBy('a.assign_id')->paginate(12)->appends(array_filter($filters));
+        return Inertia::render('driver/routes', app(DriverJourneys::class)->index($request));
+    }
 
-        return Inertia::render('driver/routes', ['journeys' => $journeys, 'filters' => $filters, 'today' => now()->toDateString()]);
+    public function map(Request $request, string $assignment): Response
+    {
+        $request->merge(['assignment' => $assignment, 'week' => $request->query('week', 'all')]);
+        $data = app(DriverJourneys::class)->index($request, completedMap: true);
+        abort_unless($data['selectedRoute'] !== null && in_array($data['selectedRoute']['status'], ['scheduled', 'in_progress', 'completed'], true), 404);
+
+        return Inertia::render('driver/journey-map', $data);
+    }
+
+    public function directions(Request $request, string $assignment): JsonResponse
+    {
+        $points = app(DriverJourneys::class)->directionPoints($request, $assignment);
+        if ($points === []) {
+            return response()->json(['complete' => true, 'geometry' => null])->header('Cache-Control', 'private, no-store');
+        }
+        try {
+            return response()->json(app(OpenRouteServiceDirections::class)->preview($points))->header('Cache-Control', 'private, no-store');
+        } catch (RoadPreviewUnavailable $e) {
+            return response()->json(['message' => $e->getMessage()], $e->status)->header('Cache-Control', 'private, no-store');
+        }
+    }
+
+    public function arrival(Request $request, string $assignment, string $stop): RedirectResponse
+    {
+        return $this->arrive($request, $assignment, $stop, false);
+    }
+
+    public function simulateArrival(Request $request, string $assignment, string $stop): RedirectResponse
+    {
+        return $this->arrive($request, $assignment, $stop, true);
+    }
+
+    private function arrive(Request $request, string $assignment, string $stop, bool $simulate): RedirectResponse
+    {
+        $result = app(DriverStopArrival::class)->confirm($request, $assignment, $stop, $simulate);
+
+        return to_route('driver.stock-route.index', array_filter(['assignment' => $assignment, 'week' => $request->query('week', 'all'), 'week_start' => $request->query('week_start'), 'stock' => $result['stock']]));
     }
 
     public function show(Request $request, string $assignment): Response
@@ -114,7 +175,7 @@ class DriverRouteWorkspaceController extends Controller
         unset($row->stop_data, $row->vehicle_matches, $row->route_status);
 
         return Inertia::render('driver/route-details', [
-            'journey' => $row, 'stops' => $ordered, 'warnings' => $warnings, 'today' => now()->toDateString(),
+            'journey' => $row, 'stops' => $ordered, 'warnings' => $warnings, 'today' => app(BusinessClock::class)->today()->toDateString(),
         ]);
     }
 
@@ -147,7 +208,7 @@ class DriverRouteWorkspaceController extends Controller
 
     private function summary(Builder $scope): Builder
     {
-        return $scope->select('a.assign_id', 'a.schedule_date', 'a.status', 'r.route_name', 'z.zone_name', 'v.number as vehicle_number')
+        return $scope->select('a.assign_id', 'a.schedule_date', 'a.status', 'a.started_at', 'a.finished_at', 'r.route_name', 'z.zone_name', 'v.number as vehicle_number')
             ->selectRaw('(select count(*) from iomdms.route_stops as counted where counted.route_id = a.route_id) as stop_count');
     }
 }

@@ -2,8 +2,10 @@
 
 namespace App\Distribution;
 
+use App\BusinessClock;
 use App\Models\Stock;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use stdClass;
 
 final class PreJourneyDispatch
@@ -24,9 +26,16 @@ final class PreJourneyDispatch
 
         return $time->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() <= $event->schedule_date
             && ($event->started_at === null ? $event->assignment_status === 'scheduled' : $time->lessThanOrEqualTo(CarbonImmutable::parse($event->started_at)))
-            && ($event->started_at === null || ($event->assignment_status !== 'scheduled' && CarbonImmutable::parse($event->started_at)->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() === $event->schedule_date))
+            && ($event->started_at === null || ($event->assignment_status !== 'scheduled' && app(BusinessClock::class)->startDateMatches($event->route_assignment_id, $event->schedule_date, $event->started_at)))
             && ($event->assignment_status !== 'scheduled' || $event->finished_at === null)
             && ($event->finished_at === null || $time->lessThanOrEqualTo(CarbonImmutable::parse($event->finished_at)));
+    }
+
+    public static function hasInitialOffers(string $assignment): bool
+    {
+        return DB::table('iomdms.stock_handovers as h')->join('iomdms.audit_logs as offered', 'offered.entity_id', '=', 'h.handover_id')
+            ->where('h.route_assignment_id', $assignment)->where('h.type', 'company_to_driver')->where('h.protocol_version', 1)
+            ->where('offered.entity_type', 'stock_handover')->where('offered.action', 'stock_handover.offered')->where('offered.new_values->phase', 'pre_journey')->exists();
     }
 
     public static function canIssue(stdClass $assignment, string $today): bool

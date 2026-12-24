@@ -2,6 +2,7 @@
 
 namespace App\Distribution;
 
+use App\BusinessClock;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
 use App\Models\Stock;
@@ -29,8 +30,11 @@ final class StockHandover
         $context->actor($request);
         $data = StockCustodyInput::validate($request);
 
+        app(BusinessClock::class)->assertWritable();
+
         return DB::transaction(function (Connection $db) use ($request, $assignmentId, $stockId, $data, $context): array {
             $this->assertReadCommitted($db);
+            app(BusinessClock::class)->assertWritable();
             DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
@@ -74,6 +78,9 @@ final class StockHandover
             if (array_diff($data['item_ids'], $items->pluck('item_id')->all()) !== []) {
                 abort(404);
             }
+            if (CompanyReceiptFinalization::shortages($data['item_ids']) !== []) {
+                $this->routes->invalid('Finalized not-received NETs remain Company shortages and cannot be offered again in this delivery workflow.');
+            }
             ReceiverVerification::assertNotPending($data['item_ids']);
             foreach ($items as $item) {
                 $item->outside_worker_id = $stock->outside_worker_id;
@@ -108,6 +115,7 @@ final class StockHandover
     {
         return DB::transaction(function (Connection $db) use ($actor, $assignmentId, $stockId, $kind, $until, $reason): array {
             $this->assertReadCommitted($db);
+            app(BusinessClock::class)->assertWritable();
             $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
             $zone = $this->workforce->lockCurrentZoneId($actor, $now->setTimezone(Stock::BUSINESS_TIMEZONE));
@@ -136,10 +144,12 @@ final class StockHandover
     }
 
     /** @return array{id: string, status: string, saved: bool} */
-    public function visit(string $driver, string $assignmentId, string $stopId, string $action, ?string $reason): array
+    public function visit(string $driver, string $assignmentId, string $stopId, string $action, ?string $reason, bool $strictDelivery = false): array
     {
-        return DB::transaction(function (Connection $db) use ($driver, $assignmentId, $stopId, $action, $reason): array {
+        return DB::transaction(function (Connection $db) use ($driver, $assignmentId, $stopId, $action, $reason, $strictDelivery): array {
             $this->assertReadCommitted($db);
+            app(BusinessClock::class)->assertWritable();
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             ['assignment' => $assignment, 'stops' => $stops] = $this->routes->lockedJourney($assignmentId, $driver, CarbonImmutable::now());
             $stop = $stops->firstWhere('stop_id', $stopId);
             abort_unless($stop !== null, 404);
@@ -163,15 +173,27 @@ final class StockHandover
                 $this->routes->invalid('Use the next eligible stop in the approved order.');
             }
             $now = CarbonImmutable::now();
-            if ($assignment->schedule_date !== $now->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString()) {
+            if ($assignment->schedule_date !== app(BusinessClock::class)->today()->toDateString()) {
                 $this->routes->invalid('The current business day no longer matches this journey.');
             }
             $latest = $stop->visit_id === null ? null : DB::table('iomdms.stock_handovers')->where('route_stop_visit_id', $stop->visit_id)->max('handover_date');
             if ($action === 'depart') {
+                // Existing collection/return journeys retain their departure rules. New pre-journey delivery cannot bypass completion through this legacy endpoint.
+                $modernDelivery = $strictDelivery || PreJourneyDispatch::hasInitialOffers($assignmentId);
+                $deliveryReady = false;
+                if ($modernDelivery) {
+                    if ($stops->pluck('stop_sequence')->all() !== range(1, $stops->count()) || $stops->contains(fn ($prior) => $prior->stop_sequence < $stop->stop_sequence && $prior->status !== 'completed')) {
+                        $this->routes->invalid('Complete every preceding stop in the approved order.');
+                    }
+                    $deliveryReady = app(StopDeliveryReadiness::class)->forWorker($assignment, $stop->outside_worker_id, $driver);
+                    if (! $deliveryReady) {
+                        $this->routes->invalid('Finalize every Worker receipt and resolve all Driver-held NETs for this stop before completing it.');
+                    }
+                }
                 if (DB::table('iomdms.stock_handovers')->where('route_stop_visit_id', $stop->visit_id)->where('status', 'pending')->exists()) {
                     $this->routes->invalid('Wait for the Worker to verify every pending NET offer before leaving this stop.');
                 }
-                if (($latest === null && $reason === null) || ($latest !== null && CarbonImmutable::parse($latest)->greaterThan($now))
+                if (($latest === null && $reason === null && ! $deliveryReady) || ($latest !== null && CarbonImmutable::parse($latest)->greaterThan($now))
                     || CarbonImmutable::parse($stop->arrived_at)->greaterThan($now)) {
                     $this->routes->invalid('Explain a departure without a handover, and check the visit chronology.');
                 }
@@ -235,6 +257,7 @@ final class StockHandover
 
         return DB::transaction(function (Connection $db) use ($actor, $assignmentId, $visitId, $stockId, $submission, $outcomes, $reason, $operation, $office, $role, $status, $type, $requiresReceiver, $authenticatedRequest): array {
             $this->assertReadCommitted($db);
+            app(BusinessClock::class)->assertWritable();
             DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $stock = Stock::query()->whereKey($stockId)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
@@ -298,7 +321,7 @@ final class StockHandover
             }
             $evidence = $this->custody->evidence($items);
             $now = CarbonImmutable::now();
-            $scheduledToday = $assignment->schedule_date === $now->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString();
+            $scheduledToday = $assignment->schedule_date === app(BusinessClock::class)->today()->toDateString();
             if (! $scheduledToday) {
                 $this->routes->invalid('The current business day no longer matches this journey.');
             }
@@ -307,6 +330,10 @@ final class StockHandover
                 $this->routes->invalid('Collection is outside the authorized window for this Stock.');
             }
             $snapshots = [];
+            if (in_array($operation, [TransferOperation::Dispatch, TransferOperation::Continue], true)
+                && CompanyReceiptFinalization::shortages(array_keys($outcomes)) !== []) {
+                $this->routes->invalid('Finalized not-received NETs cannot be re-offered in this delivery workflow.');
+            }
             if ($requiresReceiver) {
                 ReceiverVerification::assertNotPending(array_keys($outcomes));
             }

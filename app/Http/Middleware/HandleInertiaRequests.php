@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Actions\StaffOnboarding;
+use App\BusinessClock;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -42,6 +43,7 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'name' => config('app.name'),
+            'businessClock' => fn () => in_array($user?->getAttributes()['role'] ?? null, ['supervisor', 'delivery_staff'], true) ? app(BusinessClock::class)->metadata() : null,
             'auth' => [
                 'profile_photo_required' => StaffOnboarding::photoRequired(),
                 'user' => $user instanceof User && $user->supportedRole() !== null ? [

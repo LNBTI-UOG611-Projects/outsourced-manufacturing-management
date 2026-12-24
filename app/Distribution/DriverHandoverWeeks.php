@@ -2,6 +2,7 @@
 
 namespace App\Distribution;
 
+use App\BusinessClock;
 use App\Manufacturing\DeliveryStockPlanning;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -29,7 +30,7 @@ final class DriverHandoverWeeks
         $periods = $previous = [];
         foreach ($dates as $row) {
             $day = (int) $row->delivery_day;
-            $upcoming = $this->weeks->upcoming($day);
+            $upcoming = $this->weeks->upcoming($day, app(BusinessClock::class)->today());
             $current = ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
             $periods[$day] = compact('current', 'upcoming');
             $date = CarbonImmutable::parse($row->schedule_date);
@@ -48,5 +49,38 @@ final class DriverHandoverWeeks
         return ['filters' => ['week' => $week, 'week_start' => $start, 'direction' => $data['direction'] ?? 'receive',
             'search' => trim($data['search'] ?? ''), 'assignment' => $data['assignment'] ?? '', 'stock' => $data['stock'] ?? ''],
             'periods' => $periods, 'previousWeeks' => array_values($previous)];
+    }
+
+    /**
+     * Route rows must first be scoped to this Driver's approved assignments.
+     *
+     * @param  array<string, mixed>  $selection
+     * @param  iterable<stdClass>  $routes
+     * @return array<string, mixed>
+     */
+    public function withRoutes(array $selection, iterable $routes): array
+    {
+        $filters = $selection['filters'];
+        $available = [];
+        foreach ($routes as $route) {
+            $day = (int) $route->delivery_day;
+            $period = match ($filters['week']) {
+                'current', 'upcoming' => $selection['periods'][$day][$filters['week']],
+                'previous' => $filters['week_start'] === '' || CarbonImmutable::parse($filters['week_start'])->isoWeekday() !== $day
+                    ? null : ['start' => $filters['week_start'], 'end' => CarbonImmutable::parse($filters['week_start'])->addWeek()->toDateString()],
+                default => null,
+            };
+            if ($filters['week'] !== 'all' && ($period === null || $route->schedule_date < $period['start'] || $route->schedule_date >= $period['end'])) {
+                continue;
+            }
+            $available[$route->assign_id] = (array) $route;
+        }
+        // A week change may invalidate the selection. Never query another Driver's assignment.
+        if ($filters['assignment'] !== '' && ! isset($available[$filters['assignment']])) {
+            $selection['filters']['assignment'] = '';
+        }
+        $selection['routes'] = array_values($available);
+
+        return $selection;
     }
 }

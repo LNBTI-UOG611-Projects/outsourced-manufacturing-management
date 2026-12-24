@@ -81,21 +81,23 @@ test('dashboard priorities and counts are scoped and use the application date', 
     $this->actingAs($empty)->get($url)->assertInertia(fn (Assert $page) => $page->where('priority', null)->where('counts.today', 0)->where('upcoming', null));
 });
 
-test('registry filters and paginates personal journeys and ignores supplied Driver identifiers', function () {
+test('route-first registry filters personal approved journeys and ignores supplied Driver identifiers', function () {
+    $first = null;
     foreach (range(1, 13) as $index) {
-        workspaceJourney($this->driver, $this->route, 'scheduled', now()->addDays($index)->toDateString());
+        $first ??= workspaceJourney($this->driver, $this->route, 'scheduled', now()->addDays($index)->toDateString());
+        if ($index > 1) {
+            workspaceJourney($this->driver, $this->route, 'scheduled', now()->addDays($index)->toDateString());
+        }
     }
     foreach (['in_progress', 'completed', 'cancelled'] as $status) {
         workspaceJourney($this->driver, $this->route, $status);
     }
     $other = workspaceJourney($this->other, $this->route, 'cancelled');
     $url = route('driver.routes.index');
-    $this->actingAs($this->driver)->get($url.'?page=2&status=scheduled&driver_id='.$this->other->getKey())
-        ->assertInertia(fn (Assert $page) => $page->component('driver/routes')->where('journeys.total', 13)->has('journeys.data', 1)->missing('filters.driver_id'));
-    $this->get($url.'?date='.now()->toDateString().'&status=completed')
-        ->assertInertia(fn (Assert $page) => $page->where('journeys.total', 1)->where('journeys.data.0.status', 'completed'));
-    $this->get($url.'?date=1999-01-01')->assertInertia(fn (Assert $page) => $page->where('journeys.total', 0));
-    $this->getJson($url.'?date=x&status=x')->assertUnprocessable()->assertJsonValidationErrors(['date', 'status']);
+    $this->actingAs($this->driver)->get($url.'?week=all&driver_id='.$this->other->getKey())
+        ->assertInertia(fn (Assert $page) => $page->component('driver/routes')->has('routes', 15)->where('selectedRoute', null)->has('stops', 0)->missing('filters.driver_id'));
+    $this->get($url.'?week=all&assignment='.$first)->assertInertia(fn (Assert $page) => $page->where('selectedRoute.assign_id', $first));
+    $this->getJson($url.'?week=bad&assignment=invalid')->assertUnprocessable()->assertJsonValidationErrors(['week', 'assignment']);
     $this->getJson(route('driver.routes.show', $other))->assertNotFound();
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
@@ -146,7 +148,7 @@ test('reassignment changes fresh detail and dashboard visibility and cancellatio
     ]);
     $this->getJson($url)->assertNotFound();
     $this->get(route('driver.dashboard'))->assertInertia(fn (Assert $page) => $page->where('counts.today', 0));
-    $this->get(route('driver.routes.index'))->assertInertia(fn (Assert $page) => $page->where('journeys.total', 0));
+    $this->get(route('driver.routes.index'))->assertInertia(fn (Assert $page) => $page->has('routes', 0)->where('selectedRoute', null));
     $this->actingAs($this->other)->get($url)->assertOk();
     DB::table('iomdms.route_assignments')->where('assign_id', $id)->update(['status' => 'cancelled']);
     $this->getJson($url)->assertNotFound();

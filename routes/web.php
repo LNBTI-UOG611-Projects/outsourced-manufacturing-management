@@ -15,6 +15,7 @@ use App\Http\Controllers\Manager\ZoneController;
 use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
+use App\Http\Controllers\Manufacturing\WorkerStockCustodyController;
 use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\RouteRegistryController;
 use App\Http\Controllers\SessionStatusController;
@@ -197,7 +198,13 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:'.UserRole::Driver->value)->prefix('driver')->name('driver.')->group(function () {
         Route::get('dashboard', [DriverRouteWorkspaceController::class, 'dashboard'])->name('dashboard');
         Route::get('routes', [DriverRouteWorkspaceController::class, 'index'])->name('routes.index');
+        Route::get('routes/{assignment}/map', [DriverRouteWorkspaceController::class, 'map'])->whereUuid('assignment')->name('routes.map');
+        Route::get('routes/{assignment}/directions', [DriverRouteWorkspaceController::class, 'directions'])->whereUuid('assignment')->middleware('throttle:30,1,driver-directions')->name('routes.directions');
+        Route::post('routes/{assignment}/stops/{stop}/arrival', [DriverRouteWorkspaceController::class, 'arrival'])->whereUuid(['assignment', 'stop'])->name('routes.arrival');
+        Route::post('routes/{assignment}/stops/{stop}/simulate-arrival', [DriverRouteWorkspaceController::class, 'simulateArrival'])->whereUuid(['assignment', 'stop'])->name('routes.simulate-arrival');
+        Route::post('routes/{assignment}/stops/{stop}/complete', [DriverRouteWorkspaceController::class, 'completeStop'])->whereUuid(['assignment', 'stop'])->name('routes.complete-stop');
         Route::get('routes/{assignment}', [DriverRouteWorkspaceController::class, 'show'])->whereUuid('assignment')->name('routes.show');
+        Route::post('routes/{assignment}/finish', [DriverRouteWorkspaceController::class, 'finish'])->whereUuid('assignment')->name('routes.finish');
         Route::post('routes/{assignment}/start', [DriverRouteWorkspaceController::class, 'start'])->whereUuid('assignment')->name('routes.start');
     });
     Route::get('worker/dashboard', fn (Request $request) => Inertia::render('worker/dashboard', [
@@ -209,6 +216,7 @@ Route::middleware('auth')->group(function () {
         Route::get('{handover}', [StockReceiptController::class, 'show'])->whereUuid('handover')->name('show');
         Route::post('{handover}/confirm', [StockReceiptController::class, 'confirm'])->whereUuid('handover')->name('confirm');
     });
+    Route::get('worker/stock-custody', [WorkerStockCustodyController::class, 'index'])->middleware('role:'.UserRole::Worker->value)->name('worker.stock-custody');
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {
         Route::get('/', [WorkerWeeklyStockController::class, 'index'])->name('index');
         Route::patch('items/{itemId}/progress', [WorkerWeeklyStockController::class, 'update'])

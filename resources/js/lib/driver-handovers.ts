@@ -30,3 +30,101 @@ export function deliveryDate(value: string): string {
         timeZone: 'Asia/Colombo',
     }).format(new Date(`${value}T12:00:00+05:30`));
 }
+
+// Backend delivery periods use an exclusive end; display the last included day.
+export function deliveryWeekRange(period: {
+    start: string;
+    end: string;
+}): string {
+    const end = new Date(period.end + 'T12:00:00Z');
+    end.setUTCDate(end.getUTCDate() - 1);
+    return (
+        deliveryDate(period.start) +
+        ' - ' +
+        deliveryDate(end.toISOString().slice(0, 10))
+    );
+}
+
+export type DeliveryProgress = HandoverCounts & {
+    withDriver: number;
+    companyNotReceived: number;
+    workerNotReceived: number;
+    needsReview: number;
+    stopDeliveryReady: boolean;
+};
+
+export function workerDeliveryProgress(card: DeliveryProgress) {
+    const companyFinalized =
+        card.total > 0 &&
+        card.received + card.companyNotReceived === card.total &&
+        card.pendingOffers.length === 0;
+    const complete =
+        companyFinalized &&
+        card.needsReview === 0 &&
+        card.withDriver === 0 &&
+        card.awaitingWorker === 0 &&
+        card.delivered === card.received;
+    if (card.needsReview > 0)
+        return {
+            current: 'Custody Needs Review',
+            next: 'Review Custody',
+            tone: 'warning',
+            complete: false,
+        };
+    if (card.pendingOffers.length > 0)
+        return {
+            current: 'Awaiting Company Receipt',
+            next: 'Verify Company Receipt',
+            tone: 'pending',
+            complete: false,
+        };
+    if (card.awaitingWorker > 0)
+        return {
+            current: 'Pending Worker Verification',
+            next: 'Await Worker Verification',
+            tone: 'pending',
+            complete: false,
+        };
+    if (complete)
+        return {
+            current:
+                card.received > 0
+                    ? 'Delivered to Worker'
+                    : 'No NETs to Deliver',
+            next: card.stopDeliveryReady
+                ? 'Complete Stop'
+                : 'Complete Delivery',
+            tone: 'complete',
+            complete: true,
+        };
+    if (card.withDriver > 0 && card.workerNotReceived > 0)
+        return {
+            current: 'Partial Worker Receipt',
+            next: 'Resolve Remaining NETs',
+            tone: 'warning',
+            complete: false,
+        };
+    if (card.withDriver > 0)
+        return {
+            current: 'With Driver',
+            next: 'Deliver to Worker',
+            tone: 'pending',
+            complete: false,
+        };
+    return {
+        current: 'Awaiting Company Receipt',
+        next: 'Verify Company Receipt',
+        tone: 'pending',
+        complete: false,
+    };
+}
+
+export function receiptConfirmationTime(value: string | null): string {
+    return value
+        ? new Intl.DateTimeFormat('en-GB', {
+              dateStyle: 'medium',
+              timeStyle: 'medium',
+              timeZone: 'Asia/Colombo',
+          }).format(new Date(value)) + ' / Asia/Colombo'
+        : 'Confirmation time unavailable';
+}

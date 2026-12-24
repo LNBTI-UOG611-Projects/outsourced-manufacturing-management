@@ -3,7 +3,8 @@
 namespace App\Distribution;
 
 use App\Actions\StaffOnboarding;
-use App\Models\Stock;
+use App\BusinessClock;
+use App\Manufacturing\WeeklyStockWorkforce;
 use App\UserRole;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
@@ -17,6 +18,7 @@ final class RouteExecution
 {
     public function start(Request $request, string $id): void
     {
+        app(BusinessClock::class)->assertWritable();
         DB::transaction(function () use ($request, $id): void {
             DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
             $actor = app(ReceiverVerification::class)->actor($request, true);
@@ -26,12 +28,17 @@ final class RouteExecution
             $route = DB::table('iomdms.routes')->where('route_id', $candidate->route_id)->lockForUpdate()->firstOrFail();
             $assignment = DB::table('iomdms.route_assignments')->where('assign_id', $id)->lockForUpdate()->firstOrFail();
             $now = CarbonImmutable::now();
+            if ($assignment->status === 'in_progress' && $assignment->started_at !== null && $assignment->finished_at === null) {
+                $this->lockedJourney($id, $actor->getKey(), $now);
+
+                return;
+            }
             $vehicle = DB::table('iomdms.vehicles')->where('vehicle_id', $assignment->vehicle_id)->sharedLock()->firstOrFail();
             $profile = DB::table('iomdms.delivery_staff')->where('user_id', $actor->getKey())->firstOrFail();
             $stops = $this->stops($id, $route->route_id)->get();
             if ($route->status !== 'approved' || $assignment->status !== 'scheduled' || $assignment->started_at !== null || $assignment->finished_at !== null
                 || $assignment->delivery_staff_id !== $actor->getKey() || $assignment->route_id !== $route->route_id
-                || $assignment->schedule_date !== $now->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString()
+                || $assignment->schedule_date !== app(BusinessClock::class)->today()->toDateString()
                 || $vehicle->owner_delivery_staff_id !== $actor->getKey() || $vehicle->status !== 'available' || $profile->zone_id !== $route->zone_id
                 || $stops->isEmpty() || $stops->pluck('stop_sequence')->all() !== range(1, $stops->count())
                 || $stops->contains(fn (stdClass $stop) => $stop->zone_id !== $route->zone_id || $stop->status !== 'pending')
@@ -44,11 +51,69 @@ final class RouteExecution
             if (DB::table('iomdms.stock_handovers')->where('route_assignment_id', $id)->where('status', 'pending')->exists()) {
                 $this->invalid('Verify all pending NET receipts before starting this route.');
             }
+            $offers = DB::table('iomdms.stock_handovers')->where('route_assignment_id', $id)->where('type', 'company_to_driver')
+                ->where('protocol_version', 1)->where('to_user_id', $actor->getKey())->get();
+            $lines = DB::table('iomdms.stock_handover_items')->whereIn('handover_id', $offers->pluck('handover_id'))->get();
+            if (! DriverReceiptReadiness::ready($offers, $lines, $actor->getKey()) || (CompanyReceiptFinalization::outstandingRoutes([$id])[$id] ?? true)) {
+                $this->invalid('Finalize every required Company receipt before starting. Explicitly not-received NETs remain with Company and do not block a finalized partial receipt.');
+            }
             $timestamp = $now->format('Y-m-d H:i:s.uP');
             DB::table('iomdms.route_assignments')->where('assign_id', $id)->update(['status' => 'in_progress', 'started_at' => $timestamp]);
             DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $actor->getKey(), 'entity_type' => 'route_assignments', 'entity_id' => $id,
                 'action' => 'journey.started', 'timestamp' => $timestamp, 'old_values' => json_encode(['status' => 'scheduled'], JSON_THROW_ON_ERROR),
-                'new_values' => json_encode(['status' => 'in_progress', 'started_at' => $now->toIso8601String()], JSON_THROW_ON_ERROR)]);
+                'new_values' => json_encode(['status' => 'in_progress', 'started_at' => $timestamp, 'business_clock' => app(BusinessClock::class)->context()], JSON_THROW_ON_ERROR)]);
+        }, 3);
+    }
+
+    /** Finalize the delivery-only responsibility; no return, distance or payment mutation. */
+    public function finish(Request $request, string $id): void
+    {
+        app(BusinessClock::class)->assertWritable();
+        DB::transaction(function () use ($request, $id): void {
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
+            $actor = app(ReceiverVerification::class)->actor($request, true);
+            abort_unless($actor->supportedRole() === UserRole::Driver, 403);
+            $this->lockDriver($actor->getKey());
+            $candidate = DB::table('iomdms.route_assignments')->where('assign_id', $id)->where('delivery_staff_id', $actor->getKey())->firstOrFail();
+            DB::table('iomdms.routes')->where('route_id', $candidate->route_id)->lockForUpdate()->firstOrFail();
+            $assignment = DB::table('iomdms.route_assignments')->where('assign_id', $id)->lockForUpdate()->firstOrFail();
+            abort_unless($assignment->delivery_staff_id === $actor->getKey() && $assignment->route_id === $candidate->route_id, 409);
+            if ($assignment->status === 'completed') {
+                $audit = DB::table('iomdms.audit_logs')->where('entity_type', 'route_assignments')->where('entity_id', $id)->where('action', 'journey.finished')->first();
+                $facts = $audit === null ? null : json_decode($audit->new_values, true, flags: JSON_THROW_ON_ERROR);
+                if ($audit === null || $audit->actor_user_id !== $actor->getKey() || $assignment->started_at === null || $assignment->finished_at === null
+                    || ($facts['status'] ?? null) !== 'completed' || ! is_string($facts['finished_at'] ?? null)
+                    || ! CarbonImmutable::parse($facts['finished_at'])->equalTo(CarbonImmutable::parse($assignment->finished_at))) {
+                    $this->invalid('The recorded journey completion needs review.');
+                }
+
+                return;
+            }
+            $now = CarbonImmutable::now();
+            ['assignment' => $assignment, 'stops' => $stops] = $this->lockedJourney($id, $actor->getKey(), $now);
+            if ($stops->isEmpty() || $stops->pluck('stop_sequence')->all() !== range(1, $stops->count())
+                || $stops->contains(fn ($stop) => $stop->status !== 'completed' || $stop->visit_id === null || $stop->arrived_at === null || $stop->departed_at === null
+                    || CarbonImmutable::parse($stop->departed_at)->lessThan(CarbonImmutable::parse($stop->arrived_at)))
+                || DB::table('iomdms.route_assignments')->where('vehicle_id', $assignment->vehicle_id)->where('status', 'in_progress')->where('assign_id', '<>', $id)->exists()) {
+                $this->invalid('Complete every delivery stop and resolve conflicting journeys before finishing.');
+            }
+            if (! PreJourneyDispatch::hasInitialOffers($id)) {
+                $this->invalid('Finish Journey is available for the new-stock delivery workflow.');
+            }
+            if (DB::table('iomdms.stock_handovers')->where('route_assignment_id', $id)->whereIn('type', ['company_to_driver', 'driver_to_worker'])->where('status', 'pending')->exists()) {
+                $this->invalid('Wait for every pending NET receipt to be finalized.');
+            }
+            foreach ($stops as $stop) {
+                abort_unless(app(WeeklyStockWorkforce::class)->lockAllocationWorker($stop->outside_worker_id) === $stop->zone_id, 409);
+                if (! app(StopDeliveryReadiness::class)->forWorker($assignment, $stop->outside_worker_id, $actor->getKey())) {
+                    $this->invalid('Resolve all pending or Driver-held delivery NETs before finishing.');
+                }
+            }
+            $timestamp = $now->format('Y-m-d H:i:s.uP');
+            DB::table('iomdms.route_assignments')->where('assign_id', $id)->update(['status' => 'completed', 'finished_at' => $timestamp]);
+            DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $actor->getKey(), 'entity_type' => 'route_assignments', 'entity_id' => $id,
+                'action' => 'journey.finished', 'timestamp' => $timestamp, 'old_values' => json_encode(['status' => 'in_progress', 'started_at' => $assignment->started_at, 'finished_at' => null], JSON_THROW_ON_ERROR),
+                'new_values' => json_encode(['status' => 'completed', 'started_at' => $assignment->started_at, 'finished_at' => $timestamp, 'business_clock' => app(BusinessClock::class)->context()], JSON_THROW_ON_ERROR)]);
         }, 3);
     }
 
@@ -99,9 +164,9 @@ final class RouteExecution
             ->where('journey.delivery_staff_id', $assignment->delivery_staff_id)
             ->where('journey.assign_id', '<>', $assignmentId)->where('visit.status', 'arrived')->exists();
         if ($route->status !== 'approved' || $assignment->status !== 'in_progress' || $assignment->finished_at !== null
-            || $assignment->schedule_date !== $now->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString()
+            || $assignment->schedule_date !== app(BusinessClock::class)->today()->toDateString()
             || $assignment->started_at === null || CarbonImmutable::parse($assignment->started_at)->greaterThan($now)
-            || CarbonImmutable::parse($assignment->started_at)->setTimezone(Stock::BUSINESS_TIMEZONE)->toDateString() !== $assignment->schedule_date
+            || ! app(BusinessClock::class)->startDateMatches($assignmentId, $assignment->schedule_date, $assignment->started_at)
             || $vehicle->owner_delivery_staff_id !== $assignment->delivery_staff_id || $other || $otherVisit) {
             $this->invalid('A valid active journey and assigned vehicle are required.');
         }

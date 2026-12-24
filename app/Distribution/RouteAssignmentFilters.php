@@ -2,6 +2,7 @@
 
 namespace App\Distribution;
 
+use App\BusinessClock;
 use App\Manufacturing\DeliveryStockPlanning;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -22,7 +23,7 @@ final class RouteAssignmentFilters
             'optimization' => ['nullable', Rule::in(['optimized', 'not_optimized'])],
             'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])],
             'week_start' => ['nullable', 'date_format:Y-m-d']]);
-        $upcoming = $deliveryDay === null ? null : $this->weeks->upcoming($deliveryDay);
+        $upcoming = $deliveryDay === null ? null : $this->weeks->upcoming($deliveryDay, app(BusinessClock::class)->today());
         $current = $upcoming === null ? null : ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
         $history = [];
         if ($current !== null) {

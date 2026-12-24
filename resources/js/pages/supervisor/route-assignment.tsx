@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePoll } from '@inertiajs/react';
 import {
     lazy,
     Suspense,
@@ -30,6 +30,11 @@ import {
     store,
 } from '@/actions/App/Http/Controllers/Supervisor/RouteAssignmentController';
 import StockCustodyController from '@/actions/App/Http/Controllers/Supervisor/StockCustodyController';
+import JourneyProgress, {
+    JourneyProgressRing,
+} from '@/components/application/journey-progress';
+import { custodyStateLabel, receiptStageLabel } from '@/lib/custody-history';
+import { receiptConfirmationTime } from '@/lib/driver-handovers';
 import SearchOptions from '@/components/accounts/search-options';
 import RouteOptimization from '@/components/application/route-optimization';
 import { Button } from '@/components/ui/button';
@@ -206,6 +211,22 @@ export default function RouteAssignment({
     const [assignmentOpen, setAssignmentOpen] = useState(true);
     const [stopsOpen, setStopsOpen] = useState(true);
     const [orderAnnouncement, setOrderAnnouncement] = useState('');
+    const { start: startProgressPolling, stop: stopProgressPolling } = usePoll(
+        15000,
+        { only: ['assignments'] },
+        { autoStart: false, background: 'pause' },
+    );
+    const hasActiveJourney = assignments.data.some(
+        (assignment) =>
+            assignment.status === 'in_progress' ||
+            (assignment.status === 'scheduled' &&
+                assignment.route_status === 'approved'),
+    );
+    useEffect(() => {
+        if (hasActiveJourney) startProgressPolling();
+        else stopProgressPolling();
+        return stopProgressPolling;
+    }, [hasActiveJourney, startProgressPolling, stopProgressPolling]);
     const dragIndex = useRef<number | null>(null);
     const viewRequest = useRef<AbortController | null>(null);
     const submitting = useRef(false);
@@ -580,6 +601,23 @@ export default function RouteAssignment({
                                         {assignment.route_status}
                                     </span>
                                 </div>
+                                {assignment.status === 'completed' && (
+                                    <div
+                                        className="float-right mt-3 ml-3"
+                                        aria-label="Journey completion"
+                                    >
+                                        <JourneyProgressRing
+                                            completed={
+                                                assignment.journey_progress
+                                                    .completed
+                                            }
+                                            total={
+                                                assignment.journey_progress
+                                                    .total
+                                            }
+                                        />
+                                    </div>
+                                )}
                                 <span
                                     className={`mt-2 inline-flex rounded-md px-2 py-1 text-xs font-medium ${assignment.optimization_status === 'optimized' ? 'bg-green-50 text-green-700' : 'bg-ash-100 text-ash-600'}`}
                                 >
@@ -642,8 +680,15 @@ export default function RouteAssignment({
                                             `${assignment.estimated_duration_min} min`}
                                     </p>
                                 )}
+                                <JourneyProgress
+                                    status={assignment.status}
+                                    showRing={assignment.status !== 'completed'}
+                                    progress={assignment.journey_progress}
+                                />
                                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
-                                    {assignment.route_status === 'approved' &&
+                                    {assignment.needs_handover &&
+                                        assignment.route_status ===
+                                            'approved' &&
                                         assignment.status === 'scheduled' && (
                                             <Button asChild size="sm">
                                                 <Link
@@ -654,7 +699,6 @@ export default function RouteAssignment({
                                                                     assignment.assign_id,
                                                                 mode: 'issue',
                                                                 week: 'all',
-                                                                handover: 1,
                                                             },
                                                         },
                                                     )}
@@ -1377,26 +1421,186 @@ export default function RouteAssignment({
                                         {preview.workers.map((worker) => (
                                             <li
                                                 key={worker.user_id}
-                                                className="flex items-center gap-3 rounded-lg border border-ash-200 p-3 text-sm"
+                                                className="rounded-lg border border-ash-200 text-sm"
                                             >
-                                                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-brand-blue text-xs text-white">
-                                                    {worker.stop_sequence ??
-                                                        '—'}
-                                                </span>
-                                                <div>
-                                                    <p className="font-medium">
-                                                        {worker.name}
-                                                    </p>
-                                                    <p className="text-xs text-ash-500">
-                                                        {worker.employee_code}
-                                                    </p>
-                                                </div>
+                                                <details className="group">
+                                                    <summary className="flex cursor-pointer list-none items-center gap-3 p-3">
+                                                        <span
+                                                            className={`flex size-7 shrink-0 items-center justify-center rounded-md text-xs text-white ${worker.visit_status === 'completed' ? 'bg-green-700' : 'bg-brand-blue'}`}
+                                                        >
+                                                            {worker.stop_sequence ??
+                                                                '—'}
+                                                        </span>
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="font-medium break-words">
+                                                                {worker.name}
+                                                            </p>
+                                                            <p className="text-xs text-ash-500">
+                                                                {
+                                                                    worker.employee_code
+                                                                }
+                                                            </p>
+                                                        </div>
+                                                        <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" />
+                                                    </summary>
+                                                    <dl className="space-y-2 border-t border-ash-100 p-3 text-xs">
+                                                        <div>
+                                                            <dt className="text-ash-500">
+                                                                Arrival
+                                                            </dt>
+                                                            <dd>
+                                                                {worker.arrived_at
+                                                                    ? 'Arrived'
+                                                                    : 'Not arrived'}
+                                                                {worker.visit_status ===
+                                                                'skipped'
+                                                                    ? ' · Skipped'
+                                                                    : ''}
+                                                            </dd>
+                                                        </div>
+                                                        {worker.arrived_at && (
+                                                            <div>
+                                                                <dt className="text-ash-500">
+                                                                    Arrival time
+                                                                </dt>
+                                                                <dd>
+                                                                    {receiptConfirmationTime(
+                                                                        worker.arrived_at,
+                                                                    )}
+                                                                </dd>
+                                                            </div>
+                                                        )}
+                                                        <div>
+                                                            <dt className="text-ash-500">
+                                                                Company receipt
+                                                            </dt>
+                                                            <dd>
+                                                                {receiptStageLabel(
+                                                                    worker
+                                                                        .delivery
+                                                                        ?.receipts ??
+                                                                        [],
+                                                                    'company_to_driver',
+                                                                )}
+                                                            </dd>
+                                                        </div>
+                                                        <div>
+                                                            <dt className="text-ash-500">
+                                                                Worker
+                                                                verification
+                                                            </dt>
+                                                            <dd>
+                                                                {receiptStageLabel(
+                                                                    worker
+                                                                        .delivery
+                                                                        ?.receipts ??
+                                                                        [],
+                                                                    'driver_to_worker',
+                                                                )}
+                                                            </dd>
+                                                        </div>
+                                                        {worker.departed_at && (
+                                                            <div>
+                                                                <dt className="text-ash-500">
+                                                                    Completed
+                                                                    time
+                                                                </dt>
+                                                                <dd>
+                                                                    {receiptConfirmationTime(
+                                                                        worker.departed_at,
+                                                                    )}
+                                                                </dd>
+                                                            </div>
+                                                        )}
+                                                        {worker.delivery && (
+                                                            <div>
+                                                                <dt className="text-ash-500">
+                                                                    Current
+                                                                    custody
+                                                                </dt>
+                                                                <dd className="font-medium">
+                                                                    {custodyStateLabel(
+                                                                        worker
+                                                                            .delivery
+                                                                            .counts,
+                                                                        worker
+                                                                            .delivery
+                                                                            .custody_status,
+                                                                    )}
+                                                                </dd>
+                                                                <dd>
+                                                                    Company{' '}
+                                                                    {
+                                                                        worker
+                                                                            .delivery
+                                                                            .counts
+                                                                            .company
+                                                                    }{' '}
+                                                                    · Driver{' '}
+                                                                    {
+                                                                        worker
+                                                                            .delivery
+                                                                            .counts
+                                                                            .driver
+                                                                    }{' '}
+                                                                    · Worker{' '}
+                                                                    {
+                                                                        worker
+                                                                            .delivery
+                                                                            .counts
+                                                                            .worker
+                                                                    }{' '}
+                                                                    · Pending{' '}
+                                                                    {
+                                                                        worker
+                                                                            .delivery
+                                                                            .counts
+                                                                            .pending
+                                                                    }
+                                                                </dd>
+                                                                {worker.delivery.receipts
+                                                                    .filter(
+                                                                        (r) =>
+                                                                            r.not_received >
+                                                                            0,
+                                                                    )
+                                                                    .map(
+                                                                        (r) => (
+                                                                            <dd
+                                                                                key={
+                                                                                    r.handover_id
+                                                                                }
+                                                                                className="mt-1 break-words text-brand-red"
+                                                                            >
+                                                                                {r.type ===
+                                                                                'company_to_driver'
+                                                                                    ? 'Company receipt'
+                                                                                    : 'Worker receipt'}{' '}
+                                                                                ·
+                                                                                Not
+                                                                                received
+                                                                                at
+                                                                                confirmation:{' '}
+                                                                                {r.not_received_numbers.join(
+                                                                                    ', ',
+                                                                                )}
+                                                                            </dd>
+                                                                        ),
+                                                                    )}
+                                                            </div>
+                                                        )}
+                                                    </dl>
+                                                </details>
                                             </li>
                                         ))}
                                     </ol>
                                 </div>
                                 <Suspense fallback={<LoadingMap />}>
                                     <RouteMap
+                                        completed={
+                                            preview.assignment.status ===
+                                            'completed'
+                                        }
                                         company={preview.company}
                                         assignmentId={
                                             preview.assignment.assign_id

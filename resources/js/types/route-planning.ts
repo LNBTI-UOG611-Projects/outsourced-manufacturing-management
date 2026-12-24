@@ -1,3 +1,5 @@
+import type { CustodyCounts, CustodyReceipt } from '@/lib/custody-history';
+
 export type RoutePoint = { latitude: number; longitude: number };
 
 export type RouteWorker = {
@@ -8,6 +10,14 @@ export type RouteWorker = {
     longitude: string | number | null;
     net_count?: number;
     stop_sequence?: number | null;
+    visit_status?: 'pending' | 'arrived' | 'completed' | 'skipped' | null;
+    arrived_at?: string | null;
+    departed_at?: string | null;
+    delivery?: {
+        custody_status: string;
+        counts: CustodyCounts;
+        receipts: CustodyReceipt[];
+    };
 };
 
 export type RouteAssignment = {
@@ -18,6 +28,13 @@ export type RouteAssignment = {
     driver_name: string;
     vehicle_number: string;
     stop_count: number;
+    needs_handover: boolean;
+    journey_progress: {
+        completed: number;
+        total: number;
+        current_number: number | null;
+        current_worker: string | null;
+    };
     status: string;
     route_status: string;
     optimization_status: 'optimized' | 'not_optimized';

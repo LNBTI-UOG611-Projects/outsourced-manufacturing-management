@@ -6,7 +6,9 @@ import {
     useState,
     type FormEvent,
 } from 'react';
-import { ArrowRightLeft, PackageCheck, Search } from 'lucide-react';
+import { ArrowRightLeft, History, PackageCheck, Search } from 'lucide-react';
+import CustodyReceiptHistory from '@/components/application/custody-receipt-history';
+import { custodyStateLabel, type CustodyReceipt } from '@/lib/custody-history';
 import StockCustodyController from '@/actions/App/Http/Controllers/Supervisor/StockCustodyController';
 import SearchOptions from '@/components/accounts/search-options';
 import { Button } from '@/components/ui/button';
@@ -39,12 +41,14 @@ type Stock = {
     quantity: number;
     sequence: number;
     eligible_ids: string[];
+    not_received_numbers: string[];
     custody_status:
         | 'At Company'
         | 'Pending Driver Confirmation'
         | 'With Driver'
         | 'Pending Worker Confirmation'
         | 'With Worker'
+        | 'Partial Receipt / Mixed Custody'
         | 'Mixed Custody'
         | 'Needs Review';
     custody_counts: {
@@ -56,6 +60,7 @@ type Stock = {
     };
 };
 type Detail = {
+    history: CustodyReceipt[];
     stock: Stock;
     route: { route_name: string; driver_name: string; vehicle_number: string };
     items: { item_id: string; net_number: string; eligible: boolean }[];
@@ -93,6 +98,7 @@ const custodyBadge: Record<Stock['custody_status'], string> = {
     'With Driver': 'bg-brand-blue-light text-brand-blue',
     'Pending Worker Confirmation': 'bg-amber-50 text-amber-700',
     'With Worker': 'bg-green-50 text-green-700',
+    'Partial Receipt / Mixed Custody': 'bg-brand-red-light text-brand-red',
     'Mixed Custody': 'bg-orange-50 text-orange-700',
     'Needs Review': 'bg-brand-red-light text-brand-red',
 };
@@ -112,11 +118,11 @@ export default function StockCustody({
     const [mode, setMode] = useState(filters.mode);
     const [assignment, setAssignment] = useState(filters.assignment);
     const [opened, setOpened] = useState(false);
+    const [historyMode, setHistoryMode] = useState(false);
     const [detail, setDetail] = useState<Detail | null>(null);
     const [failure, setFailure] = useState('');
     const request = useRef<AbortController | null>(null);
     const submitting = useRef(false);
-    const automaticallyOpened = useRef<string | null>(null);
     const form = useForm({
         submission_id: '',
         item_ids: [] as string[],
@@ -203,12 +209,13 @@ export default function StockCustody({
     }
     const { setData, clearErrors } = form;
     const open = useCallback(
-        async (stock: Stock) => {
+        async (stock: Stock, history = false) => {
             if (!selectedRoute) return;
             request.current?.abort();
             const controller = new AbortController();
             request.current = controller;
             setOpened(true);
+            setHistoryMode(history);
             setDetail(null);
             setFailure('');
             clearErrors();
@@ -231,11 +238,12 @@ export default function StockCustody({
                 const data: Detail = await response.json();
                 if (controller.signal.aborted) return;
                 setDetail(data);
-                setData({
-                    submission_id: crypto.randomUUID(),
-                    item_ids: [...data.stock.eligible_ids],
-                    confirmed: false,
-                });
+                if (!history)
+                    setData({
+                        submission_id: crypto.randomUUID(),
+                        item_ids: [...data.stock.eligible_ids],
+                        confirmed: false,
+                    });
             } catch (error) {
                 if (!controller.signal.aborted)
                     setFailure(
@@ -247,25 +255,6 @@ export default function StockCustody({
         },
         [selectedRoute, clearErrors, setData],
     );
-    useEffect(() => {
-        if (
-            !selectedRoute ||
-            filters.mode !== 'issue' ||
-            new URLSearchParams(window.location.search).get('handover') !==
-                '1' ||
-            automaticallyOpened.current === selectedRoute.assign_id
-        )
-            return;
-        const stock = stocks?.data.find(
-            (entry) => entry.eligible_ids.length > 0,
-        );
-        if (!stock) return;
-        const timer = window.setTimeout(() => {
-            automaticallyOpened.current = selectedRoute.assign_id;
-            void open(stock);
-        }, 0);
-        return () => window.clearTimeout(timer);
-    }, [selectedRoute, stocks, filters.mode, open]);
     function submit(event: FormEvent) {
         event.preventDefault();
         if (
@@ -533,7 +522,10 @@ export default function StockCustody({
                                                 <span
                                                     className={`max-w-[55%] shrink-0 rounded-md px-2 py-1 text-center text-xs font-medium ${custodyBadge[stock.custody_status]}`}
                                                 >
-                                                    {stock.custody_status}
+                                                    {custodyStateLabel(
+                                                        stock.custody_counts,
+                                                        stock.custody_status,
+                                                    )}
                                                 </span>
                                             </div>
                                             <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
@@ -554,6 +546,30 @@ export default function StockCustody({
                                                     </dd>
                                                 </div>
                                             </dl>
+                                            {stock.not_received_numbers.length >
+                                                0 && (
+                                                <details className="mt-3 rounded-lg bg-brand-red-light p-3 text-sm text-brand-red">
+                                                    <summary className="cursor-pointer font-medium">
+                                                        Not Received:{' '}
+                                                        {
+                                                            stock
+                                                                .not_received_numbers
+                                                                .length
+                                                        }
+                                                    </summary>
+                                                    <p className="mt-2 font-mono break-words">
+                                                        {stock.not_received_numbers.join(
+                                                            ', ',
+                                                        )}
+                                                    </p>
+                                                    <p className="mt-1 text-xs">
+                                                        Finalized receipt. These
+                                                        NETs remain at Company;
+                                                        they cannot be offered
+                                                        again in this delivery.
+                                                    </p>
+                                                </details>
+                                            )}
                                             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ash-100 pt-3">
                                                 <p className="text-xs text-ash-500">
                                                     Company:{' '}
@@ -589,6 +605,16 @@ export default function StockCustody({
                                                         </>
                                                     )}
                                                 </p>
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        void open(stock, true)
+                                                    }
+                                                >
+                                                    <History className="size-4" />
+                                                    History
+                                                </Button>
                                                 {stock.eligible_ids.length >
                                                     0 && (
                                                     <Button
@@ -651,7 +677,7 @@ export default function StockCustody({
                 )}
             </div>
             <Dialog
-                open={opened}
+                open={opened && !historyMode}
                 onOpenChange={(value) => {
                     if (!value) close();
                 }}
@@ -840,6 +866,38 @@ export default function StockCustody({
                             </div>
                         </form>
                     )}
+                </DialogContent>
+            </Dialog>
+            <Dialog
+                open={opened && historyMode}
+                onOpenChange={(value) => {
+                    if (!value) close();
+                }}
+            >
+                <DialogContent className="application-shell flex max-h-[90dvh] flex-col overflow-hidden rounded-2xl border-ash-200 bg-white p-0 text-brand-blue shadow-xl sm:max-w-2xl [&>button]:text-ash-500">
+                    <DialogHeader className="shrink-0 border-b border-ash-100 p-5 pr-12">
+                        <DialogTitle>
+                            Custody History
+                            {detail ? ` · ${detail.stock.worker_name}` : ''}
+                        </DialogTitle>
+                        <DialogDescription className="text-ash-600">
+                            NET offers and independent receipt confirmations.
+                            Times shown in Asia/Colombo.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="min-h-0 overflow-y-auto p-5">
+                        {failure ? (
+                            <p role="alert" className="text-sm text-brand-red">
+                                {failure}
+                            </p>
+                        ) : !detail ? (
+                            <p role="status" className="text-sm text-ash-600">
+                                Loading history...
+                            </p>
+                        ) : (
+                            <CustodyReceiptHistory receipts={detail.history} />
+                        )}
+                    </div>
                 </DialogContent>
             </Dialog>
         </>

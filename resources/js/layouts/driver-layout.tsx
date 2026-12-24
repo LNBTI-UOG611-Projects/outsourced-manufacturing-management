@@ -1,3 +1,4 @@
+import BusinessClockBanner from '@/components/application/business-clock-banner';
 import AccountVerificationWarning from '@/components/account-verification-warning';
 import { usePage } from '@inertiajs/react';
 import { Bell, UserRound } from 'lucide-react';
@@ -68,6 +69,9 @@ export default function DriverLayout({ children }: PropsWithChildren) {
                 id="driver-content"
                 className="mx-auto w-full max-w-3xl min-w-0 px-4 pt-6 pb-[calc(6rem_+_env(safe-area-inset-bottom))] sm:px-6"
             >
+                <BusinessClockBanner
+                    compact={/^\/driver\/routes\/[^/]+\/map$/.test(path)}
+                />
                 <AccountVerificationWarning />
                 {children}
             </main>
