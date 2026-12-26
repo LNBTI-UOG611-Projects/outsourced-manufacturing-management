@@ -8,6 +8,15 @@ import {
 } from 'react';
 import { ArrowRightLeft, History, PackageCheck, Search } from 'lucide-react';
 import CustodyReceiptHistory from '@/components/application/custody-receipt-history';
+import CompanyReturnPanel, {
+    type CompanyReturnData,
+} from '@/components/application/company-return-panel';
+import PendingStockReceipts, {
+    type ReceiptOffer,
+} from '@/components/application/pending-stock-receipts';
+import PreviousStockCards, {
+    type CollectionCard,
+} from '@/components/application/previous-stock-cards';
 import { custodyStateLabel, type CustodyReceipt } from '@/lib/custody-history';
 import StockCustodyController from '@/actions/App/Http/Controllers/Supervisor/StockCustodyController';
 import SearchOptions from '@/components/accounts/search-options';
@@ -66,6 +75,9 @@ type Detail = {
     items: { item_id: string; net_number: string; eligible: boolean }[];
 };
 type Props = {
+    pendingCompanyReturns: ReceiptOffer[];
+    companyReturn: CompanyReturnData | null;
+    collectionStocks: CollectionCard[];
     zone: { zone_name: string } | null;
     weeks: {
         current: Period | null;
@@ -111,6 +123,9 @@ export default function StockCustody({
     routes,
     selectedRoute,
     stocks,
+    collectionStocks,
+    pendingCompanyReturns,
+    companyReturn,
 }: Props) {
     const [search, setSearch] = useState(filters.search);
     const [week, setWeek] = useState(filters.week);
@@ -476,15 +491,53 @@ export default function StockCustody({
                                 </Button>
                             </div>
                         </form>
+                        {selectedRoute &&
+                            collectionStocks.length > 0 &&
+                            !(
+                                companyReturn?.all_stops_completed &&
+                                companyReturn.totals.collected > 0
+                            ) && (
+                                <PreviousStockCards
+                                    cards={collectionStocks}
+                                    verify={false}
+                                />
+                            )}
+                        <section
+                            className="space-y-3"
+                            aria-label="Pending Company Returns"
+                        >
+                            <h2 className="font-semibold text-brand-blue">
+                                Pending Company Returns
+                            </h2>
+                            <PendingStockReceipts
+                                providedOffers={pendingCompanyReturns}
+                                hideHeading
+                                compactButtonLabel="Verify Return"
+                            />
+                            {pendingCompanyReturns.length === 0 && (
+                                <p className="text-sm text-ash-600">
+                                    No Company returns await your receipt for
+                                    these filters.
+                                </p>
+                            )}
+                        </section>
+                        {selectedRoute &&
+                            companyReturn?.all_stops_completed && (
+                                <CompanyReturnPanel
+                                    data={companyReturn}
+                                    assignment={selectedRoute.assign_id}
+                                    readOnly
+                                />
+                            )}
                         {!selectedRoute ? (
                             <Empty>
                                 Select an approved route to view its stocks.
                             </Empty>
                         ) : mode === 'receive' ? (
                             <Empty>
-                                Receive from Driver is not available yet.
-                                Returned NETs will be shown here once the
-                                collection and return workflow is enabled.
+                                Review Pending Company Returns above. Physical
+                                receipt preserves manufacturing status and is
+                                separate from quality inspection.
                             </Empty>
                         ) : (
                             <>

@@ -3,6 +3,7 @@
 namespace App\Manufacturing;
 
 use App\BusinessClock;
+use App\Distribution\ReceiverVerification;
 use App\Models\Stock;
 use App\Models\StockItem;
 use App\StockItemStatus;
@@ -54,6 +55,7 @@ final class RecordWorkerProgress
                 && $this->workforce->activeVerifiedWorker($workerId, lock: true), 403);
 
             $item = $stock->items()->whereKey($itemId)->lockForUpdate()->firstOrFail();
+            ReceiverVerification::assertNotPending([$itemId]);
             if (Schema::hasTable('iomdms.stock_item_sections') && DB::table('iomdms.stock_item_sections')->where('stock_item_id', $itemId)->exists()) {
                 throw ValidationException::withMessages(['progress' => 'Use My NETs to update the saved five-section progress.']);
             }
@@ -156,6 +158,7 @@ final class RecordWorkerProgress
             $stock = Stock::query()->where('outside_worker_id', $worker)->whereIn('stock_id', StockItem::query()->whereKey($id)->select('stock_id'))->lockForUpdate()->firstOrFail();
             abort_unless($this->workforce->lockAllocationWorker($worker) !== null && $this->workforce->activeVerifiedWorker($worker, lock: true), 403);
             $item = $stock->items()->whereKey($id)->lockForUpdate()->firstOrFail();
+            ReceiverVerification::assertNotPending([$id]);
             $context = (object) [...$item->getAttributes(), 'outside_worker_id' => $worker];
             $evidence = $this->custody->evidence([$context])[$id];
             $access = app(WorkerManufacturingAccess::class);

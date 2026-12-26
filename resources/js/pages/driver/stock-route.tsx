@@ -13,6 +13,12 @@ import PendingStockReceipts, {
 } from '@/components/application/pending-stock-receipts';
 import type { Net } from '@/components/manufacturing/distribution-workspace';
 import WorkerNetOffer from '@/components/application/worker-net-offer';
+import CompanyReturnPanel, {
+    type CompanyReturnData,
+} from '@/components/application/company-return-panel';
+import PreviousStockCards, {
+    type CollectionCard,
+} from '@/components/application/previous-stock-cards';
 import { Button } from '@/components/ui/button';
 import SearchOptions from '@/components/accounts/search-options';
 import { Label } from '@/components/ui/label';
@@ -83,6 +89,10 @@ type ApprovedRoute = {
     delivery_day: number;
 };
 type Props = {
+    companyReturn: CompanyReturnData | null;
+    returnArrivalAllowed: boolean;
+    simulationAllowed: boolean;
+    collectionStocks: CollectionCard[];
     filters: Filters;
     previousWeeks: Period[];
     periods: Record<string, { current: Period; upcoming: Period }>;
@@ -112,6 +122,10 @@ export default function DriverHandovers({
     stocks,
     today,
     workerOptions,
+    collectionStocks,
+    companyReturn,
+    returnArrivalAllowed,
+    simulationAllowed,
 }: Props) {
     useDriverRouteSelection(filters);
     const form = useForm(filters);
@@ -455,22 +469,52 @@ export default function DriverHandovers({
                     </div>
                 )}
             </form>
-            {section === 'collection' ? (
-                <section
-                    aria-label="Previous Stock Collection"
-                    className="rounded-2xl border border-ash-200 bg-white p-6 text-center"
-                >
-                    <span className="inline-flex rounded-full bg-brand-blue-light px-3 py-1 text-xs font-medium text-brand-blue">
-                        Coming Soon
-                    </span>
-                    <h2 className="mt-3 font-semibold text-brand-blue">
-                        Previous Stock Collection
-                    </h2>
-                    <p className="mx-auto mt-2 max-w-md text-sm text-ash-600">
-                        Collecting previously manufactured NETs from Workers and
-                        returning them to Company will be available later.
-                    </p>
-                </section>
+            {companyReturn?.all_stops_completed && filters.assignment && (
+                <CompanyReturnPanel
+                    data={companyReturn}
+                    assignment={filters.assignment}
+                    canArrive={returnArrivalAllowed}
+                    simulationAllowed={simulationAllowed}
+                />
+            )}
+            {section === 'collection' &&
+            companyReturn?.all_stops_completed &&
+            companyReturn.totals.collected > 0 ? (
+                <p className="text-sm text-ash-600">
+                    Worker collections are finalized. Company return and receipt
+                    history are shown above.
+                </p>
+            ) : section === 'collection' && filters.assignment ? (
+                <div className="space-y-3">
+                    {Object.entries(completion.errors).map(([key, error]) => (
+                        <p
+                            key={key}
+                            role="alert"
+                            className="rounded-lg bg-brand-red-light p-3 text-sm text-brand-red"
+                        >
+                            {error}
+                        </p>
+                    ))}
+                    <PreviousStockCards
+                        cards={collectionStocks}
+                        renderAction={(collection) => {
+                            const delivery = stocks.data.find(
+                                (card) =>
+                                    card.employee_code ===
+                                    collection.employee_code,
+                            );
+                            return delivery?.stopDeliveryReady ? (
+                                <Button
+                                    className="w-full"
+                                    disabled={completion.processing}
+                                    onClick={() => completeStop(delivery)}
+                                >
+                                    Complete Stop
+                                </Button>
+                            ) : null;
+                        }}
+                    />
+                </div>
             ) : !filters.assignment ? (
                 <div className="rounded-2xl border border-ash-200 bg-white p-6 text-center text-sm text-ash-600">
                     Select an approved route to view its stocks and receipts.

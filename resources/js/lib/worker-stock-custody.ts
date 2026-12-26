@@ -10,6 +10,7 @@ export type WorkerStockCounts = {
     atCompany?: number;
     isPreviousWeek?: boolean;
     manufacturing?: { completed: number; verified: number };
+    collection?: { ready: boolean; eligible: unknown[] } | null;
 };
 
 export function workerStockState(card: WorkerStockCounts) {
@@ -34,7 +35,11 @@ export function workerStockState(card: WorkerStockCounts) {
     if ((card.collected ?? 0) > 0 && card.withWorker > 0)
         return {
             current: 'Partially Collected',
-            next: 'Collection Coming Soon',
+            next: card.collection?.ready
+                ? 'Collection Finalized'
+                : card.collection?.eligible.length
+                  ? 'Prepare Collection'
+                  : 'Await Driver Arrival',
             tone: 'warning',
         };
     if (
@@ -67,7 +72,11 @@ export function workerStockState(card: WorkerStockCounts) {
     )
         return {
             current: 'Awaiting Driver Collection',
-            next: 'Collection Coming Soon',
+            next: card.collection?.ready
+                ? 'Collection Finalized'
+                : card.collection?.eligible.length
+                  ? 'Prepare Collection'
+                  : 'Await Driver Arrival',
             tone: 'received',
         };
     if (card.withWorker > 0)

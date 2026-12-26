@@ -57,14 +57,36 @@ test('upcoming delivery weeks are calculated strictly after today for every deli
 })->with([[1, '2026-12-21', '2026-12-28'], [2, '2026-12-22', '2026-12-29'], [3, '2026-12-23', '2026-12-30'], [4, '2026-12-24', '2026-12-31'], [5, '2026-12-25', '2027-01-01'], [6, '2026-12-26', '2027-01-02'], [7, '2026-12-27', '2027-01-03']]);
 
 test('past arbitrary future and manually selected weeks are rejected', function () {
-    foreach (['2026-12-14', '2026-12-28', '2026-12-23'] as $week) {
+    foreach (['2026-12-07', '2026-12-28', '2026-12-23'] as $week) {
         $this->postJson(route('supervisor.stock-assignment.store'), stockPlanPayload($this, 3, $week))->assertUnprocessable();
     }
     $this->postJson(route('supervisor.stock-assignment.store'), stockPlanPayload($this) + ['week_start_date' => '2026-12-21'])->assertUnprocessable()->assertJsonValidationErrors('week_start_date');
     $this->assertDatabaseCount('iomdms.stocks', 0);
 });
 
-test('zone delivery week views use real history and preserve combined filters without changing the planning period', function () {
+test('simulated year transition uses the selected current or upcoming delivery week when planning', function (string $view, string $start, string $end) {
+    // The real test date remains 20 December; only the approved business clock advances.
+    config(['business_clock.enabled' => true, 'business_clock.allow_in_tests' => true,
+        'business_clock.read_private_file' => false, 'business_clock.datetime' => '2026-12-28 08:00:00', 'app.debug' => true]);
+    $this->get(route('supervisor.stock-assignment.index', ['week' => $view]))->assertOk()
+        ->assertInertia(fn (Assert $p) => $p
+            ->where('weeks.current.start', '2026-12-28')->where('weeks.current.end', '2027-01-04')
+            ->where('weeks.upcoming.start', '2027-01-04')->where('weeks.upcoming.end', '2027-01-11')
+            ->where('period.start', $start)->where('canPlan', true)->has('stocks.data', 0));
+    $this->post(route('supervisor.stock-assignment.store'), stockPlanPayload($this, 3, $start))
+        ->assertRedirect()->assertSessionHasNoErrors()
+        ->assertInertiaFlash('stockPlan.week_start_date', $start)
+        ->assertInertiaFlash('stockPlan.week_end', $end);
+    expect(Stock::query()->sole()->week_start_date->toDateString())->toBe($start);
+    $this->assertDatabaseCount('iomdms.stock_items', 0);
+    $this->postJson(route('supervisor.stock-assignment.store'), stockPlanPayload($this, 3, '2026-12-21'))
+        ->assertUnprocessable()->assertJsonValidationErrors('week');
+})->with([
+    ['current', '2026-12-28', '2027-01-03'],
+    ['upcoming', '2027-01-04', '2027-01-10'],
+]);
+
+test('zone delivery week views use real history and synchronize the selected planning period', function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-21 12:00:00', Stock::BUSINESS_TIMEZONE));
     $ids = [];
     foreach (['2026-12-21', '2026-12-14', '2026-12-07'] as $week) {
@@ -81,7 +103,7 @@ test('zone delivery week views use real history and preserve combined filters wi
     $upcoming = createStockPlan($this, 3, '2026-12-28');
     foreach (['current' => $ids['2026-12-21'], 'upcoming' => $upcoming->getKey()] as $view => $id) {
         $this->get(route('supervisor.stock-assignment.index', ['week' => $view]))->assertOk()->assertInertia(fn (Assert $p) => $p
-            ->where('period.start', '2026-12-28')->where('period.end', '2027-01-04')
+            ->where('period.start', $view === 'current' ? '2026-12-21' : '2026-12-28')->where('period.end', $view === 'current' ? '2026-12-28' : '2027-01-04')
             ->where('weeks.current.start', '2026-12-21')->where('weeks.current.end', '2026-12-28')
             ->where('weeks.previous.0.start', '2026-12-14')->where('weeks.previous.1.start', '2026-12-07')
             ->has('weeks.previous', 2)->has('stocks.data', 1)->where('stocks.data.0.stock_id', $id));
@@ -128,7 +150,7 @@ test('wizard returns the saved plan identity and edits the same record before ex
         ->assertInertiaFlash('stockPlan.worker_name', $this->worker->name)
         ->assertInertiaFlash('stockPlan.type_name', $this->net->type_name)
         ->assertInertiaFlash('stockPlan.week_start_date', '2026-12-21')
-        ->assertInertiaFlash('stockPlan.week_end', '2026-12-28');
+        ->assertInertiaFlash('stockPlan.week_end', '2026-12-27');
     $this->assertDatabaseCount('iomdms.stock_items', 0);
     $this->patch(route('supervisor.stock-assignment.update', $stock->getKey()), stockPlanPayload($this, 5) + stockPlanExpected($stock))
         ->assertRedirect(route('supervisor.stock-assignment.index'))->assertSessionHasNoErrors()

@@ -20,8 +20,8 @@ final class StockReceiptHistory
             ->join('iomdms.system_users as sender', 'sender.user_id', '=', 'h.from_user_id')
             ->join('iomdms.system_users as receiver', 'receiver.user_id', '=', 'h.to_user_id')
             ->leftJoin('iomdms.system_users as verifier', 'verifier.user_id', '=', 'h.receiver_confirmed_by')
-            ->whereIn('h.stock_id', $stocks)->where('h.protocol_version', 1)
-            ->whereIn('h.type', ['company_to_driver', 'driver_to_worker'])
+            ->whereIn('h.stock_id', $stocks)->whereIn('h.protocol_version', [1, 2, 3])
+            ->whereIn('h.type', ['company_to_driver', 'driver_to_worker', 'worker_to_driver', 'driver_to_company'])
             ->orderBy('h.offered_at')->orderBy('h.handover_id')
             ->get(['h.handover_id', 'h.stock_id', 'h.route_assignment_id', 'h.type', 'h.status', 'h.offered_at', 'h.receiver_confirmed_at', 'h.receiver_confirmed_by',
                 'sender.name as sender_name', 'sender.role as sender_role', 'receiver.name as receiver_name', 'receiver.role as receiver_role', 'verifier.name as verified_by']);

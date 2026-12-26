@@ -20,7 +20,7 @@ const empty = {
     needsReview: 0,
 };
 
-test('allocated or Company-verified NETs do not imply Worker ownership', () => {
+await test('allocated or Company-verified NETs do not imply Worker ownership', () => {
     assert.deepEqual(
         workerStockState({
             ...empty,
@@ -34,7 +34,7 @@ test('allocated or Company-verified NETs do not imply Worker ownership', () => {
         },
     );
 });
-test('pending Worker verification takes priority over already-held NETs', () => {
+await test('pending Worker verification takes priority over already-held NETs', () => {
     const state = workerStockState({
         ...empty,
         withWorker: 2,
@@ -43,7 +43,7 @@ test('pending Worker verification takes priority over already-held NETs', () => 
     assert.equal(state.current, 'Pending Verification');
     assert.equal(state.next, 'Verify Receipt');
 });
-test('independently held NETs are With Worker even with a Company shortage', () => {
+await test('independently held NETs are With Worker even with a Company shortage', () => {
     const state = workerStockState({
         ...empty,
         withWorker: 24,
@@ -52,7 +52,7 @@ test('independently held NETs are With Worker even with a Company shortage', () 
     assert.equal(state.current, 'With Worker');
     assert.equal(state.next, 'Manufacturing');
 });
-test('finalized partial and zero receipts retain accurate missing states', () => {
+await test('finalized partial and zero receipts retain accurate missing states', () => {
     assert.equal(
         workerStockState({ ...empty, withWorker: 24, notReceived: 1 }).current,
         'Partial Receipt',
@@ -66,14 +66,14 @@ test('finalized partial and zero receipts retain accurate missing states', () =>
         'No NETs Received',
     );
 });
-test('inconsistent custody never presents verified ownership as the main state', () => {
+await test('inconsistent custody never presents verified ownership as the main state', () => {
     assert.equal(
         workerStockState({ ...empty, withWorker: 25, needsReview: 1 }).current,
         'Custody Needs Review',
     );
 });
 
-test('previous Worker-held stock is collection-ready without inventing a collection offer', () => {
+await test('previous Worker-held stock is collection-ready without inventing a collection offer', () => {
     const card = {
         ...empty,
         withWorker: 25,
@@ -81,11 +81,23 @@ test('previous Worker-held stock is collection-ready without inventing a collect
         isPreviousWeek: true,
     };
     assert.equal(workerStockState(card).current, 'Awaiting Driver Collection');
-    assert.equal(workerStockState(card).next, 'Collection Coming Soon');
+    assert.equal(workerStockState(card).next, 'Await Driver Arrival');
+    assert.equal(
+        workerStockState({
+            ...card,
+            collection: { ready: false, eligible: [{}] },
+        }).next,
+        'Prepare Collection',
+    );
+    assert.equal(
+        workerStockState({ ...card, collection: { ready: true, eligible: [] } })
+            .next,
+        'Collection Finalized',
+    );
     assert.equal(card.withWorker, 25);
 });
 
-test('pending outgoing verification retains Worker custody and takes priority over collection readiness', () => {
+await test('pending outgoing verification retains Worker custody and takes priority over collection readiness', () => {
     const card = {
         ...empty,
         withWorker: 25,
@@ -97,7 +109,7 @@ test('pending outgoing verification retains Worker custody and takes priority ov
     assert.equal(card.withWorker, 25);
 });
 
-test('partial and complete Driver-confirmed collections have distinct states', () => {
+await test('partial and complete Driver-confirmed collections have distinct states', () => {
     assert.equal(
         workerStockState({
             ...empty,
@@ -117,7 +129,7 @@ test('partial and complete Driver-confirmed collections have distinct states', (
     );
 });
 
-test('current completed NETs are awaiting collection while future unreceived stock is awaiting delivery', () => {
+await test('current completed NETs are awaiting collection while future unreceived stock is awaiting delivery', () => {
     assert.equal(
         workerStockState({
             ...empty,

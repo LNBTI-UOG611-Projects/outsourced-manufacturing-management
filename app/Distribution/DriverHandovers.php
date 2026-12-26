@@ -55,7 +55,7 @@ final class DriverHandovers
             ->join('iomdms.vehicles as v', 'v.vehicle_id', '=', 'a.vehicle_id');
         self::scopeToDriver($assigned, $id);
         $routes = $assigned->orderBy('a.schedule_date')->orderBy('r.route_name')->orderBy('a.assign_id')
-            ->get(['a.assign_id', 'a.schedule_date', 'r.route_name', 'z.delivery_day', 'v.number as vehicle_number', 'a.status as assignment_status', 'a.started_at', 'a.finished_at']);
+            ->get(['a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'r.route_name', 'z.delivery_day', 'v.number as vehicle_number', 'a.status as assignment_status', 'a.started_at', 'a.finished_at']);
         $selection = $this->weeks->withRoutes($this->weeks->resolve($request, $routes), $routes);
         $filters = $selection['filters'];
         $base->whereIn('a.assign_id', array_column($selection['routes'], 'assign_id'));
@@ -66,6 +66,13 @@ final class DriverHandovers
         }
         $selection['workerOptions'] = [];
         $selection['routeReady'] = false;
+        $selectedCollectionRoute = $routes->firstWhere('assign_id', $filters['assignment']);
+        $collectionWorker = $filters['stock'] === '' ? null : (DB::table('iomdms.stocks')->where('stock_id', $filters['stock'])->value('outside_worker_id') ?? '');
+        $selection['collectionStocks'] = $selectedCollectionRoute === null ? [] : app(PreviousStockCollection::class)->routeCards($selectedCollectionRoute, $filters['search'], $collectionWorker);
+        $selection['companyReturn'] = $selectedCollectionRoute === null ? null : app(CompanyStockReturn::class)->read($selectedCollectionRoute);
+        $selection['returnArrivalAllowed'] = $selectedCollectionRoute !== null && $selectedCollectionRoute->assignment_status === 'in_progress'
+            && app(CompanyStockReturn::class)->allStopsComplete($selectedCollectionRoute->assign_id, $selectedCollectionRoute->route_id);
+        $selection['simulationAllowed'] = app(DriverStopArrival::class)->simulationAllowed();
         if ($filters['assignment'] === '') {
             $base->whereRaw('false');
         } else {
@@ -117,7 +124,7 @@ final class DriverHandovers
             ->join('iomdms.route_assignments as a', 'a.route_id', '=', 'stop.route_id')->whereIn('a.assign_id', $assignmentIds)
             ->where('s.status', '<>', 'cancelled')->where(fn (Builder $q) => $q->whereColumn('s.week_start_date', 'a.schedule_date')
             ->orWhereExists(fn (Builder $h) => $h->selectRaw('1')->from('iomdms.stock_handovers as offered')
-                ->whereColumn('offered.stock_id', 's.stock_id')->whereColumn('offered.route_assignment_id', 'a.assign_id')))
+                ->whereColumn('offered.stock_id', 's.stock_id')->whereColumn('offered.route_assignment_id', 'a.assign_id')->whereIn('offered.type', ['company_to_driver', 'driver_to_worker'])))
             ->distinct()->get(['a.assign_id', 's.stock_id', 's.outside_worker_id', 's.planned_quantity']);
         $stockIds = $stopStocks->pluck('stock_id')->merge($stockIds)->unique()->values()->all();
         $stops = DB::table('iomdms.route_assignments as a')->join('iomdms.route_stops as stop', 'stop.route_id', '=', 'a.route_id')
@@ -143,7 +150,8 @@ final class DriverHandovers
         $byStock = $items->groupBy('stock_id');
         $stopReady = StopDeliveryReadiness::summarize($stopStocks, $byStock, $headers, $lines, $evidence, $id);
         $page->setCollection($rows->map(function (stdClass $row) use ($headers, $lines, $byStock, $evidence, $pending, $id, $stops, $activeAssignments, $arrivedAssignments, $stopReady): array {
-            $row->stop_delivery_ready = $stopReady[$row->assign_id.':'.$row->outside_worker_id] ?? false;
+            $row->stop_delivery_ready = ($stopReady[$row->assign_id.':'.$row->outside_worker_id] ?? false)
+                && app(PreviousStockCollection::class)->ready((object) ['assign_id' => $row->assign_id, 'schedule_date' => $row->schedule_date], $row->outside_worker_id);
             $offers = $headers->where('stock_id', $row->stock_id)->where('route_assignment_id', $row->assign_id);
             $ordered = $stops->get($row->assign_id, collect());
             $row->next_stop_id = $this->journeys->next($ordered)?->stop_id;
@@ -276,7 +284,7 @@ final class DriverHandovers
 
     public static function confirmedOutcome(stdClass $header, stdClass $line, string $receiver): bool
     {
-        return (int) $header->protocol_version === 1 && $header->to_user_id === $receiver
+        return in_array((int) $header->protocol_version, [1, 2, 3], true) && $header->to_user_id === $receiver
             && in_array($header->status, ['completed', 'partial', 'failed'], true)
             && $header->receiver_confirmed_by === $receiver && $header->receiver_confirmed_at !== null
             && $line->verification_required && $line->verified_by === $receiver && $line->verified_at !== null

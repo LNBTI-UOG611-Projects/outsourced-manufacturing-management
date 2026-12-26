@@ -3,6 +3,7 @@
 namespace App\Manufacturing;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\BusinessClock;
 use App\Models\NetType;
 use App\Models\Stock;
 use App\Models\User;
@@ -22,7 +23,7 @@ final class DeliveryStockPlanning
     /** @return array{start: string, end: string} */
     public function upcoming(int $day, ?CarbonImmutable $today = null): array
     {
-        $today ??= CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
+        $today ??= app(BusinessClock::class)->today();
         $days = ($day - $today->isoWeekday() + 7) % 7;
         $start = $today->addDays($days === 0 ? 7 : $days);
 
@@ -61,6 +62,7 @@ final class DeliveryStockPlanning
 
     public function save(Request $request, ?string $id = null): Stock
     {
+        app(BusinessClock::class)->assertWritable();
         $data = $request->validate([
             'outside_worker_id' => ['required', 'uuid'], 'net_type_id' => ['required', 'uuid'],
             'planned_quantity' => ['required', 'numeric', 'integer', 'min:1', 'max:'.Stock::MAX_PLANNED_QUANTITY],
@@ -75,9 +77,11 @@ final class DeliveryStockPlanning
                 $this->version($stock, $data['expected']);
             }
             $period = $this->upcoming((int) $zone->delivery_day);
-            if ($data['expected_week_start_date'] !== $period['start']) {
+            $currentStart = CarbonImmutable::parse($period['start'])->subWeek()->toDateString();
+            if (! in_array($data['expected_week_start_date'], [$currentStart, $period['start']], true)) {
                 $this->invalid('week', 'The delivery week changed. Refresh the page before planning.');
             }
+            $period['start'] = $data['expected_week_start_date'];
             $this->coverage($actor, $zone->zone_id, $period['start']);
             if (Stock::query()->where('outside_worker_id', $worker->getKey())
                 ->whereDate('week_start_date', $period['start'])->where('status', '<>', StockStatus::Cancelled->value)
@@ -149,7 +153,7 @@ final class DeliveryStockPlanning
         }
         $zone = DB::table('iomdms.zones')->where('zone_id', $zoneId)->firstOrFail();
         $upcoming = $this->upcoming((int) $zone->delivery_day)['start'];
-        $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
+        $today = app(BusinessClock::class)->today();
         $current = $today->subDays(($today->isoWeekday() - (int) $zone->delivery_day + 7) % 7)->toDateString();
         if (! in_array($stock->week_start_date->toDateString(), [$current, $upcoming], true)) {
             $this->invalid('week', 'Only a current or upcoming delivery week can receive Nets.');
@@ -164,7 +168,7 @@ final class DeliveryStockPlanning
         DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
         $stock = $id === null ? null : Stock::query()->lockForUpdate()->findOrFail($id);
         $actor = $this->access->actor($request);
-        $zoneId = $this->workforce->lockCurrentZoneId($actor->getKey(), CarbonImmutable::today(Stock::BUSINESS_TIMEZONE));
+        $zoneId = $this->workforce->lockCurrentZoneId($actor->getKey(), app(BusinessClock::class)->today());
         abort_unless($zoneId !== null && $this->access->currentAssignments($actor)->where('zone_id', $zoneId)->exists(), 403);
         if ($stock !== null) {
             abort_unless($this->workforce->lockAllocationWorker($stock->outside_worker_id) === $zoneId, 404);
@@ -196,7 +200,7 @@ final class DeliveryStockPlanning
 
     private function coverage(User $actor, string $zone, string $week): void
     {
-        $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
+        $today = app(BusinessClock::class)->today();
         $start = CarbonImmutable::parse($week, Stock::BUSINESS_TIMEZONE);
         if (! $this->access->currentAssignments($actor)->where('zone_id', $zone)->exists() || ! $this->workforce->coversWeek($actor->getKey(), $zone, $today, $start) || $this->workforce->hasWeekConflict($actor->getKey(), $zone, $start)) {
             $this->invalid('week', 'Your zone assignment must cover the complete delivery week without conflicts.');

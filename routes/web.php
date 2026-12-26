@@ -3,8 +3,10 @@
 use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Distribution\CompanyReturnController;
 use App\Http\Controllers\Distribution\StockHandoverController;
 use App\Http\Controllers\Distribution\StockReceiptController;
+use App\Http\Controllers\Distribution\WorkerCollectionController;
 use App\Http\Controllers\DistributionSpikeController;
 use App\Http\Controllers\DriverRouteWorkspaceController;
 use App\Http\Controllers\JourneyAssignmentController;
@@ -203,6 +205,9 @@ Route::middleware('auth')->group(function () {
         Route::post('routes/{assignment}/stops/{stop}/complete', [DriverRouteWorkspaceController::class, 'completeStop'])->whereUuid(['assignment', 'stop'])->name('routes.complete-stop');
         Route::get('routes/{assignment}', [DriverRouteWorkspaceController::class, 'show'])->whereUuid('assignment')->name('routes.show');
         Route::post('routes/{assignment}/finish', [DriverRouteWorkspaceController::class, 'finish'])->whereUuid('assignment')->name('routes.finish');
+        Route::post('routes/{assignment}/company-arrival', [CompanyReturnController::class, 'arrival'])->whereUuid('assignment')->name('routes.company-arrival');
+        Route::post('routes/{assignment}/simulate-company-arrival', [CompanyReturnController::class, 'simulateArrival'])->whereUuid('assignment')->name('routes.simulate-company-arrival');
+        Route::post('routes/{assignment}/company-return/{stock}', [CompanyReturnController::class, 'offer'])->whereUuid('assignment')->whereUuid('stock')->name('routes.company-return');
         Route::post('routes/{assignment}/start', [DriverRouteWorkspaceController::class, 'start'])->whereUuid('assignment')->name('routes.start');
     });
     Route::get('worker/dashboard', [WorkerMyNetsController::class, 'dashboard'])->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
@@ -211,12 +216,14 @@ Route::middleware('auth')->group(function () {
         Route::patch('{itemId}/sections', [WorkerMyNetsController::class, 'save'])->whereUuid('itemId')->name('sections');
         Route::post('{itemId}/complete', [WorkerMyNetsController::class, 'complete'])->whereUuid('itemId')->name('complete');
     });
-    Route::middleware('role:'.UserRole::Driver->value.','.UserRole::Worker->value)->prefix('stock-receipts')->name('stock-receipts.')->group(function () {
+    Route::middleware('role:'.UserRole::Driver->value.','.UserRole::Worker->value.','.UserRole::Supervisor->value)->prefix('stock-receipts')->name('stock-receipts.')->group(function () {
         Route::get('/', [StockReceiptController::class, 'index'])->name('index');
         Route::get('{handover}', [StockReceiptController::class, 'show'])->whereUuid('handover')->name('show');
         Route::post('{handover}/confirm', [StockReceiptController::class, 'confirm'])->whereUuid('handover')->name('confirm');
     });
     Route::get('worker/stock-custody', [WorkerStockCustodyController::class, 'index'])->middleware('role:'.UserRole::Worker->value)->name('worker.stock-custody');
+    Route::post('worker/stock-custody/{assignment}/{stock}/collection', [WorkerCollectionController::class, 'store'])
+        ->whereUuid('assignment')->whereUuid('stock')->middleware('role:'.UserRole::Worker->value)->name('worker.stock-custody.collection');
     Route::post('worker/items/{itemId}/defects', [WorkerNetDiscrepancyController::class, 'store'])
         ->middleware(['role:'.UserRole::Worker->value, EnableWorkerManufacturingProgress::class])->whereUuid('itemId')->name('worker.net-defects.store');
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Supervisor;
 
 use App\Accounts\SupervisorStaffAccess;
+use App\BusinessClock;
 use App\Http\Controllers\Controller;
 use App\Manufacturing\DeliveryStockPlanning;
 use App\Manufacturing\StockItemNumberUnavailable;
@@ -32,9 +33,10 @@ class StockAssignmentController extends Controller
             'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])], 'week_start' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $zone = $this->access->currentAssignments($actor)->join('iomdms.zones as zone', 'zone.zone_id', '=', 'supervisor_zone_assignments.zone_id')->first(['zone.zone_id', 'zone.zone_name', 'zone.delivery_day']);
-        $period = $zone === null ? null : $this->planning->upcoming((int) $zone->delivery_day);
+        $upcoming = $zone === null ? null : $this->planning->upcoming((int) $zone->delivery_day);
         $workers = $this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', 'outside_worker')->orderBy('system_users.name'));
-        $current = $period === null ? null : ['start' => CarbonImmutable::parse($period['start'])->subWeek()->toDateString(), 'end' => $period['start']];
+        $current = $upcoming === null ? null : ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
+        $period = ($filters['week'] ?? 'all') === 'current' ? $current : $upcoming;
         $history = $current === null ? [] : Stock::query()->whereIn('outside_worker_id', $workers->modelKeys())
             ->whereDate('week_start_date', '<', $current['start'])->select('week_start_date')->distinct()->orderByDesc('week_start_date')->get()
             ->map(fn (Stock $stock): array => ['start' => $stock->week_start_date->toDateString(), 'end' => $stock->week_start_date->addWeek()->toDateString()])->all();
@@ -45,7 +47,7 @@ class StockAssignmentController extends Controller
         }
         $viewingPeriod = match ($week) {
             'current' => $current,
-            'upcoming' => $period,
+            'upcoming' => $upcoming,
             'previous' => filled($historicalStart) ? ['start' => $historicalStart, 'end' => CarbonImmutable::parse($historicalStart)->addWeek()->toDateString()] : null,
             default => null,
         };
@@ -93,14 +95,14 @@ class StockAssignmentController extends Controller
         $stocks = $query->orderByDesc('stocks.week_start_date')->orderBy('worker.name')->orderBy('stocks.stock_id')->paginate(12)->withQueryString();
         $stocks->through(fn (Stock $stock): array => [
             'stock_id' => $stock->getKey(), 'outside_worker_id' => $stock->outside_worker_id, 'worker_name' => $stock->getAttribute('worker_name'), 'net_type_id' => $stock->net_type_id, 'type_name' => $stock->getAttribute('type_name'),
-            'planned_quantity' => (int) $stock->getRawOriginal('planned_quantity'), 'week_start_date' => $stock->week_start_date->toDateString(), 'week_end' => $stock->week_start_date->addWeek()->toDateString(),
+            'planned_quantity' => (int) $stock->getRawOriginal('planned_quantity'), 'week_start_date' => $stock->week_start_date->toDateString(), 'week_end' => $stock->week_start_date->addDays(6)->toDateString(),
             'status' => $stock->status->value, 'item_count' => (int) $stock->getAttribute('items_count'),
         ]);
-        $canPlan = $zone !== null && $this->workforce->coversWeek($actor->getKey(), $zone->zone_id, CarbonImmutable::today(Stock::BUSINESS_TIMEZONE), CarbonImmutable::parse($period['start']))
+        $canPlan = $zone !== null && $week !== 'previous' && $this->workforce->coversWeek($actor->getKey(), $zone->zone_id, app(BusinessClock::class)->today(), CarbonImmutable::parse($period['start']))
             && ! $this->workforce->hasWeekConflict($actor->getKey(), $zone->zone_id, CarbonImmutable::parse($period['start']));
 
         return Inertia::render('supervisor/stock-assignment', ['stocks' => $stocks, 'workers' => $choices, 'period' => $period,
-            'weeks' => ['current' => $current, 'upcoming' => $period, 'previous' => $history], 'viewingPeriod' => $viewingPeriod,
+            'weeks' => ['current' => $current, 'upcoming' => $upcoming, 'previous' => $history], 'viewingPeriod' => $viewingPeriod,
             'hasZone' => $zone !== null, 'canPlan' => $canPlan,
             'filters' => ['search' => $filters['search'] ?? '', 'state' => $filters['state'] ?? '', 'week' => $week, 'week_start' => $historicalStart], 'maxQuantity' => Stock::MAX_PLANNED_QUANTITY]);
     }
@@ -156,7 +158,7 @@ class StockAssignmentController extends Controller
             'worker_name' => User::query()->findOrFail($stock->outside_worker_id)->name,
             'net_type_id' => $stock->net_type_id, 'type_name' => DB::table('iomdms.net_types')->where('net_type_id', $stock->net_type_id)->value('type_name'),
             'planned_quantity' => (int) $stock->getRawOriginal('planned_quantity'),
-            'week_start_date' => $stock->week_start_date->toDateString(), 'week_end' => $stock->week_start_date->addWeek()->toDateString(),
+            'week_start_date' => $stock->week_start_date->toDateString(), 'week_end' => $stock->week_start_date->addDays(6)->toDateString(),
             'status' => $stock->status->value, 'item_count' => 0,
         ]);
     }

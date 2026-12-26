@@ -13,9 +13,11 @@ export type DriverJourneyRoute = {
     started_at?: string | null;
     finished_at?: string | null;
     can_start?: boolean;
+    can_finish?: boolean;
     lock_reason?: string | null;
     completed_stops?: number;
     current_stop?: string | null;
+    collected_quantity?: number;
 };
 export type DriverJourneyStop = {
     stop_id: string;
@@ -29,6 +31,9 @@ export type DriverJourneyStop = {
     stock_id: string | null;
 };
 export type DriverJourneyProps = {
+    companyReturn:
+        | import('@/components/application/company-return-panel').CompanyReturnData
+        | null;
     filters: DriverJourneyFilters;
     routes: DriverJourneyRoute[];
     selectedRoute: DriverJourneyRoute | null;

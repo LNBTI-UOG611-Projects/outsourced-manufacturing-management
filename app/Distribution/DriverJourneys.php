@@ -27,12 +27,23 @@ final class DriverJourneys
             throw ValidationException::withMessages(['location' => 'The approved stop order or Worker manufacturing locations need review.']);
         }
         if ($route->status === 'completed') {
-            return [SupervisorRoutePlanning::COMPANY, ...$stops->map(fn ($stop): array => ['latitude' => (float) $stop->latitude, 'longitude' => (float) $stop->longitude])->all()];
+            $points = [SupervisorRoutePlanning::COMPANY, ...$stops->map(fn ($stop): array => ['latitude' => (float) $stop->latitude, 'longitude' => (float) $stop->longitude])->all()];
+            if (app(CompanyStockReturn::class)->read((object) ['assign_id' => $id, 'route_id' => $route->route_id, 'delivery_staff_id' => $actor->getKey()])['totals']['collected'] > 0) {
+                $points[] = SupervisorRoutePlanning::COMPANY;
+            }
+
+            return $points;
         }
         $current = app(RouteExecution::class)->next($stops);
         if ($current === null) {
             if ($stops->where('status', 'completed')->count() !== $stops->count()) {
                 throw ValidationException::withMessages(['location' => 'The stop sequence needs review.']);
+            }
+
+            if (app(CompanyStockReturn::class)->read((object) ['assign_id' => $id, 'route_id' => $route->route_id, 'delivery_staff_id' => $actor->getKey()])['totals']['collected'] > 0) {
+                $last = $stops->last();
+
+                return [['latitude' => (float) $last->latitude, 'longitude' => (float) $last->longitude], SupervisorRoutePlanning::COMPANY];
             }
 
             return [];
@@ -106,7 +117,14 @@ final class DriverJourneys
             };
             $selected->can_start = $selected->status === 'scheduled' && $selected->lock_reason === null;
             $selected->completed_stops = $stops->where('status', 'completed')->count();
+            $selection['companyReturn'] = app(CompanyStockReturn::class)->read($selected);
+            $selected->can_finish = $selected->status === 'in_progress' && $stops->isNotEmpty() && $selected->completed_stops === $stops->count()
+                && $selection['companyReturn']['settled'] && $stops->every(fn ($stop): bool => app(PreviousStockCollection::class)->ready($selected, $stop->outside_worker_id)
+                    && app(StopDeliveryReadiness::class)->forWorker($selected, $stop->outside_worker_id, $actor->getKey(), lock: false));
             $selected->current_stop = app(RouteExecution::class)->next($stops)?->stop_id;
+            $selected->collected_quantity = DB::table('iomdms.stock_handovers as h')->join('iomdms.stock_handover_items as l', 'l.handover_id', '=', 'h.handover_id')
+                ->where('h.route_assignment_id', $selected->assign_id)->where('h.type', 'worker_to_driver')->where('h.protocol_version', 2)
+                ->whereIn('h.status', ['completed', 'partial'])->where('l.outcome', 'transferred')->count();
             if ($selected->status === 'completed' && ! $completedMap) {
                 foreach ($stops as $stop) {
                     $stop->latitude = null;
@@ -116,11 +134,12 @@ final class DriverJourneys
             $selection['stops'] = $stops;
         } else {
             $selection['stops'] = [];
+            $selection['companyReturn'] = null;
         }
 
         // Do not serialize assignment finance/agreement fields or other internal columns.
         $selection['routes'] = array_map(fn ($row) => array_intersect_key($row, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'delivery_day', 'status'])), $selection['routes']);
-        $selection['selectedRoute'] = $selected === null ? null : array_intersect_key((array) $selected, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'status', 'can_start', 'lock_reason', 'completed_stops', 'current_stop', 'started_at', 'finished_at']));
+        $selection['selectedRoute'] = $selected === null ? null : array_intersect_key((array) $selected, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'status', 'can_start', 'can_finish', 'lock_reason', 'completed_stops', 'current_stop', 'started_at', 'finished_at', 'collected_quantity']));
 
         return $selection + ['company' => SupervisorRoutePlanning::COMPANY, 'today' => app(BusinessClock::class)->today()->toDateString(),
             'simulationAllowed' => app(DriverStopArrival::class)->simulationAllowed()];

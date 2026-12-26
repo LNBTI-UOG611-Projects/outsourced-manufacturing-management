@@ -32,17 +32,20 @@ export function deliveryDate(value: string): string {
 }
 
 // Backend delivery periods use an exclusive end; display the last included day.
+export function inclusiveDeliveryWeek<T extends { start: string; end: string }>(
+    period: T,
+): T {
+    const end = new Date(period.end + 'T12:00:00Z');
+    end.setUTCDate(end.getUTCDate() - 1);
+    return { ...period, end: end.toISOString().slice(0, 10) };
+}
+
 export function deliveryWeekRange(period: {
     start: string;
     end: string;
 }): string {
-    const end = new Date(period.end + 'T12:00:00Z');
-    end.setUTCDate(end.getUTCDate() - 1);
-    return (
-        deliveryDate(period.start) +
-        ' - ' +
-        deliveryDate(end.toISOString().slice(0, 10))
-    );
+    const inclusive = inclusiveDeliveryWeek(period);
+    return deliveryDate(inclusive.start) + ' - ' + deliveryDate(inclusive.end);
 }
 
 export type DeliveryProgress = HandoverCounts & {

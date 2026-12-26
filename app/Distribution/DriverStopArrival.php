@@ -24,7 +24,7 @@ final class DriverStopArrival
     /** Operational GPS checks, not cryptographic or spoof-proof presence evidence.
      * @param  array{latitude: mixed, longitude: mixed, accuracy: mixed, captured_at: mixed}  $reading
      */
-    public static function check(array $reading, float $latitude, float $longitude, CarbonImmutable $now): float
+    public static function check(array $reading, float $latitude, float $longitude, CarbonImmutable $now, string $location = 'Worker manufacturing location'): float
     {
         $at = CarbonImmutable::parse($reading['captured_at']);
         $age = (float) $now->format('U.u') - (float) $at->format('U.u');
@@ -36,7 +36,7 @@ final class DriverStopArrival
         $a = sin(($targetLat - $lat) / 2) ** 2 + cos($lat) * cos($targetLat) * sin(deg2rad($longitude - (float) $reading['longitude']) / 2) ** 2;
         $distance = 6371000 * 2 * asin(sqrt(min(1, max(0, $a))));
         if ($distance > config('driver_journey.arrival_radius_m')) {
-            throw ValidationException::withMessages(['location' => 'You must be within 100 m of this Worker manufacturing location to confirm arrival.']);
+            throw ValidationException::withMessages(['location' => 'You must be within 100 m of this '.$location.' to confirm arrival.']);
         }
 
         return $distance;

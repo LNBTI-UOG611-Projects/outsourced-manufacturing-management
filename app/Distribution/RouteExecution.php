@@ -91,6 +91,9 @@ final class RouteExecution
             }
             $now = CarbonImmutable::now();
             ['assignment' => $assignment, 'stops' => $stops] = $this->lockedJourney($id, $actor->getKey(), $now);
+            if (! app(CompanyStockReturn::class)->read($assignment)['settled']) {
+                $this->invalid('Finalize Company receipts and resolve every Driver-held collected NET before finishing. Partial or failed Company receipts do not release Driver custody.');
+            }
             if ($stops->isEmpty() || $stops->pluck('stop_sequence')->all() !== range(1, $stops->count())
                 || $stops->contains(fn ($stop) => $stop->status !== 'completed' || $stop->visit_id === null || $stop->arrived_at === null || $stop->departed_at === null
                     || CarbonImmutable::parse($stop->departed_at)->lessThan(CarbonImmutable::parse($stop->arrived_at)))
@@ -105,6 +108,9 @@ final class RouteExecution
             }
             foreach ($stops as $stop) {
                 abort_unless(app(WeeklyStockWorkforce::class)->lockAllocationWorker($stop->outside_worker_id) === $stop->zone_id, 409);
+                if (! app(PreviousStockCollection::class)->ready($assignment, $stop->outside_worker_id, lock: true)) {
+                    $this->invalid('Resolve every previous-stock collection requirement before finishing.');
+                }
                 if (! app(StopDeliveryReadiness::class)->forWorker($assignment, $stop->outside_worker_id, $actor->getKey())) {
                     $this->invalid('Resolve all pending or Driver-held delivery NETs before finishing.');
                 }

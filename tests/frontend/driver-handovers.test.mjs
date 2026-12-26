@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
@@ -13,6 +13,7 @@ const {
     driverHandoverStatus,
     deliveryDate,
     deliveryWeekRange,
+    inclusiveDeliveryWeek,
     workerDeliveryProgress,
     receiptConfirmationTime,
 } = await import(
@@ -26,22 +27,39 @@ const base = {
     awaitingWorker: 0,
     pendingOffers: [],
 };
-test('sender offer is pending, not verified receipt', () =>
+
+await test('delivery weeks display an inclusive Sunday across the year transition without mutating filters', () => {
+    const current = { start: '2026-12-28', end: '2027-01-04' };
+    const upcoming = { start: '2027-01-04', end: '2027-01-11' };
+    assert.deepEqual(inclusiveDeliveryWeek(current), {
+        start: '2026-12-28',
+        end: '2027-01-03',
+    });
+    assert.deepEqual(inclusiveDeliveryWeek(upcoming), {
+        start: '2027-01-04',
+        end: '2027-01-10',
+    });
+    assert.equal(current.end, '2027-01-04');
+    assert.equal(upcoming.end, '2027-01-11');
+    assert.equal(deliveryWeekRange(current), '28 Dec 2026 - 3 Jan 2027');
+    assert.equal(deliveryWeekRange(upcoming), '4 Jan 2027 - 10 Jan 2027');
+});
+await test('sender offer is pending, not verified receipt', () =>
     assert.equal(
         driverHandoverStatus({ ...base, pendingOffers: [{}] }, 'receive'),
         'Pending Verification',
     ));
-test('partial receipt preserves missing NETs', () =>
+await test('partial receipt preserves missing NETs', () =>
     assert.equal(
         driverHandoverStatus({ ...base, received: 6, missing: 4 }, 'receive'),
         'Partially Received',
     ));
-test('full verified receipt is received', () =>
+await test('full verified receipt is received', () =>
     assert.equal(
         driverHandoverStatus({ ...base, received: 10, missing: 0 }, 'receive'),
         'Received',
     ));
-test('Driver offer cannot mark NETs delivered before Worker confirmation', () =>
+await test('Driver offer cannot mark NETs delivered before Worker confirmation', () =>
     assert.equal(
         driverHandoverStatus(
             { ...base, received: 10, missing: 0, awaitingWorker: 10 },
@@ -49,7 +67,7 @@ test('Driver offer cannot mark NETs delivered before Worker confirmation', () =>
         ),
         'Pending Verification',
     ));
-test('confirmed Worker custody can display delivered', () =>
+await test('confirmed Worker custody can display delivered', () =>
     assert.equal(
         driverHandoverStatus(
             { ...base, received: 10, missing: 0, delivered: 10 },
@@ -57,12 +75,12 @@ test('confirmed Worker custody can display delivered', () =>
         ),
         'Delivered',
     ));
-test('failed receipt is not falsely shown as pending verification', () =>
+await test('failed receipt is not falsely shown as pending verification', () =>
     assert.equal(driverHandoverStatus(base, 'receive'), 'Not Received'));
-test('delivery dates are stable in Sri Lankan business time', () =>
+await test('delivery dates are stable in Sri Lankan business time', () =>
     assert.equal(deliveryDate('2026-12-23'), '23 Dec 2026'));
 
-test('delivery week labels show inclusive dates across year boundaries', () => {
+await test('delivery week labels show inclusive dates across year boundaries', () => {
     assert.equal(
         deliveryWeekRange({ start: '2026-12-28', end: '2027-01-04' }),
         '28 Dec 2026 - 3 Jan 2027',
@@ -86,13 +104,13 @@ const delivery = {
     needsReview: 0,
     stopDeliveryReady: false,
 };
-test('Company verified never means delivered to Worker', () => {
+await test('Company verified never means delivered to Worker', () => {
     const result = workerDeliveryProgress(delivery);
     assert.equal(result.current, 'With Driver');
     assert.equal(result.next, 'Deliver to Worker');
     assert.equal(result.complete, false);
 });
-test('Company offer and Worker offer have distinct pending stages and no custody transfer', () => {
+await test('Company offer and Worker offer have distinct pending stages and no custody transfer', () => {
     assert.equal(
         workerDeliveryProgress({
             ...delivery,
@@ -111,7 +129,7 @@ test('Company offer and Worker offer have distinct pending stages and no custody
         'Await Worker Verification',
     );
 });
-test('24 deliverable NETs accepted completes responsibility despite one Company shortage', () => {
+await test('24 deliverable NETs accepted completes responsibility despite one Company shortage', () => {
     const result = workerDeliveryProgress({
         ...delivery,
         received: 24,
@@ -124,7 +142,7 @@ test('24 deliverable NETs accepted completes responsibility despite one Company 
     assert.equal(result.next, 'Complete Stop');
     assert.equal(result.complete, true);
 });
-test('partial Worker confirmation leaves responsibility with Driver', () => {
+await test('partial Worker confirmation leaves responsibility with Driver', () => {
     const result = workerDeliveryProgress({
         ...delivery,
         delivered: 24,
@@ -135,7 +153,7 @@ test('partial Worker confirmation leaves responsibility with Driver', () => {
     assert.equal(result.next, 'Resolve Remaining NETs');
     assert.equal(result.complete, false);
 });
-test('a full receipt of only some offered stock still leaves more to deliver', () => {
+await test('a full receipt of only some offered stock still leaves more to deliver', () => {
     const result = workerDeliveryProgress({
         ...delivery,
         delivered: 5,
@@ -144,7 +162,7 @@ test('a full receipt of only some offered stock still leaves more to deliver', (
     assert.equal(result.current, 'With Driver');
     assert.equal(result.next, 'Deliver to Worker');
 });
-test('unaccounted NETs and reviewed custody cannot falsely indicate completion', () => {
+await test('unaccounted NETs and reviewed custody cannot falsely indicate completion', () => {
     assert.equal(
         workerDeliveryProgress({
             ...delivery,
@@ -173,7 +191,7 @@ test('unaccounted NETs and reviewed custody cannot falsely indicate completion',
         'Complete Delivery',
     );
 });
-test('no NETs received from Company creates no Worker responsibility', () => {
+await test('no NETs received from Company creates no Worker responsibility', () => {
     const result = workerDeliveryProgress({
         ...delivery,
         received: 0,
@@ -183,7 +201,7 @@ test('no NETs received from Company creates no Worker responsibility', () => {
     assert.equal(result.current, 'No NETs to Deliver');
     assert.equal(result.complete, true);
 });
-test('Company receipt time uses its actual confirmation instant in Sri Lanka', () => {
+await test('Company receipt time uses its actual confirmation instant in Sri Lanka', () => {
     assert.match(
         receiptConfirmationTime('2026-12-23T17:14:28Z'),
         /23 Dec 2026.*22:44:28.*Asia\/Colombo/,
