@@ -8,6 +8,7 @@ use App\Accounts\ChangeAccountStatus;
 use App\Accounts\ManagerStaffAccess;
 use App\Actions\StaffOnboarding;
 use App\Http\Controllers\Controller;
+use App\Manufacturing\WorkerQualifications;
 use App\Models\User;
 use App\Zones\AssignmentPeriod;
 use Illuminate\Http\JsonResponse;
@@ -81,6 +82,14 @@ final class StaffAccountController extends Controller
             'zones' => DB::table('iomdms.zones')->orderBy('zone_name')->get(['zone_id', 'zone_name']),
             'notice' => $request->session()->get('account_notice'),
         ]);
+    }
+
+    public function qualifications(Request $request, User $account, WorkerQualifications $qualifications): JsonResponse
+    {
+        $this->access->actor($request);
+        $this->access->target($account);
+
+        return response()->json($qualifications->details($account))->header('Cache-Control', 'private, no-store');
     }
 
     public function photo(Request $request, User $account): StreamedResponse

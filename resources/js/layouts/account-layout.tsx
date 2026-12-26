@@ -23,31 +23,19 @@ export default function AccountLayout({ children }: PropsWithChildren) {
             </DriverLayout>
         );
     }
-    if (auth.user.role === 'supervisor') {
+    const role = auth.user.role;
+    if (role === 'supervisor' || role === 'manager' || role === 'admin') {
+        const Layout = {
+            supervisor: SupervisorLayout,
+            manager: ManagerLayout,
+            admin: AdminLayout,
+        }[role];
         return (
-            <SupervisorLayout>
-                <div className="max-w-3xl space-y-8 rounded-xl border border-border bg-background p-5 md:p-8">
+            <Layout>
+                <div className="max-w-3xl min-w-0 space-y-6 rounded-xl border border-border bg-background p-5 md:p-8">
                     {children}
                 </div>
-            </SupervisorLayout>
-        );
-    }
-    if (auth.user.role === 'manager') {
-        return (
-            <ManagerLayout>
-                <div className="max-w-3xl space-y-8 rounded-xl border border-border bg-background p-5 md:p-8">
-                    {children}
-                </div>
-            </ManagerLayout>
-        );
-    }
-    if (auth.user.role === 'admin') {
-        return (
-            <AdminLayout>
-                <div className="max-w-3xl space-y-8 rounded-xl border border-border bg-background p-5 md:p-8">
-                    {children}
-                </div>
-            </AdminLayout>
+            </Layout>
         );
     }
     return (

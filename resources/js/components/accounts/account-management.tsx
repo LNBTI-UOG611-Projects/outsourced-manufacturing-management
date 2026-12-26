@@ -2,22 +2,30 @@ import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { Auth } from '@/types/auth';
 import {
     Check,
+    ClipboardList,
     Circle,
     Expand,
     Pencil,
-    ShieldCheck,
-    TriangleAlert,
     Plus,
     Search,
 } from 'lucide-react';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import SearchOptions from '@/components/accounts/search-options';
+import AccountDetailsDialog from '@/components/accounts/account-details-dialog';
+import WorkerQualifications from '@/components/accounts/worker-qualifications';
+import AccountIdentity from '@/components/accounts/account-identity';
+import AccountStatusBadges from '@/components/accounts/account-status-badges';
+import type { Account } from '@/types/accounts';
+export type { Account } from '@/types/accounts';
+import {
+    openWorkerProfile,
+    selectWorkerProfileTab,
+} from '@/lib/worker-profile';
 import AccountController from '@/actions/App/Http/Controllers/Admin/AccountController';
 import AccountLifecycleController from '@/actions/App/Http/Controllers/Admin/AccountLifecycleController';
 import StaffAccountController from '@/actions/App/Http/Controllers/Manager/StaffAccountController';
 import ZoneStaffController from '@/actions/App/Http/Controllers/Supervisor/ZoneStaffController';
-import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
 import {
     Tooltip,
     TooltipContent,
@@ -36,34 +44,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-type Account = {
-    user_id: string;
-    name: string;
-    email: string;
-    role: string;
-    account_status: string;
-    email_verified_at: string | null;
-    employee_code: string | null;
-    contact_no: string | null;
-    nic: string | null;
-    description: string | null;
-    address: string | null;
-    zone_id: string | null;
-    driver_zone_name: string | null;
-    supervisor_zone_name?: string | null;
-    vehicle_number: string | null;
-    vehicle_status: string | null;
-    password_set_at: string | null;
-    profile_pic: string | null;
-    has_profile_photo: boolean;
-    setup_resend_available_at: number;
-    latitude: string | number | null;
-    longitude: string | number | null;
-    profile_state: 'not_required' | 'incomplete' | 'pending' | 'complete';
-    worker_zone_name: string | null;
-    licence_no: string | null;
-    two_factor_enabled: boolean;
-};
 type PageData = {
     data: Account[];
     current_page: number;
@@ -132,8 +112,12 @@ export default function AccountManagement({
     zones,
     notice,
     emptyMessage,
+    renderWorkerQualifications,
     scope = 'admin',
-}: AccountManagementProps & { scope?: 'admin' | 'manager' | 'supervisor' }) {
+}: AccountManagementProps & {
+    scope?: 'admin' | 'manager' | 'supervisor';
+    renderWorkerQualifications?: (account: Account) => ReactNode;
+}) {
     const admin = scope === 'admin';
     const manager = scope === 'manager';
     const readOnly = scope === 'supervisor';
@@ -175,7 +159,13 @@ export default function AccountManagement({
     const [zone, setZone] = useState(filters.zone_id);
     const [editing, setEditing] = useState<Account | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
-    const [detailsId, setDetailsId] = useState<string | null>(null);
+    const [workerDetails, setWorkerDetails] = useState(() =>
+        openWorkerProfile(null),
+    );
+    const detailsId = workerDetails.accountId;
+    function setDetailsId(accountId: string | null) {
+        setWorkerDetails(openWorkerProfile(accountId));
+    }
     const [createStep, setCreateStep] = useState(1);
     const [confirmEdit, setConfirmEdit] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -621,75 +611,24 @@ export default function AccountManagement({
                             const verified = checks.every(
                                 (check) => check.done,
                             );
-                            const fields = [
-                                ['Employee code', account.employee_code],
-                                ['Contact number', account.contact_no],
-                                ['NIC', account.nic],
-                                ['Description', account.description],
-                                ...(admin && account.role === 'supervisor'
-                                    ? [
-                                          [
-                                              'Assigned Zone',
-                                              account.supervisor_zone_name ??
-                                                  'Unassigned',
-                                          ],
-                                      ]
-                                    : []),
-                                [
-                                    'Zone',
-                                    account.worker_zone_name ||
-                                        account.driver_zone_name,
-                                ],
-                                ['Address', account.address],
-                                ['Driving licence', account.licence_no],
-                                ['Vehicle', account.vehicle_number],
-                                ...(account.role === 'outside_worker'
-                                    ? [
-                                          ['Latitude', account.latitude],
-                                          ['Longitude', account.longitude],
-                                      ]
-                                    : []),
-                            ];
+                            const roleLabel =
+                                roles.find(
+                                    (item) => item.value === account.role,
+                                )?.label ?? account.role;
                             const identity = (
-                                <header className="flex gap-3">
-                                    <Avatar className="size-14">
-                                        <AvatarImage
-                                            src={
-                                                account.profile_pic ?? undefined
-                                            }
-                                            alt={account.name}
-                                            className="object-cover"
-                                        />
-                                        <AvatarFallback className="bg-brand-blue-light font-semibold text-brand-blue">
-                                            {account.name
-                                                .trim()
-                                                .slice(0, 1)
-                                                .toUpperCase()}
-                                        </AvatarFallback>
-                                    </Avatar>
-                                    <div className="min-w-0">
-                                        <h2 className="font-semibold break-words">
-                                            {account.name}
-                                        </h2>
-                                        <p className="text-sm break-all text-ash-600">
-                                            {account.email}
-                                        </p>
-                                        <p className="mt-1 text-sm font-medium break-words text-brand-blue">
-                                            {roles.find(
-                                                (item) =>
-                                                    item.value === account.role,
-                                            )?.label ?? account.role}
-                                            {admin &&
-                                                account.role ===
-                                                    'supervisor' && (
-                                                    <span className="ml-2 inline-block rounded-md bg-brand-blue-light px-2 py-0.5 align-middle text-xs font-medium text-brand-blue">
-                                                        {account.supervisor_zone_name ??
-                                                            'Unassigned'}
-                                                    </span>
-                                                )}
-                                        </p>
-                                    </div>
-                                </header>
+                                <AccountIdentity
+                                    account={account}
+                                    roleLabel={roleLabel}
+                                    roleDetails={
+                                        admin &&
+                                        account.role === 'supervisor' ? (
+                                            <span className="ml-2 inline-block rounded-md bg-brand-blue-light px-2 py-0.5 align-middle text-xs font-medium text-brand-blue">
+                                                {account.supervisor_zone_name ??
+                                                    'Unassigned'}
+                                            </span>
+                                        ) : undefined
+                                    }
+                                />
                             );
                             const needsLinks =
                                 admin &&
@@ -707,7 +646,10 @@ export default function AccountManagement({
                                         setDetailsId(account.user_id)
                                     }
                                 >
-                                    See more{' '}
+                                    {readOnly &&
+                                    account.role === 'outside_worker'
+                                        ? 'See More'
+                                        : 'See more'}{' '}
                                     <Expand
                                         aria-hidden="true"
                                         className="size-4"
@@ -717,7 +659,29 @@ export default function AccountManagement({
                             const accountActions = (showDetails = true) =>
                                 readOnly ? (
                                     showDetails ? (
-                                        <div className="flex border-t border-ash-100 pt-3">
+                                        <div className="flex flex-wrap items-center gap-2 border-t border-ash-100 pt-3">
+                                            {account.role ===
+                                                'outside_worker' && (
+                                                <Button
+                                                    type="button"
+                                                    size="sm"
+                                                    className="gap-2 bg-brand-blue text-white hover:bg-brand-blue-hover"
+                                                    onClick={() =>
+                                                        setWorkerDetails(
+                                                            openWorkerProfile(
+                                                                account.user_id,
+                                                                'manage-qualifications',
+                                                            ),
+                                                        )
+                                                    }
+                                                >
+                                                    <ClipboardList
+                                                        aria-hidden="true"
+                                                        className="size-4"
+                                                    />
+                                                    Manage Qualifications
+                                                </Button>
+                                            )}
                                             {seeMore}
                                         </div>
                                     ) : null
@@ -896,34 +860,10 @@ export default function AccountManagement({
                                 >
                                     {identity}
 
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <span
-                                            className={
-                                                'inline-flex items-center rounded-md px-2.5 py-1 text-xs font-medium ' +
-                                                (account.account_status ===
-                                                'active'
-                                                    ? 'bg-green-50 text-green-700'
-                                                    : 'bg-brand-red-light text-brand-red')
-                                            }
-                                        >
-                                            {account.account_status === 'active'
-                                                ? 'Active'
-                                                : 'Deactivated'}
-                                        </span>
-                                        {verified ? (
-                                            <span className="inline-flex items-center gap-1 rounded-md bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
-                                                <Check
-                                                    aria-hidden="true"
-                                                    className="size-4"
-                                                />
-                                                Verified
-                                            </span>
-                                        ) : (
-                                            <span className="inline-flex items-center rounded-md bg-brand-red-light px-2.5 py-1 text-xs font-medium text-brand-red">
-                                                Not verified
-                                            </span>
-                                        )}
-                                    </div>
+                                    <AccountStatusBadges
+                                        status={account.account_status}
+                                        verified={verified}
+                                    />
                                     {!verified && (
                                         <div
                                             aria-label="Verification progress"
@@ -976,112 +916,52 @@ export default function AccountManagement({
                                     )}
 
                                     {accountActions()}
-                                    <Dialog
+                                    <AccountDetailsDialog
+                                        account={account}
+                                        roleLabel={roleLabel}
+                                        verified={verified}
                                         open={detailsId === account.user_id}
                                         onOpenChange={(open) =>
                                             setDetailsId(
                                                 open ? account.user_id : null,
                                             )
                                         }
-                                    >
-                                        <DialogContent className="application-shell max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border-ash-200 bg-white p-6 text-soft-black shadow-xl sm:max-w-xl [&>button]:text-ash-500">
-                                            <DialogHeader>
-                                                <DialogTitle className="pr-8 text-xl text-brand-blue">
-                                                    Account details
-                                                </DialogTitle>
-                                                <DialogDescription className="sr-only">
-                                                    Profile, verification and
-                                                    account actions
-                                                </DialogDescription>
-                                            </DialogHeader>
-                                            <div className="account-dialog-scroll min-h-0 space-y-4 overflow-y-auto p-1">
-                                                {identity}
-                                                <dl className="mt-3 grid gap-3 text-sm">
-                                                    <div>
-                                                        <dt className="text-xs text-ash-500">
-                                                            Security level
-                                                        </dt>
-                                                        <dd
-                                                            className={
-                                                                'mt-1 inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ' +
-                                                                (account.two_factor_enabled
-                                                                    ? 'bg-green-50 text-green-700'
-                                                                    : 'bg-orange-50 text-orange-700')
-                                                            }
-                                                        >
-                                                            {account.two_factor_enabled ? (
-                                                                <ShieldCheck
-                                                                    aria-hidden="true"
-                                                                    className="size-4"
-                                                                />
-                                                            ) : (
-                                                                <TriangleAlert
-                                                                    aria-hidden="true"
-                                                                    className="size-4"
-                                                                />
-                                                            )}
-                                                            {account.two_factor_enabled
-                                                                ? 'Good - 2FA enabled'
-                                                                : 'Needs attention - 2FA off'}
-                                                        </dd>
-                                                    </div>
-                                                    {fields
-                                                        .filter(
-                                                            ([, value]) =>
-                                                                value != null &&
-                                                                value !== '',
-                                                        )
-                                                        .map(
-                                                            ([
-                                                                label,
-                                                                value,
-                                                            ]) => (
-                                                                <div
-                                                                    key={String(
-                                                                        label,
-                                                                    )}
-                                                                    className="min-w-0"
-                                                                >
-                                                                    <dt className="text-xs text-ash-500">
-                                                                        {label}
-                                                                    </dt>
-                                                                    <dd className="break-words">
-                                                                        {value}
-                                                                        {label ===
-                                                                            'Vehicle' &&
-                                                                            account.vehicle_status && (
-                                                                                <span
-                                                                                    className={`ml-2 inline-flex rounded-md px-2 py-0.5 text-xs font-medium ${account.vehicle_status === 'available' ? 'bg-green-50 text-green-700' : 'bg-brand-red-light text-brand-red'}`}
-                                                                                >
-                                                                                    {account.vehicle_status ===
-                                                                                    'available'
-                                                                                        ? 'Available'
-                                                                                        : 'Unavailable'}
-                                                                                </span>
-                                                                            )}
-                                                                    </dd>
-                                                                </div>
-                                                            ),
-                                                        )}
-                                                    <div>
-                                                        <dt className="text-xs text-ash-500">
-                                                            Onboarding
-                                                        </dt>
-                                                        <dd>
-                                                            {account.role ===
-                                                            'admin'
-                                                                ? 'Not required'
-                                                                : account.profile_state ===
-                                                                    'complete'
-                                                                  ? 'Completed'
-                                                                  : 'Pending'}
-                                                        </dd>
-                                                    </div>
-                                                </dl>
-                                                {accountActions(false)}
-                                            </div>
-                                        </DialogContent>
-                                    </Dialog>
+                                        tab={workerDetails.tab}
+                                        onTabChange={(tab) =>
+                                            setWorkerDetails((current) =>
+                                                selectWorkerProfileTab(
+                                                    current,
+                                                    tab,
+                                                ),
+                                            )
+                                        }
+                                        qualifications={
+                                            account.role === 'outside_worker' &&
+                                            detailsId === account.user_id ? (
+                                                readOnly ? (
+                                                    renderWorkerQualifications?.(
+                                                        account,
+                                                    )
+                                                ) : (
+                                                    <WorkerQualifications
+                                                        key={account.user_id}
+                                                        worker={account}
+                                                        readOnly
+                                                        endpoint={
+                                                            admin
+                                                                ? AccountController.qualifications.url(
+                                                                      account.user_id,
+                                                                  )
+                                                                : StaffAccountController.qualifications.url(
+                                                                      account.user_id,
+                                                                  )
+                                                        }
+                                                    />
+                                                )
+                                            ) : undefined
+                                        }
+                                        actions={accountActions(false)}
+                                    />
                                 </article>
                             );
                         })}

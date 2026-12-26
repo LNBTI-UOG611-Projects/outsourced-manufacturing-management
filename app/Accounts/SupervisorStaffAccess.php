@@ -60,14 +60,23 @@ final class SupervisorStaffAccess
      */
     public function verifiedAccounts(Builder $query): Collection
     {
+        return $this->verifiedQuery($query)->get()
+            ->filter(fn (User $account): bool => ! StaffOnboarding::photoRequired($account) || StaffOnboarding::hasPhoto($account));
+    }
+
+    /**
+     * @param  Builder<User>  $query
+     * @return Builder<User>
+     */
+    public function verifiedQuery(Builder $query): Builder
+    {
         return (clone $query)->whereRaw("btrim(staff.employee_code) <> ''")
             ->where(fn (Builder $profiles) => $profiles
                 ->where(fn (Builder $workers) => $workers->where('system_users.role', UserRole::Worker->value)
                     ->whereNotNull('worker_zone.zone_id')->whereRaw("btrim(worker_profile.address) <> ''")
                     ->whereBetween('worker_profile.latitude', [-90, 90])->whereBetween('worker_profile.longitude', [-180, 180]))
                 ->orWhere(fn (Builder $drivers) => $drivers->where('system_users.role', UserRole::Driver->value)
-                    ->whereNotNull('driver_zone.zone_id')->whereRaw("btrim(vehicle.number) <> ''")))
-            ->get()->filter(fn (User $account): bool => ! StaffOnboarding::photoRequired($account) || StaffOnboarding::hasPhoto($account));
+                    ->whereNotNull('driver_zone.zone_id')->whereRaw("btrim(vehicle.number) <> ''")));
     }
 
     public function target(Request $request, User $account): User

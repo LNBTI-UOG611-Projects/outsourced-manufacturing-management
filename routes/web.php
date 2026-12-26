@@ -68,6 +68,7 @@ Route::middleware('auth')->group(function () {
         Route::get('user-accounts', [AccountController::class, 'index'])->name('accounts');
         Route::post('user-accounts', [AccountController::class, 'store'])->name('accounts.store');
         Route::put('user-accounts/{account}', [AccountController::class, 'update'])->name('accounts.update');
+        Route::get('user-accounts/{account}/qualifications', [AccountController::class, 'qualifications'])->whereUuid('account')->name('accounts.qualifications');
         Route::get('user-accounts/{account}/photo', [AccountController::class, 'photo'])->name('accounts.photo');
         Route::post('user-accounts/{account}/setup-link', [AccountController::class, 'resendSetup'])->name('accounts.setup-link');
         Route::get('user-accounts/{account}/responsibilities', [AccountLifecycleController::class, 'show'])->name('accounts.responsibilities');
@@ -87,6 +88,7 @@ Route::middleware('auth')->group(function () {
         Route::post('zones/{zoneId}/assignments/{assignmentId}/renew', [ZoneController::class, 'renew'])->whereUuid(['zoneId', 'assignmentId'])->name('zones.renew');
         Route::post('zones/{zoneId}/assignments/{assignmentId}/cancel', [ZoneController::class, 'cancel'])->whereUuid(['zoneId', 'assignmentId'])->name('zones.cancel');
         Route::get('staff-accounts', [StaffAccountController::class, 'index'])->name('staff-accounts.index');
+        Route::get('staff-accounts/{account}/qualifications', [StaffAccountController::class, 'qualifications'])->whereUuid('account')->name('staff-accounts.qualifications');
         Route::get('staff-accounts/{account}/photo', [StaffAccountController::class, 'photo'])->whereUuid('account')->name('staff-accounts.photo');
         Route::get('staff-accounts/{account}/responsibilities', [StaffAccountController::class, 'responsibilities'])->whereUuid('account')->name('staff-accounts.responsibilities');
         Route::put('staff-accounts/{account}/status', [StaffAccountController::class, 'updateStatus'])->whereUuid('account')->name('staff-accounts.status');
@@ -124,7 +126,8 @@ Route::middleware('auth')->group(function () {
         Route::get('stock-assignment/{stockId}/nets', [StockAssignmentController::class, 'nets'])->whereUuid('stockId')->name('stock-assignment.nets');
         Route::get('zone-staff/{account}', [ZoneStaffController::class, 'show'])->whereUuid('account')->name('zone-staff.show');
         Route::get('zone-staff/{account}/photo', [ZoneStaffController::class, 'photo'])->whereUuid('account')->name('zone-staff.photo');
-        Route::get('qualifications-capacity', [QualificationsCapacityController::class, 'index'])->name('qualifications-capacity.index');
+        Route::redirect('qualifications-capacity', '/supervisor/zone-staff')->name('qualifications-capacity.index');
+        Route::get('zone-staff/{worker}/qualifications', [QualificationsCapacityController::class, 'show'])->whereUuid('worker')->name('zone-staff.qualifications');
         Route::post('qualifications-capacity/{worker}/qualifications', [QualificationsCapacityController::class, 'store'])->whereUuid('worker')->name('qualifications-capacity.store');
         Route::patch('qualifications-capacity/{worker}/qualifications', [QualificationsCapacityController::class, 'update'])->whereUuid('worker')->name('qualifications-capacity.update');
         Route::get('stock-dispatch', [StockHandoverController::class, 'index'])->name('stock-dispatch.index');
