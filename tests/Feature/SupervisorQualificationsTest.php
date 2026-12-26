@@ -39,7 +39,7 @@ function qualificationTestPayload(string $worker, array $changes = []): array
         ], $changes[$row->qualification_id] ?? []))->all()];
 }
 
-test('qualification cards expose only verified zone Workers and minimal identity fields', function () {
+test('zone staff loads qualifications only when an authorized Worker profile is opened', function () {
     $skill = qualificationTestSkill($this->worker->getKey(), $this->net->getKey());
     $inactive = NetType::query()->create(['type_name' => 'Inactive Net', 'unit_mfg_price' => '5.00']);
     $inactive->forceFill(['status' => 'inactive'])->save();
@@ -47,11 +47,15 @@ test('qualification cards expose only verified zone Workers and minimal identity
     completedStaffTestUser('outside_worker');
     $driver = completedStaffTestUser('delivery_staff');
     DB::table('iomdms.delivery_staff')->where('user_id', $driver->getKey())->update(['zone_id' => $this->zone]);
-    $this->get(route('supervisor.qualifications-capacity.index', ['search' => '%_']))->assertOk()->assertInertia(fn (Assert $p) => $p
-        ->component('supervisor/qualifications-capacity')->where('workers.total', 1)
-        ->where('workers.data.0.user_id', $this->worker->getKey())->has('workers.data.0.qualifications', 2)
-        ->missing('workers.data.0.email')->missing('workers.data.0.nic')->missing('workers.data.0.contact_no')->missing('workers.data.0.address')
-        ->has('netTypes', 1)->where('netTypes.0.net_type_id', $this->net->getKey()));
+    $this->get(route('supervisor.zone-staff.index', ['search' => '%_']))->assertOk()->assertInertia(fn (Assert $p) => $p
+        ->component('supervisor/zone-staff')->where('accounts.total', 1)
+        ->where('accounts.data.0.user_id', $this->worker->getKey())->missing('accounts.data.0.qualifications')->missing('netTypes'));
+    $this->getJson(route('supervisor.zone-staff.qualifications', $this->worker))->assertOk()
+        ->assertHeader('Cache-Control', 'no-store, private')->assertJsonPath('worker_id', $this->worker->getKey())
+        ->assertJsonCount(2, 'qualifications')->assertJsonCount(1, 'netTypes')
+        ->assertJsonPath('netTypes.0.net_type_id', $this->net->getKey());
+    $this->getJson(route('supervisor.zone-staff.qualifications', $driver))->assertNotFound();
+    $this->get(route('supervisor.qualifications-capacity.index'))->assertRedirect(route('supervisor.zone-staff.index'));
     $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $skill]);
 });
 
@@ -80,6 +84,49 @@ test('duplicate inactive and nonexistent net types are rejected without extra au
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
 
+test('qualifications cannot be deleted and other Worker records and NET types remain unchanged', function () {
+    $id = qualificationTestSkill($this->worker->getKey(), $this->net->getKey());
+    $otherWorker = completedStaffTestUser('outside_worker');
+    $otherId = qualificationTestSkill($otherWorker->getKey(), $this->net->getKey());
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.$id,
+        ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
+    $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $id, 'status' => 'qualified']);
+    $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $otherId]);
+    $this->assertDatabaseHas('iomdms.net_types', ['net_type_id' => $this->net->getKey()]);
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
+});
+
+test('even confirmed or stale delete payloads cannot remove qualifications', function (array $changes) {
+    $id = qualificationTestSkill($this->worker->getKey(), $this->net->getKey());
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.$id,
+        array_replace(['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'], $changes))
+        ->assertNotFound();
+    $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $id, 'weekly_capacity' => 10, 'status' => 'qualified']);
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
+})->with([[['confirmed' => false]], [['expected_weekly_capacity' => 9]], [['expected_status' => 'disqualified']]]);
+
+test('there is no delete endpoint for this or another zone', function () {
+    $other = completedStaffTestUser('outside_worker');
+    $id = qualificationTestSkill($other->getKey(), $this->net->getKey());
+    foreach ([$this->worker, $other] as $target) {
+        $this->deleteJson('/supervisor/zone-staff/'.$target->getKey().'/qualifications/'.$id,
+            ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
+    }
+    $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $id]);
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
+});
+
+test('qualification deletion remains unavailable with a future stock plan', function () {
+    $id = qualificationTestSkill($this->worker->getKey(), $this->net->getKey());
+    $stock = new Stock(['outside_worker_id' => $this->worker->getKey(), 'week_start_date' => '2026-12-21', 'planned_quantity' => 2]);
+    $stock->forceFill(['net_type_id' => $this->net->getKey(), 'status' => StockStatus::Planned])->save();
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.$id,
+        ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
+    $this->assertDatabaseHas('iomdms.worker_qualifications', ['qualification_id' => $id]);
+    $this->assertDatabaseHas('iomdms.stocks', ['stock_id' => $stock->getKey()]);
+    $this->assertDatabaseCount('iomdms.audit_logs', 0);
+});
+
 test('weekly capacity must be a positive whole database integer', function (mixed $capacity) {
     $this->postJson(route('supervisor.qualifications-capacity.store', $this->worker), ['net_type_id' => $this->net->getKey(), 'weekly_capacity' => $capacity])
         ->assertUnprocessable()->assertJsonValidationErrors('weekly_capacity');
@@ -100,7 +147,8 @@ test('unverified inactive or out of zone Workers cannot be listed or mutated wit
     };
     $skill = qualificationTestSkill($this->worker->getKey(), $this->net->getKey());
     $params = $this->worker;
-    $this->get(route('supervisor.qualifications-capacity.index'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('workers.total', 0));
+    $this->get(route('supervisor.zone-staff.index'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('accounts.total', 0));
+    $this->getJson(route('supervisor.zone-staff.qualifications', $this->worker))->assertNotFound();
     $this->postJson(route('supervisor.qualifications-capacity.store', $this->worker), ['net_type_id' => $this->net->getKey(), 'weekly_capacity' => 20])->assertNotFound();
     $this->patchJson(route('supervisor.qualifications-capacity.update', $params), qualificationTestPayload($this->worker->getKey(), [$skill => ['weekly_capacity' => 12]]))->assertNotFound();
     $this->deleteJson(route('supervisor.qualifications-capacity.update', $params))->assertStatus(405);
@@ -116,7 +164,9 @@ test('missing expired future or cancelled zone assignments permit no writes', fu
         'future' => $query->update(['effective_from' => '2026-12-21', 'effective_to' => '2026-12-22']),
         'cancelled' => $query->update(assignmentTestCancellation($this->manager->getKey(), '2026-12-19')),
     };
-    $this->get(route('supervisor.qualifications-capacity.index'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('hasZone', false)->where('workers.total', 0));
+    $this->get(route('supervisor.zone-staff.index'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('accounts.total', 0)
+        ->where('emptyMessage', 'You do not currently have an assigned zone.'));
+    $this->getJson(route('supervisor.zone-staff.qualifications', $this->worker))->assertNotFound();
     $this->postJson(route('supervisor.qualifications-capacity.store', $this->worker), ['net_type_id' => $this->net->getKey(), 'weekly_capacity' => 10])->assertForbidden();
     $this->assertDatabaseCount('iomdms.worker_qualifications', 0);
 })->with(['missing', 'expired', 'future', 'cancelled']);
@@ -124,13 +174,18 @@ test('missing expired future or cancelled zone assignments permit no writes', fu
 test('other roles cannot read or manage Supervisor qualifications', function (string $role) {
     $this->actingAs(completedStaffTestUser($role));
     $this->get(route('supervisor.qualifications-capacity.index'))->assertForbidden();
+    $this->getJson(route('supervisor.zone-staff.qualifications', $this->worker))->assertForbidden();
     $this->postJson(route('supervisor.qualifications-capacity.store', $this->worker), ['net_type_id' => $this->net->getKey(), 'weekly_capacity' => 10])->assertForbidden();
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.(string) Str::uuid(),
+        ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
     $this->assertDatabaseCount('iomdms.worker_qualifications', 0);
 })->with(['admin', 'manager', 'delivery_staff', 'outside_worker']);
 
 test('revoked sessions cannot mutate qualifications after reactivation', function () {
     DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $this->manager->getKey(), 'entity_type' => 'system_users', 'entity_id' => $this->supervisor->getKey(), 'action' => 'account.deactivated']);
     $this->postJson(route('supervisor.qualifications-capacity.store', $this->worker), ['net_type_id' => $this->net->getKey(), 'weekly_capacity' => 10])->assertUnauthorized();
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.(string) Str::uuid(),
+        ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
     $this->assertDatabaseCount('iomdms.worker_qualifications', 0);
 });
 
@@ -155,6 +210,8 @@ test('disqualification preserves completed production and excludes only future a
         DB::table('iomdms.stock_items')->insert(['stock_id' => $stock->getKey(), 'net_type_id' => $this->net->getKey(), 'unique_net_no' => 'QUAL-TEST-'.$i, 'applied_unit_price' => '10.00', 'status' => 'completed', 'progress_percent' => 100, 'completed_at' => now()]);
     }
     $history = DB::table('iomdms.stock_items')->orderBy('item_id')->get()->toJson();
+    $this->deleteJson('/supervisor/zone-staff/'.$this->worker->getKey().'/qualifications/'.$id,
+        ['confirmed' => true, 'expected_weekly_capacity' => 10, 'expected_status' => 'qualified'])->assertNotFound();
     $url = route('supervisor.qualifications-capacity.update', $this->worker);
     $this->patchJson($url, qualificationTestPayload($this->worker->getKey(), [$id => ['weekly_capacity' => 2]]))->assertUnprocessable()->assertJsonValidationErrors('qualifications.0.weekly_capacity');
     $this->patch($url, qualificationTestPayload($this->worker->getKey(), [$id => ['status' => 'disqualified']]))->assertRedirect()->assertSessionHasNoErrors();

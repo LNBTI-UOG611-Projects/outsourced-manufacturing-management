@@ -7,6 +7,7 @@ use App\Actions\WriteStaffProfile;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
+use App\Manufacturing\WorkerQualifications;
 use App\Models\User;
 use App\UserRole;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -27,7 +28,7 @@ class ProfileController extends Controller
     /**
      * Show the user's profile settings page.
      */
-    public function edit(Request $request): Response
+    public function edit(Request $request, WorkerQualifications $qualifications): Response
     {
         $user = $request->user();
         abort_unless($user instanceof User, 403);
@@ -48,6 +49,7 @@ class ProfileController extends Controller
             'staff' => $staff,
             'worker' => $worker,
             'driver' => $driver,
+            'qualifications' => $user->supportedRole() === UserRole::Worker ? $qualifications->details($user)['qualifications'] : null,
             'hasPhoto' => StaffOnboarding::hasPhoto($user),
             'passwordEstablished' => $user->password_set_at !== null,
             'passwordRules' => \Illuminate\Validation\Rules\Password::defaults()->toPasswordRulesString(),

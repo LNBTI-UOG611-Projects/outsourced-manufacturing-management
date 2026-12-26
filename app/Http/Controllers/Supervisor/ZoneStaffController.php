@@ -35,8 +35,14 @@ class ZoneStaffController extends Controller
         if (filled($filters['role'] ?? null)) {
             $query->where('system_users.role', $filters['role']);
         }
-        $ids = $this->access->verifiedAccounts($query)->modelKeys();
-        $accounts = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
+        $query = $this->access->verifiedQuery($query);
+        if (StaffOnboarding::photoRequired()) {
+            $ids = (clone $query)->reorder()->select(['system_users.user_id', 'system_users.profile_pic'])
+                ->cursor()->filter(fn (User $account): bool => StaffOnboarding::hasPhoto($account))
+                ->map(static fn (User $account): string => $account->getKey())->all();
+            $query->whereIn('system_users.user_id', $ids);
+        }
+        $accounts = $query->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $account): array => $this->details($account));
 

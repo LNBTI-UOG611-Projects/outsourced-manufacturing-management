@@ -1,0 +1,28 @@
+export type Account = {
+    user_id: string;
+    name: string;
+    email: string;
+    role: string;
+    account_status: string;
+    email_verified_at: string | null;
+    employee_code: string | null;
+    contact_no: string | null;
+    nic: string | null;
+    description: string | null;
+    address: string | null;
+    zone_id: string | null;
+    driver_zone_name: string | null;
+    supervisor_zone_name?: string | null;
+    vehicle_number: string | null;
+    vehicle_status: string | null;
+    password_set_at: string | null;
+    profile_pic: string | null;
+    has_profile_photo: boolean;
+    setup_resend_available_at: number;
+    latitude: string | number | null;
+    longitude: string | number | null;
+    profile_state: 'not_required' | 'incomplete' | 'pending' | 'complete';
+    worker_zone_name: string | null;
+    licence_no: string | null;
+    two_factor_enabled: boolean;
+};

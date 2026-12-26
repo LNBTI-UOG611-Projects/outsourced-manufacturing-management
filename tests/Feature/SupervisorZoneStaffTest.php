@@ -114,7 +114,7 @@ test('zone staff has no mutation endpoints and cannot call other roles administr
     $this->assertDatabaseCount('iomdms.audit_logs', 0);
 });
 
-test('non Supervisor roles cannot access zone staff or the qualifications placeholder', function (string $role) {
+test('non Supervisor roles cannot access zone staff or the legacy qualifications redirect', function (string $role) {
     $target = zoneStaffTestTarget('delivery_staff', $this->zone);
     $this->actingAs(completedStaffTestUser($role));
     $this->get(route('supervisor.zone-staff.index'))->assertForbidden();
@@ -123,8 +123,8 @@ test('non Supervisor roles cannot access zone staff or the qualifications placeh
     $this->get(route('supervisor.qualifications-capacity.index'))->assertForbidden();
 })->with(['admin', 'manager', 'delivery_staff', 'outside_worker']);
 
-test('guest and unverified access remain restricted while the placeholder is available to Supervisors', function () {
-    $this->get(route('supervisor.qualifications-capacity.index'))->assertOk()->assertInertia(fn (Assert $page) => $page->component('supervisor/qualifications-capacity'));
+test('guest and unverified access remain restricted while the retired page redirects to zone staff', function () {
+    $this->get(route('supervisor.qualifications-capacity.index'))->assertRedirect(route('supervisor.zone-staff.index'));
     $this->supervisor->forceFill(['email_verified_at' => null])->save();
     $this->get(route('supervisor.zone-staff.index'))->assertRedirect(route('verification.notice'));
     auth()->logout();

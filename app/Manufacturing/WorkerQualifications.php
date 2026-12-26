@@ -21,6 +21,24 @@ final class WorkerQualifications
 {
     public function __construct(private readonly SupervisorStaffAccess $access, private readonly WeeklyStockWorkforce $workforce) {}
 
+    /** @return array<string, mixed> */
+    public function details(User $worker, bool $includeNetTypes = false): array
+    {
+        abort_unless($worker->supportedRole() === UserRole::Worker, 404);
+        $skills = DB::table('iomdms.worker_qualifications as skill')->join('iomdms.net_types as net', 'net.net_type_id', '=', 'skill.net_type_id')
+            ->where('skill.outside_worker_id', $worker->getKey())->orderBy('net.type_name')->orderBy('skill.qualification_id')
+            ->get(['skill.qualification_id', 'skill.net_type_id', 'skill.weekly_capacity', 'skill.status', 'net.type_name', 'net.status as net_type_status']);
+
+        return [
+            'worker_id' => $worker->getKey(),
+            'qualifications' => $skills->map(static fn ($skill): array => [
+                'qualification_id' => $skill->qualification_id, 'net_type_id' => $skill->net_type_id,
+                'type_name' => $skill->type_name, 'weekly_capacity' => (int) $skill->weekly_capacity, 'status' => $skill->status, 'net_type_status' => $skill->net_type_status,
+            ])->values()->all(),
+            'netTypes' => $includeNetTypes ? NetType::query()->where('status', NetTypeStatus::Active->value)->orderBy('type_name')->orderBy('net_type_id')->get(['net_type_id', 'type_name'])->all() : [],
+        ];
+    }
+
     public function add(Request $request, User $worker): void
     {
         try {

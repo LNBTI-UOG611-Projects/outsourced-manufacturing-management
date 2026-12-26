@@ -2,6 +2,54 @@
 
 Integrated Outsourced Manufacturing and Distribution Management System.
 
+## Supervisor Zone Staff
+
+Zone Staff is the Supervisor's single paginated directory for verified Workers
+and Delivery Staff in their currently effective zone. Search and role filters
+run on the server. A Worker card's **See More** opens Personal Information;
+**Manage Qualifications** opens Qualifications & Capacity in the same Worker
+Details modal. Its header and keyboard-accessible tabs stay visible above one
+scrollable body. Personal fields use two desktop columns and one mobile column.
+Qualification forms edit inline, keep the Worker and tab after saving, and reload
+that Worker's data. Delivery Staff use the same read-only details dialog without tabs.
+Qualification data and active NET types load only for the opened Worker.
+
+The popup shows compact white bordered `NET Type — capacity/week` cards, status
+badges, and the navy pencil-and-Edit button. Edit one qualification at a time to
+change its weekly capacity or Qualified/Disqualified status. Once added, a
+qualification cannot be deleted: no Delete UI or API is exposed. Disqualification
+retains capacity, existing allocations and history.
+Existing validation,
+weekly-allocation limits, stale-edit protection, auditing and zone authorization
+continue to apply. Stock planning accepts only qualified active NET types.
+
+The former Qualifications & Capacity page and navigation item are removed.
+Authenticated legacy `/supervisor/qualifications-capacity` bookmarks redirect to
+Zone Staff; its existing POST/PATCH qualification APIs remain available. The
+Worker-only read endpoint is `/supervisor/zone-staff/{worker}/qualifications`.
+No database migration or data conversion is required.
+
+Account directories for Admin, Manager and Supervisor share `AccountDetailsDialog`:
+one 960px desktop layout, a responsive detail grid, identity header, status badges
+and one scrollable body. Typed role mappings select applicable fields and use
+`Not provided` for unavailable values. Worker-only tabs reuse the existing
+Supervisor qualification component. Admin and Manager directories load the same
+qualification rows through role-authorized read-only endpoints, without Add or
+Edit controls; Manager target visibility still follows the existing staff-access
+rules. Qualification mutations remain Supervisor-only. Existing permitted account actions remain caller-owned
+slots. My Profile reuses the detail grid while keeping its editing, photo,
+security and location workflows separate.
+
+All five roles use the existing `settings/profile` page with shared profile
+header, personal-information, editor and section components. Outside Workers
+also see Manufacturing Location and their own read-only qualifications and
+weekly capacities. Profile refreshes read current qualification values through
+the same qualification reader; no Worker qualification-write endpoint is added.
+Photo upload, permitted personal edits, password changes, 2FA and location
+validation retain their existing endpoints and authorization. Automated component
+and non-writing backend checks cover these shared views; interactive browser
+acceptance remains separate from those checks.
+
 The agreed development foundation will be integrated through **TempMain** after review. Work on individual development branches. Do not modify the original `main` branch as part of foundation preparation.
 
 ## Avishka's existing local setup

@@ -7,11 +7,13 @@ use App\Actions\LockAdministratorForAccountWrite;
 use App\Actions\StaffOnboarding;
 use App\Actions\WriteStaffProfile;
 use App\Http\Controllers\Controller;
+use App\Manufacturing\WorkerQualifications;
 use App\Models\User;
 use App\UserRole;
 use App\Zones\AssignmentPeriod;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -121,6 +123,13 @@ class AccountController extends Controller
             'zones' => DB::table('iomdms.zones')->orderBy('zone_name')->get(['zone_id', 'zone_name']),
             'notice' => $request->session()->get('account_notice'),
         ]);
+    }
+
+    public function qualifications(Request $request, User $account, WorkerQualifications $qualifications): JsonResponse
+    {
+        $this->authorizeAdministrator($request);
+
+        return response()->json($qualifications->details($account))->header('Cache-Control', 'private, no-store');
     }
 
     public function photo(Request $request, User $account): StreamedResponse
