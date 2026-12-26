@@ -27,6 +27,14 @@ function verificationItem(string $id): stdClass
     return DB::table('iomdms.stock_items')->where('item_id', $id)->firstOrFail();
 }
 
+test('collection and return require independent receiver proof even when legacy custody says Company', function (string $missing) {
+    $f = verificationFixture();
+    verificationTransfer($f, 'returned', $missing === 'collection' ? ['protocol_version' => 0] : [], $missing === 'Company receipt' ? ['receiver_confirmed_by' => null] : []);
+    $this->actingAs($f['supervisor'])->postJson(verifyNet($f['item']), ['confirmed' => true])->assertUnprocessable()->assertJsonValidationErrors('verification');
+    expect(verificationItem($f['item'])->status)->toBe('completed')->and(verificationItem($f['item'])->verified_at)->toBeNull();
+    $this->assertDatabaseCount('iomdms.monthly_earnings', 0);
+})->with(['collection', 'Company receipt']);
+
 test('a Supervisor verifies an earlier week net with complete custody and preserves the original item and parent', function () {
     $f = verificationFixture();
     $f['stock']->forceFill(['week_start_date' => '2026-11-23'])->save();
@@ -73,9 +81,11 @@ test('a partial receipt applies only to transferred items', function () {
     $f['stock']->forceFill(['status' => 'completed'])->save();
     $transport = workerManufacturingDelivery($f, array_fill_keys($f['items'], 'transferred'));
     workerManufacturingDelivery($f, array_fill_keys($f['items'], 'transferred'), [
+        'protocol_version' => 1,
         'type' => 'worker_to_driver', 'from_user_id' => $f['worker']->user_id, 'to_user_id' => $transport['driver'],
     ], $transport, '2026-12-07T08:00:00+05:30');
     workerManufacturingDelivery($f, [$f['item'] => 'transferred', $second => 'not_transferred'], [
+        'protocol_version' => 1,
         'type' => 'driver_to_company', 'route_stop_visit_id' => null, 'to_user_id' => $f['manager']->user_id, 'status' => 'partial',
     ], $transport, '2026-12-07T08:15:00+05:30');
     $this->actingAs($f['supervisor'])->postJson(verifyNet($second), ['confirmed' => true])->assertUnprocessable();
@@ -88,7 +98,7 @@ test('discrepancies are audited idempotent independent records and all outstandi
     $this->actingAs($f['supervisor']);
     $report = route('supervisor.production-items.report', $f['item']);
     $one = verificationReportPayload('missing_item');
-    $two = verificationReportPayload('other', 'A second issue observed with the cord.');
+    $two = verificationReportPayload('manufacturing_defect', 'A second issue observed with the cord.');
     $this->postJson($report, $one)->assertOk()->assertJson(['saved' => true]);
     $this->postJson($report, $one)->assertOk()->assertJson(['saved' => false]);
     $this->postJson($report, [...$one, 'description' => 'Changed payload'])->assertUnprocessable();
@@ -179,7 +189,7 @@ test('the targeted migration upgrades an existing schema and preserves a populat
     $migration->up();
     $migration->up();
     expect((array) verificationItem($f['item']))->toBe($before);
-    expect(DB::scalar("select count(*) from pg_tables where schemaname = 'iomdms'"))->toBe(35);
+    expect(DB::scalar("select count(*) from pg_tables where schemaname = 'iomdms'"))->toBe(36);
     $this->assertDatabaseHas('public.migrations', ['migration' => '2026_12_07_000000_create_stock_item_discrepancies_table']);
 });
 
@@ -196,7 +206,7 @@ test('fresh schema enforces discrepancy requirements and referential integrity',
         'missing resolution' => ['status' => 'resolved'],
         'early resolution' => ['status' => 'resolved', 'resolution_note' => 'Resolution', 'resolved_by' => $row['reported_by'], 'resolved_at' => '2026-12-06T09:00:00+05:30'],
         'invalid item' => ['stock_item_id' => $report['submission_id']],
-        'invalid reporter' => ['reported_by' => $f['worker']->user_id],
+        'invalid reporter' => ['reported_by' => $report['submission_id']],
     };
     expect(fn () => DB::transaction(fn () => DB::table('iomdms.stock_item_discrepancies')->insert([...$row, ...$overrides])))
         ->toThrow(QueryException::class);

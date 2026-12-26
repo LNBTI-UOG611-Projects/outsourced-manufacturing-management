@@ -298,7 +298,7 @@ test('allocated nets remain traceable through recovery, two investigations and s
     app(RecordWorkerProgress::class)->record($worker, $finished, 5, 0);
     app(RecordWorkerProgress::class)->record($worker, $unfinished, 2, 0);
     $report = route('supervisor.production-items.report', $finished);
-    $first = ['submission_id' => (string) Str::uuid(), 'category' => 'handover_inconsistency', 'description' => 'Manifest and package label differ.'];
+    $first = ['submission_id' => (string) Str::uuid(), 'category' => 'missing_item', 'description' => 'The package listed on the manifest could not be located.'];
     $second = ['submission_id' => (string) Str::uuid(), 'category' => 'manufacturing_defect', 'description' => 'Inspect the outside cord before approval.'];
     $this->actingAs($f['supervisor'])->postJson($report, $first)->assertOk();
     $this->postJson($report, $second)->assertOk();
@@ -360,7 +360,7 @@ test('a discrepancy resolution cannot repair contradictory physical custody', fu
     collectionClock(7);
     $issue = (string) Str::uuid();
     $this->postJson(route('supervisor.production-items.report', $item), ['submission_id' => $issue,
-        'category' => 'handover_inconsistency', 'description' => 'Receipt record is missing expected evidence.'])->assertOk();
+        'category' => 'missing_item', 'description' => 'The expected NET package requires a physical custody investigation.'])->assertOk();
     collectionClock(8);
     $this->patchJson(route('supervisor.production-items.resolve', [$item, $issue]), [
         'resolution_note' => 'Investigation is complete. The original receipt evidence is unavailable.',

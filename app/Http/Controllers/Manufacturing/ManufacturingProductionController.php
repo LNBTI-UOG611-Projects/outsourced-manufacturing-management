@@ -165,7 +165,7 @@ final class ManufacturingProductionController extends Controller
     {
         $data = $this->payload($request, [
             'submission_id' => ['required', 'uuid'],
-            'category' => ['required', Rule::enum(ManufacturingDiscrepancyCategory::class)],
+            'category' => ['required', Rule::in(ManufacturingDiscrepancyCategory::activeValues())],
             'description' => ['required', 'string', 'max:2000', 'regex:/[^\\s]/u'],
         ]);
         $changed = $this->verification->report($this->officeUser($request)->user_id, $itemId,
@@ -176,10 +176,11 @@ final class ManufacturingProductionController extends Controller
 
     public function resolve(Request $request, string $itemId, string $discrepancyId): RedirectResponse|JsonResponse
     {
-        $data = $this->payload($request, ['resolution_note' => ['required', 'string', 'max:2000', 'regex:/[^\\s]/u']]);
-        $changed = $this->verification->resolve($this->officeUser($request)->user_id, $itemId, $discrepancyId, trim($data['resolution_note']));
+        $data = $this->payload($request, ['resolution_note' => ['required', 'string', 'min:10', 'max:2000', 'regex:/[^\\s]/u'],
+            'resolution_outcome' => ['sometimes', Rule::in(['resolved_without_change', 'usable', 'not_manufactured', 'cancelled', 'investigating'])]]);
+        $changed = $this->verification->resolve($this->officeUser($request)->user_id, $itemId, $discrepancyId, trim($data['resolution_note']), $data['resolution_outcome'] ?? 'resolved_without_change');
 
-        return $this->saved($request, $itemId, $changed, 'Discrepancy resolved.');
+        return $this->saved($request, $itemId, $changed, ($data['resolution_outcome'] ?? null) === 'investigating' ? 'Inspection recorded; discrepancy remains open.' : 'Discrepancy resolved.');
     }
 
     /**

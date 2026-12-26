@@ -1,7 +1,5 @@
 <?php
 
-use App\Actions\StaffOnboarding;
-use App\Distribution\ReceiverVerification;
 use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AccountLifecycleController;
 use App\Http\Controllers\DashboardController;
@@ -15,6 +13,8 @@ use App\Http\Controllers\Manager\ZoneController;
 use App\Http\Controllers\Manufacturing\ManufacturingProductionController;
 use App\Http\Controllers\Manufacturing\NetTypeController;
 use App\Http\Controllers\Manufacturing\WeeklyStockController;
+use App\Http\Controllers\Manufacturing\WorkerMyNetsController;
+use App\Http\Controllers\Manufacturing\WorkerNetDiscrepancyController;
 use App\Http\Controllers\Manufacturing\WorkerStockCustodyController;
 use App\Http\Controllers\Manufacturing\WorkerWeeklyStockController;
 use App\Http\Controllers\RouteRegistryController;
@@ -32,9 +32,7 @@ use App\Http\Middleware\EnableStockHandover;
 use App\Http\Middleware\EnableWeeklyStockAllocation;
 use App\Http\Middleware\EnableWorkerManufacturingProgress;
 use App\UserRole;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
 Route::get('/', fn () => to_route('login'))->name('home');
 Route::get('session-status', SessionStatusController::class)->name('session.status');
@@ -207,16 +205,20 @@ Route::middleware('auth')->group(function () {
         Route::post('routes/{assignment}/finish', [DriverRouteWorkspaceController::class, 'finish'])->whereUuid('assignment')->name('routes.finish');
         Route::post('routes/{assignment}/start', [DriverRouteWorkspaceController::class, 'start'])->whereUuid('assignment')->name('routes.start');
     });
-    Route::get('worker/dashboard', fn (Request $request) => Inertia::render('worker/dashboard', [
-        'pendingStockReceipts' => fn (): array => StaffOnboarding::ready($request->user(), 'completed')
-            ? app(ReceiverVerification::class)->pending($request) : [],
-    ]))->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
+    Route::get('worker/dashboard', [WorkerMyNetsController::class, 'dashboard'])->middleware('role:'.UserRole::Worker->value)->name('worker.dashboard');
+    Route::get('worker/my-nets', [WorkerMyNetsController::class, 'index'])->middleware('role:'.UserRole::Worker->value)->name('worker.my-nets');
+    Route::middleware(['role:'.UserRole::Worker->value, EnableWorkerManufacturingProgress::class])->prefix('worker/my-nets')->name('worker.my-nets.')->group(function () {
+        Route::patch('{itemId}/sections', [WorkerMyNetsController::class, 'save'])->whereUuid('itemId')->name('sections');
+        Route::post('{itemId}/complete', [WorkerMyNetsController::class, 'complete'])->whereUuid('itemId')->name('complete');
+    });
     Route::middleware('role:'.UserRole::Driver->value.','.UserRole::Worker->value)->prefix('stock-receipts')->name('stock-receipts.')->group(function () {
         Route::get('/', [StockReceiptController::class, 'index'])->name('index');
         Route::get('{handover}', [StockReceiptController::class, 'show'])->whereUuid('handover')->name('show');
         Route::post('{handover}/confirm', [StockReceiptController::class, 'confirm'])->whereUuid('handover')->name('confirm');
     });
     Route::get('worker/stock-custody', [WorkerStockCustodyController::class, 'index'])->middleware('role:'.UserRole::Worker->value)->name('worker.stock-custody');
+    Route::post('worker/items/{itemId}/defects', [WorkerNetDiscrepancyController::class, 'store'])
+        ->middleware(['role:'.UserRole::Worker->value, EnableWorkerManufacturingProgress::class])->whereUuid('itemId')->name('worker.net-defects.store');
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-stock')->name('worker.weekly-stock.')->group(function () {
         Route::get('/', [WorkerWeeklyStockController::class, 'index'])->name('index');
         Route::patch('items/{itemId}/progress', [WorkerWeeklyStockController::class, 'update'])

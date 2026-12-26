@@ -6,8 +6,12 @@ use App\StockItemStatus;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** @property StockItemStatus $status */
+/**
+ * @property StockItemStatus $status
+ * @property int $progress_percent
+ */
 class StockItem extends Model
 {
     use HasUuids;
@@ -34,6 +38,17 @@ class StockItem extends Model
     public function netType(): BelongsTo
     {
         return $this->belongsTo(NetType::class, 'net_type_id', 'net_type_id');
+    }
+
+    /** @return HasMany<StockItemDiscrepancy, $this> */
+    public function discrepancies(): HasMany
+    {
+        return $this->hasMany(StockItemDiscrepancy::class, 'stock_item_id', 'item_id');
+    }
+
+    public function eligibleForEarnings(): bool
+    {
+        return $this->status === StockItemStatus::Verified && $this->getRawOriginal('verified_at') !== null && $this->getRawOriginal('verified_by') !== null;
     }
 
     /** @return array<string, string> */

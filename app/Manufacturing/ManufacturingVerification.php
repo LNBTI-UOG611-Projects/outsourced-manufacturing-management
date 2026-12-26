@@ -2,6 +2,7 @@
 
 namespace App\Manufacturing;
 
+use App\BusinessClock;
 use App\Models\Stock;
 use App\Models\StockItem;
 use App\StockItemStatus;
@@ -68,7 +69,7 @@ final class ManufacturingVerification
 
     /**
      * @param  array<string, mixed>  $item
-     * @param  array{state: string, returnedAt: ?string, qualifiedReceipt: bool}  $evidence
+     * @param  array<string, mixed>  $evidence
      */
     public function verificationBlock(array $item, array $evidence, bool $hasOpen, CarbonImmutable $now): ?string
     {
@@ -82,9 +83,13 @@ final class ManufacturingVerification
         if ($item['verified_at'] !== null || $item['verified_by'] !== null || $item['monthly_earning_id'] !== null) {
             return 'The existing verification or earnings record needs review.';
         }
-        if (! $evidence['qualifiedReceipt'] || $evidence['returnedAt'] === null
+        if ($evidence['state'] !== 'returned_to_company' || ($evidence['holderKind'] ?? null) !== 'company'
+            || ($evidence['hasUnscopedTransfer'] ?? true) || ! $evidence['qualifiedReceipt'] || $evidence['returnedAt'] === null
             || CarbonImmutable::parse($evidence['returnedAt'])->greaterThan($now)) {
-            return 'Verification requires valid item-level collection and current company receipt.';
+            return 'Awaiting Driver collection and confirmed Company return. Worker completion alone is not eligible for Supervisor verification.';
+        }
+        if (! ($evidence['collectionConfirmed'] ?? false) || ! ($evidence['companyReceiptConfirmed'] ?? false)) {
+            return 'Verification requires independent Driver confirmation of collection and authorized Company receiver confirmation of return.';
         }
 
         return $hasOpen ? 'Resolve all open discrepancies before verifying this net.' : null;
@@ -92,11 +97,15 @@ final class ManufacturingVerification
 
     public function report(string $actor, string $itemId, string $submissionId, string $category, string $description): bool
     {
+        if (! in_array($category, ManufacturingDiscrepancyCategory::activeValues(), true)) {
+            throw ValidationException::withMessages(['category' => 'Choose missing item or manufacturing defect for a new report.']);
+        }
+
         return $this->write($actor, $itemId, function (Stock $stock, StockItem $item, CarbonImmutable $now) use ($actor, $itemId, $submissionId, $category, $description): bool {
             $records = DB::table('iomdms.stock_item_discrepancies');
             $values = [
                 'discrepancy_id' => $submissionId, 'stock_item_id' => $itemId, 'reported_by' => $actor,
-                'category' => $category, 'description' => $description, 'status' => 'open', 'reported_at' => $now->toIso8601String(),
+                'category' => $category, 'description' => NetDiscrepancies::description($description), 'report_source' => 'supervisor_report', 'status' => 'open', 'reported_at' => $now->toIso8601String(),
             ];
             $previous = (clone $records)->where('discrepancy_id', $submissionId)->first();
             if ($previous !== null) {
@@ -114,41 +123,27 @@ final class ManufacturingVerification
         });
     }
 
-    public function resolve(string $actor, string $itemId, string $discrepancyId, string $note): bool
+    public function resolve(string $actor, string $itemId, string $discrepancyId, string $note, string $outcome = 'resolved_without_change'): bool
     {
-        return $this->write($actor, $itemId, function (Stock $stock, StockItem $item, CarbonImmutable $now) use ($actor, $itemId, $discrepancyId, $note): bool {
-            $records = DB::table('iomdms.stock_item_discrepancies')->where('stock_item_id', $itemId)->where('discrepancy_id', $discrepancyId);
-            $previous = $records->lockForUpdate()->firstOrFail();
-            if ($previous->status === 'resolved') {
-                if ($previous->resolved_by === $actor && $previous->resolution_note === $note) {
-                    return false;
-                }
-                throw ValidationException::withMessages(['resolution_note' => 'This discrepancy has already been resolved.']);
-            }
-            if ($item->status === StockItemStatus::Verified || CarbonImmutable::parse($previous->reported_at)->greaterThan($now)) {
-                throw ValidationException::withMessages(['resolution_note' => 'This discrepancy requires historical record review.']);
-            }
-            $changes = ['status' => 'resolved', 'resolved_by' => $actor, 'resolution_note' => $note, 'resolved_at' => $now->toIso8601String()];
-            $records->update($changes);
-            $this->audit($actor, 'stock_item_discrepancy_resolved', 'stock_item_discrepancy', $discrepancyId, $now, ['status' => 'open'], $changes);
-
-            return true;
-        });
+        return $this->write($actor, $itemId, fn (Stock $stock, StockItem $item, CarbonImmutable $now): bool => app(NetDiscrepancies::class)->resolve($actor, $stock, $item, $discrepancyId, $note, $outcome));
     }
 
     /** @param Closure(Stock, StockItem, CarbonImmutable): bool $operation */
     private function write(string $actor, string $itemId, Closure $operation): bool
     {
+        app(BusinessClock::class)->assertWritable();
+
         return DB::transaction(function (Connection $db) use ($actor, $itemId, $operation): bool {
             if ($db->transactionLevel() === 1) {
                 $db->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             } elseif ($db->scalar('SHOW transaction_isolation') !== 'read committed') {
                 throw new LogicException('Manufacturing verification requires Read Committed isolation.');
             }
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
 
             $stock = Stock::query()->whereIn('stock_id', StockItem::query()->whereKey($itemId)->select('stock_id'))
                 ->lockForUpdate()->firstOrFail();
-            $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);
+            $today = app(BusinessClock::class)->today();
             $zone = $this->workforce->lockCurrentZoneId($actor, $today);
             abort_unless($zone !== null, 403);
             $workerZone = $this->workforce->lockAllocationWorker($stock->outside_worker_id);

@@ -1,4 +1,5 @@
 import AccountVerificationWarning from '@/components/account-verification-warning';
+import BusinessClockBanner from '@/components/application/business-clock-banner';
 import { usePage } from '@inertiajs/react';
 import { Bell, UserRound } from 'lucide-react';
 import { useState, type PropsWithChildren } from 'react';
@@ -19,7 +20,9 @@ export default function WorkerLayout({ children }: PropsWithChildren) {
               ? 'Security'
               : path === '/worker/stock-custody'
                 ? 'Stock Custody'
-                : 'Worker workspace';
+                : path === '/worker/my-nets'
+                  ? 'My NETs'
+                  : 'Worker workspace';
     const openMore = () => {
         setNotifications(false);
         setMoreOpen(true);
@@ -69,6 +72,7 @@ export default function WorkerLayout({ children }: PropsWithChildren) {
                 className="mx-auto w-full max-w-3xl min-w-0 px-4 pt-6 pb-[calc(6rem_+_env(safe-area-inset-bottom))] sm:px-6"
             >
                 <AccountVerificationWarning />
+                <BusinessClockBanner compact />
                 {children}
             </main>
             <WorkerBottomNavigation />

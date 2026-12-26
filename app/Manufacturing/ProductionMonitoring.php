@@ -119,7 +119,8 @@ final class ProductionMonitoring
             $custody = $this->custody->evidence($rows);
             foreach ($rows as $row) {
                 $state = $custody[$row->item_id]['state'];
-                $recordMetrics($row, fn (ProductionMetrics $metrics) => $metrics->addItem($row, $state, $custody[$row->item_id]['qualifiedReceipt']));
+                $readyForVerification = $this->verification->verificationBlock((array) $row, $custody[$row->item_id], $row->open_discrepancies > 0, CarbonImmutable::now()) === null;
+                $recordMetrics($row, fn (ProductionMetrics $metrics) => $metrics->addItem($row, $state, $readyForVerification));
 
                 if (($zoneId !== null && $row->zone_id !== $zoneId) || ! $this->matches($row, $state, $filters)) {
                     continue;

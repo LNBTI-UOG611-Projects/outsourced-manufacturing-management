@@ -85,6 +85,10 @@ class IomdmsDatabase
             'database/migrations/2026_12_21_064745_replace_rejected_route_status_with_cancelled.php',
             'database/migrations/2026_12_21_091306_simplify_route_optimization_status.php',
             'database/migrations/2026_12_23_034059_add_receiver_verification_to_stock_handovers.php',
+            'database/migrations/2026_12_25_000000_extend_net_manufacturing_workflow.php',
+            'database/migrations/2026_12_25_000001_extend_net_discrepancy_provenance.php',
+            'database/migrations/2026_12_25_000002_create_stock_item_sections.php',
+            'database/migrations/2026_12_25_000003_enforce_sequential_net_stages.php',
         ];
     }
 

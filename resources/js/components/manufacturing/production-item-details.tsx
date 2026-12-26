@@ -47,6 +47,10 @@ type Discrepancy = {
     resolved_at: string | null;
     resolution_note: string | null;
     resolver_name: string | null;
+    resolution_outcome?: string | null;
+    report_source?: string;
+    originating_handover_id?: string | null;
+    recorded_at?: string;
 };
 
 type TransferEvidence = {
@@ -333,13 +337,18 @@ function DiscrepancyDialog({
                                     }
                                 >
                                     <option value="">Select a category</option>
-                                    {Object.entries(categories).map(
-                                        ([value, label]) => (
+                                    {Object.entries(categories)
+                                        .filter(([value]) =>
+                                            [
+                                                'missing_item',
+                                                'manufacturing_defect',
+                                            ].includes(value),
+                                        )
+                                        .map(([value, label]) => (
                                             <option key={value} value={value}>
                                                 {label}
                                             </option>
-                                        ),
-                                    )}
+                                        ))}
                                 </select>
                             </div>
                             <div className="space-y-1">
@@ -699,9 +708,26 @@ export default function ProductionItemDetails({
                                 Reported by {issue.reporter_name} ·{' '}
                                 {time(issue.reported_at)}
                             </p>
+                            {issue.report_source ===
+                                'legacy_reconciliation' && (
+                                <p className="text-xs text-muted-foreground">
+                                    Reconciled from the original receiver
+                                    confirmation; recorded:{' '}
+                                    {time(issue.recorded_at ?? null)}.
+                                </p>
+                            )}
                             {issue.status === 'resolved' && (
                                 <>
                                     <p className="text-sm break-words whitespace-pre-wrap">
+                                        {issue.resolution_outcome && (
+                                            <span className="block text-xs font-medium">
+                                                Decision:{' '}
+                                                {issue.resolution_outcome.replaceAll(
+                                                    '_',
+                                                    ' ',
+                                                )}
+                                            </span>
+                                        )}
                                         {issue.resolution_note}
                                     </p>
                                     <p className="text-xs text-muted-foreground">

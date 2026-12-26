@@ -78,10 +78,12 @@ final class WorkerWeeklyStockController extends Controller
                     ->select('item.item_id', 'item.stock_id', 'item.unique_net_no', 'type.type_name', 'item.status', 'item.progress_percent')
                     ->orderByRaw('length(item.unique_net_no)')->orderBy('item.unique_net_no')->paginate(20);
                 $states = [];
+                $defects = DB::table('iomdms.stock_item_discrepancies')->whereIn('stock_item_id', $items->getCollection()->pluck('item_id'))
+                    ->where('category', 'manufacturing_defect')->where('status', 'open')->pluck('stock_item_id')->all();
                 foreach ($items->getCollection()->groupBy('stock_id') as $stockId => $rows) {
                     $states += $this->custody->states($worker->user_id, $stockId, array_values($rows->map(fn ($item): string => $item->item_id)->all()));
                 }
-                $items->through(function ($item) use ($states, $headers, $counts): array {
+                $items->through(function ($item) use ($states, $headers, $counts, $defects): array {
                     $header = $headers->get($item->stock_id);
                     $count = (int) $counts->get($item->stock_id);
                     $custody = $states[$item->item_id];
@@ -90,6 +92,7 @@ final class WorkerWeeklyStockController extends Controller
                     return [
                         ...(array) $item, 'custody' => $custody,
                         'can_update' => EnableWorkerManufacturingProgress::enabled() && $custody === 'with_worker'
+                            && ! in_array($item->item_id, $defects, true)
                             && $header->status !== StockStatus::Completed && $count === (int) $header->getRawOriginal('planned_quantity')
                             && in_array($item->status, ['planned', 'in_progress'], true),
                     ];
