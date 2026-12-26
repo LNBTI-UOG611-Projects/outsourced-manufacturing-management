@@ -48,17 +48,17 @@ test('only the receiving Driver can verify full partial or missing initial NET r
     $id = $payload['submission_id'];
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $id, 'status' => 'pending', 'receiver_confirmed_by' => null]);
     expect(app(WorkerItemCustody::class)->states($f['worker']->getKey(), $f['stock']->getKey(), $f['items']))->each->toBe('awaiting_delivery');
-    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $f['items'], 'confirmed' => true, 'not_received_confirmed' => true])->assertForbidden();
+    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $f['items'], 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertForbidden();
     $this->actingAs($f['driver'])->getJson(route('stock-receipts.index'))->assertOk()->assertJsonCount(1, 'offers');
     $this->post(route('driver.routes.start', $f['journey']), ['confirmed' => true])->assertSessionHasErrors('operation');
     $this->travel(1)->seconds();
     $selected = array_slice($f['items'], 0, $received);
-    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $selected, 'confirmed' => true, 'not_received_confirmed' => true])->assertRedirect();
+    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $selected, 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect();
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $id, 'status' => $status, 'receiver_confirmed_by' => $f['driver']->getKey()]);
     expect(DB::table('iomdms.stock_handover_items')->where('handover_id', $id)->where('outcome', 'transferred')->count())->toBe($received);
     expect(DB::table('iomdms.stock_handover_items')->where('handover_id', $id)->where('missing', true)->count())->toBe(3 - $received);
     $auditCount = DB::table('iomdms.audit_logs')->count();
-    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $selected, 'confirmed' => true, 'not_received_confirmed' => true])->assertRedirect();
+    $this->post(route('stock-receipts.confirm', $id), ['received_ids' => $selected, 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect();
     expect(DB::table('iomdms.audit_logs')->count())->toBe($auditCount);
     $this->assertDatabaseHas('iomdms.stocks', ['stock_id' => $f['stock']->getKey(), 'status' => 'nets_assigned']);
     expect(DB::table('iomdms.stock_items')->whereIn('item_id', $f['items'])->where('progress_percent', 0)->count())->toBe(3);
@@ -71,7 +71,7 @@ test('pending offers cannot overlap and finalized missing NETs cannot be offered
     $this->actingAs($f['supervisor'])->post($url, $offer)->assertRedirect();
     $this->post($url, receiverOfferPayload($f))->assertSessionHasErrors('operation');
     $this->travel(1)->seconds();
-    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['received_ids' => [$f['items'][0]], 'confirmed' => true, 'not_received_confirmed' => true])->assertRedirect();
+    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['received_ids' => [$f['items'][0]], 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect();
     $this->actingAs($f['supervisor'])->post($url, receiverOfferPayload($f, [$f['items'][0]]))->assertSessionHasErrors('operation');
     $retry = receiverOfferPayload($f, array_slice($f['items'], 1));
     $this->post($url, $retry)->assertSessionHasErrors('operation');
@@ -84,7 +84,7 @@ test('Worker confirmation alone transfers delivered NETs and pending verificatio
     expect(CompanyReceiptFinalization::outstandingRoutes([$f['journey']])[$f['journey']])->toBeTrue();
     $this->actingAs($f['supervisor'])->post(route('supervisor.stock-custody.issue', [$f['journey'], $f['stock']->getKey()]), $offer)->assertRedirect();
     $this->travel(1)->seconds();
-    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['received_ids' => $f['items'], 'confirmed' => true, 'not_received_confirmed' => true])->assertRedirect();
+    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['received_ids' => $f['items'], 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect();
     $this->travel(1)->seconds();
     $this->post(route('driver.routes.start', $f['journey']), ['confirmed' => true])->assertRedirect();
     expect(CarbonImmutable::parse(DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->value('started_at'))
@@ -97,7 +97,7 @@ test('Worker confirmation alone transfers delivered NETs and pending verificatio
     $this->postJson(route('driver.stock-route.visit', [$f['journey'], $f['stop'], 'depart']), ['confirmed' => true])->assertUnprocessable();
     expect(app(WorkerItemCustody::class)->states($f['worker']->getKey(), $f['stock']->getKey(), $f['items']))->each->toBe('awaiting_delivery');
     $this->travel(1)->seconds();
-    $this->actingAs($f['worker'])->post(route('stock-receipts.confirm', $payload['submission_id']), ['received_ids' => [$f['items'][0]], 'confirmed' => true, 'not_received_confirmed' => true])->assertRedirect();
+    $this->actingAs($f['worker'])->post(route('stock-receipts.confirm', $payload['submission_id']), ['received_ids' => [$f['items'][0]], 'confirmed' => true, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect();
     $states = app(WorkerItemCustody::class)->states($f['worker']->getKey(), $f['stock']->getKey(), $f['items']);
     expect($states[$f['items'][0]])->toBe('with_worker');
     expect($states[$f['items'][1]])->toBe('awaiting_delivery');
@@ -147,7 +147,8 @@ test('finalized receiver history cannot be edited or deleted and remains availab
         ->update(['outcome' => 'transferred', 'missing' => false])))->toThrow(QueryException::class);
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $offer['submission_id'], 'status' => 'partial']);
     $this->assertDatabaseHas('iomdms.stock_handover_items', ['handover_id' => $offer['submission_id'], 'stock_item_id' => $f['items'][1], 'missing' => true]);
-    $this->assertDatabaseCount('iomdms.audit_logs', 2);
+    $this->assertDatabaseCount('iomdms.audit_logs', 4);
+    $this->assertDatabaseCount('iomdms.stock_item_discrepancies', 2);
 });
 
 test('25 NET Company receipt finalizes full or explicitly acknowledged partial custody without a repeat request', function (int $received) {
@@ -175,6 +176,7 @@ test('25 NET Company receipt finalizes full or explicitly acknowledged partial c
         $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $offer['submission_id'], 'status' => 'pending']);
     }
     $payload['not_received_confirmed'] = $missing !== [];
+    $payload['missing_description'] = 'The listed NETs were not physically received in this synthetic handover.';
     $this->post(route('stock-receipts.confirm', $offer['submission_id']), $payload)->assertRedirect();
     $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $offer['submission_id'], 'status' => $missing === [] ? 'completed' : 'partial']);
     $this->getJson(route('stock-receipts.index'))->assertOk()->assertJsonCount(0, 'offers');
@@ -278,7 +280,7 @@ test('Driver cards separate Company receipt history from pending and finalized W
     expect($read()['pendingOffers'])->toHaveCount(1)->and($read()['delivered'])->toBe(0);
     $this->travel(1)->seconds();
     $received = array_slice($f['items'], 0, $companyReceived);
-    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $company['submission_id']), ['confirmed' => true, 'received_ids' => $received, 'not_received_confirmed' => true])->assertRedirect()->assertSessionHasNoErrors();
+    $this->actingAs($f['driver'])->post(route('stock-receipts.confirm', $company['submission_id']), ['confirmed' => true, 'received_ids' => $received, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect()->assertSessionHasNoErrors();
     $card = $read();
     expect($card['withDriver'])->toBe($companyReceived)->and($card['delivered'])->toBe(0)
         ->and($card['companyNotReceived'])->toBe(25 - $companyReceived)->and($card['workerNotReceived'])->toBe(0)
@@ -297,7 +299,7 @@ test('Driver cards separate Company receipt history from pending and finalized W
         expect($card['awaitingWorker'])->toBe($companyReceived)->and($card['withDriver'])->toBe($companyReceived)
             ->and($card['delivered'])->toBe(0)->and($card['stopDeliveryReady'])->toBeFalse();
         $this->travel(1)->seconds();
-        $this->actingAs($f['worker'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['confirmed' => true, 'received_ids' => array_slice($received, 0, $workerReceived), 'not_received_confirmed' => true])->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($f['worker'])->post(route('stock-receipts.confirm', $offer['submission_id']), ['confirmed' => true, 'received_ids' => array_slice($received, 0, $workerReceived), 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.'])->assertRedirect()->assertSessionHasNoErrors();
     }
     $before = DB::table('iomdms.route_stop_visits')->where('visit_id', $visit)->first();
     $card = $read();
@@ -347,6 +349,7 @@ test('Worker Stock Custody separates offered NETs from independently verified ho
         $this->assertDatabaseHas('iomdms.stock_handovers', ['handover_id' => $offer['submission_id'], 'status' => 'pending']);
     }
     $body['not_received_confirmed'] = true;
+    $body['missing_description'] = 'The listed NETs were not physically received in this synthetic handover.';
     $this->post(route('stock-receipts.confirm', $offer['submission_id']), $body)->assertRedirect()->assertSessionHasNoErrors();
     $confirmed = $read();
     $card = $confirmed['stocks']['data'][0];

@@ -43,7 +43,7 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'businessClock' => fn () => in_array($user?->getAttributes()['role'] ?? null, ['supervisor', 'delivery_staff'], true) ? app(BusinessClock::class)->metadata() : null,
+            'businessClock' => fn () => in_array($user?->getAttributes()['role'] ?? null, ['supervisor', 'delivery_staff', 'outside_worker'], true) ? app(BusinessClock::class)->metadata() : null,
             'auth' => [
                 'profile_photo_required' => StaffOnboarding::photoRequired(),
                 'user' => $user instanceof User && $user->supportedRole() !== null ? [

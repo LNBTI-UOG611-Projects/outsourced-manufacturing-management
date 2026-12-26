@@ -10,6 +10,16 @@ const statuses = {
     completed: 'Completed',
     cancelled: 'Cancelled',
     verified: 'Verified',
+    partially_completed: 'Partially completed',
+    not_manufactured: 'Not manufactured',
+};
+
+const stockStatuses = {
+    planned: 'Planned',
+    nets_assigned: 'NETs assigned',
+    in_progress: 'In progress',
+    completed: 'Completed',
+    cancelled: 'Cancelled',
 };
 
 type Props = {
@@ -18,7 +28,7 @@ type Props = {
         zone_name: string;
         week_start_date: string;
         planned_quantity: number;
-        status: Exclude<keyof typeof statuses, 'verified'>;
+        status: keyof typeof stockStatuses;
     };
     breakdown: { net_type_id: string; type_name: string; item_count: number }[];
     items: {
@@ -27,7 +37,7 @@ type Props = {
             unique_net_no: string;
             type_name: string;
             applied_unit_price: string;
-            status: Exclude<keyof typeof statuses, 'cancelled'>;
+            status: keyof typeof statuses;
             progress_percent: number;
         }[];
         total: number;
@@ -76,7 +86,7 @@ export default function WeeklyStockItems({
                         </time>
                     </p>
                 </div>
-                <Badge variant="outline">{statuses[stock.status]}</Badge>
+                <Badge variant="outline">{stockStatuses[stock.status]}</Badge>
             </header>
             <dl className="grid grid-cols-3 divide-x rounded-lg border bg-card text-card-foreground">
                 {[

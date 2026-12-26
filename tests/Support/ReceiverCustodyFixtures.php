@@ -31,7 +31,7 @@ function confirmCustodyOffer(TestCase $test, string $id, User $receiver, array $
 {
     CarbonImmutable::setTestNow(CarbonImmutable::now()->addMicrosecond());
     $test->actingAs($receiver)->post(route('stock-receipts.confirm', $id), [
-        'confirmed' => true, 'received_ids' => $received, 'not_received_confirmed' => true,
+        'confirmed' => true, 'received_ids' => $received, 'not_received_confirmed' => true, 'missing_description' => 'The listed NETs were not physically received in this synthetic handover.',
     ])->assertRedirect()->assertSessionHasNoErrors();
 }
 

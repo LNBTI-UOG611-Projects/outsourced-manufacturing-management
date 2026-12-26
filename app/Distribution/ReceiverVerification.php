@@ -6,6 +6,8 @@ use App\Actions\StaffOnboarding;
 use App\BusinessClock;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Manufacturing\HandoverManufacturing;
+use App\Manufacturing\NetDiscrepancies;
+use App\Manufacturing\NetManufacturingLifecycle;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
 use App\Models\Stock;
@@ -104,7 +106,7 @@ final class ReceiverVerification
     {
         app(BusinessClock::class)->assertWritable();
         $data = $request->validate(['confirmed' => ['required', 'accepted'], 'received_ids' => ['present', 'array', 'list', 'max:'.Stock::MAX_PLANNED_QUANTITY],
-            'not_received_confirmed' => ['sometimes', 'boolean'], 'received_ids.*' => ['required', 'uuid', 'distinct:ignore_case']]);
+            'not_received_confirmed' => ['sometimes', 'boolean'], 'missing_description' => ['nullable', 'string', 'max:2000'], 'received_ids.*' => ['required', 'uuid', 'distinct:ignore_case']]);
         $received = array_map(strtolower(...), $data['received_ids']);
         sort($received, SORT_STRING);
 
@@ -176,6 +178,8 @@ final class ReceiverVerification
                 $snapshots[$item->item_id] = $snapshot;
             }
             $at = $now->format('Y-m-d H:i:s.uP');
+            $missing = array_values(array_diff($offered, $received));
+            $explanation = $missing === [] ? '' : NetDiscrepancies::description((string) $request->input('missing_description', ''), 'missing_description');
             $outcomes = [];
             foreach ($offered as $itemId) {
                 $accepted = in_array($itemId, $received, true);
@@ -188,6 +192,12 @@ final class ReceiverVerification
             DB::table('iomdms.stock_handovers')->where('handover_id', $id)->update([
                 'status' => $status, 'handover_date' => $at, 'receiver_confirmed_by' => $actor->getKey(), 'receiver_confirmed_at' => $at,
             ]);
+            if ($missing !== []) {
+                app(NetDiscrepancies::class)->receipt($header, $missing, $explanation, $at);
+            }
+            if ($header->type === 'driver_to_worker') {
+                app(NetManufacturingLifecycle::class)->accept($stock, $actor->getKey(), $received, $id, $at);
+            }
             DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $actor->getKey(), 'entity_type' => 'stock_handover', 'entity_id' => $id,
                 'action' => 'stock_'.$header->type, 'timestamp' => $at, 'old_values' => json_encode(['status' => 'pending'], JSON_THROW_ON_ERROR),
                 'new_values' => json_encode(array_replace($facts, ['status' => $status, 'outcomes' => $outcomes, 'snapshots' => $snapshots,

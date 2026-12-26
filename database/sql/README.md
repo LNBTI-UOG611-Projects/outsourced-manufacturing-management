@@ -4,11 +4,11 @@
 
 `IOMDMS_bootstrap_schema_v1.sql` preserves the historical SQL-first domain bootstrap (35 domain tables) byte-for-byte. Fresh initialization imports **only this versioned bootstrap**, then runs the migration manifest.
 
-`IOMDMS_confirmed_schema.sql` is now the readable, complete latest schema reference/full-install snapshot. `IOMDMS_current_schema.sql` is the PostgreSQL schema-only export of the same final structure. Both include the revised identity, assignment, qualification and stock structure, plus framework migration/password-reset tables. They contain no application data or migration ledger rows.
+`IOMDMS_confirmed_schema.sql` and `IOMDMS_current_schema.sql` retain the shared baseline schema references from before the NET manufacturing extension. The former is the readable full-install reference, and the latter is a PostgreSQL schema-only export. They contain no application data or migration ledger rows. Migrations 17–20 below are additionally required for the new backend; these preserved snapshots are not substitutes for the complete migration manifest.
 
 **Do not import either final snapshot before the existing migrations.** Doing so applies structural changes twice. Do not import these references into existing databases. Use the initializer for a fresh installation and versioned migrations for upgrades; the final snapshots are not a replacement for migration-ledger initialization.
 
-The sixteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+The twenty migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -26,6 +26,22 @@ The sixteen migration paths in `App\Actions\IomdmsDatabase::migrations()` are th
 14. `2026_12_21_064745_replace_rejected_route_status_with_cancelled`.
 15. `2026_12_21_091306_simplify_route_optimization_status`.
 16. `2026_12_23_034059_add_receiver_verification_to_stock_handovers`.
+17. `2026_12_25_000000_extend_net_manufacturing_workflow`.
+18. `2026_12_25_000001_extend_net_discrepancy_provenance`.
+19. `2026_12_25_000002_create_stock_item_sections`.
+20. `2026_12_25_000003_enforce_sequential_net_stages`.
+
+Migrations 17–18 extend the 16-migration baseline with seven NET manufacturing states, Driver/Worker discrepancy reporters, exact originating handover-item linkage, structured Supervisor inspection outcomes and immutable discrepancy history. Apply both in order before deploying the updated receipt service. Existing data is preserved; historical shortages are not reconciled automatically. Original bootstrap and existing reference exports remain unchanged in this increment; ordered migrations are authoritative for the extension.
+
+See [NET manufacturing foundation](../../docs/testing/net-manufacturing-foundation.md) for status rules, targeted commands and the read-only-by-default, isolated demo reconciliation tool. No migration or reconciliation was executed on shared Neon or preserved manual databases. The isolated journey demo later received migrations 17–19 after separate approval; reconciliation was not part of that upgrade.
+
+Migration 19 adds `iomdms.stock_item_sections`: one row per NET, five stored percentages, revision/submission protection and deferred aggregate-consistency constraints. Migration 20 restricts those values to consecutive binary stages. The resulting schema has 36 domain tables. No invented section values are backfilled for existing progress. See [Worker My NETs implementation and testing](../../docs/testing/worker-my-nets-test-report.md) for legacy handling and deployment requirements. Apply outstanding migrations 17–20 in order, only after approval for the verified target. No missing-NET reconciliation is included in migration execution.
+
+The revised manufacturing requirement supersedes independent section editing. Migration 20 adds a validated binary/prefix CHECK: each stage is 0 or 100, ordered Top → Left side → Back → Right side → Bottom, with no gaps. Existing aggregate guards then enforce exact 20% increments. It stops without converting records if fractional or non-sequential section rows exist. Review those records explicitly rather than discarding history. Historical aggregate-only progress remains unchanged and is never reconstructed into invented stages. Migration 20 was tested only on local `iomdms_test`; it has not been applied to the browser demo. The demo now has migrations 17–19 and its private manufacturing flag enabled following separate approval. After backup, exact target verification and approval, apply only outstanding migration 20:
+
+```powershell
+php artisan --env=journey-demo.local migrate --database=pgsql --path=database/migrations/2026_12_25_000003_enforce_sequential_net_stages.php
+```
 
 ## Receiver-verified issuance (migration 16)
 
@@ -47,8 +63,7 @@ committed synthetic fixtures and guarded cleanup exclusively in `iomdms_test`.
 New company-to-Driver and Driver-to-Worker handovers start as `pending` offers.
 They do not transfer custody. The authenticated recipient independently records
 the received NET IDs; unchecked offered NETs are recorded as missing and stay
-with the sender. Missing NETs may be offered again after the earlier receipt is
-finalized. One pending offer per NET is protected by a partial unique index.
+with the sender. Finalized Company shortages cannot be re-offered in the current delivery workflow. Migration 18 requires a meaningful explanation and atomically creates OPEN, uniquely linked missing-item reports. One pending offer per NET is protected by a partial unique index.
 Stock delivery counts come from verified item custody, independently of stock
 manufacturing status and progress. A stock is delivered only after every NET has
 been confirmed by its Worker.

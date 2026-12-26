@@ -40,10 +40,12 @@ export default function PendingStockReceipts({
     providedOffers,
     compact = false,
     hideHeading = false,
+    compactButtonLabel,
 }: {
     providedOffers?: Offer[];
     compact?: boolean;
     hideHeading?: boolean;
+    compactButtonLabel?: string;
 } = {}) {
     const { pendingStockReceipts: pageOffers, auth } = usePage<{
         pendingStockReceipts?: Offer[];
@@ -66,6 +68,7 @@ export default function PendingStockReceipts({
         received_ids: [] as string[],
         confirmed: false,
         not_received_confirmed: false,
+        missing_description: '',
     });
     const isDriver = auth?.user?.role === 'delivery_staff';
     const notReceived =
@@ -151,7 +154,12 @@ export default function PendingStockReceipts({
             setReviewPartial(true);
             return;
         }
-        if (isPartial && !form.data.not_received_confirmed) return;
+        if (
+            isPartial &&
+            (!form.data.not_received_confirmed ||
+                form.data.missing_description.trim().length < 10)
+        )
+            return;
         form.post(
             StockReceiptController.confirm.url({
                 handover: detail.handover_id,
@@ -215,7 +223,7 @@ export default function PendingStockReceipts({
                         aria-label={`Verify receipt for ${offer.worker_name}, offer ${index + 1} of ${currentOffers.length}`}
                     >
                         <PackageCheck className="size-4" aria-hidden="true" />
-                        Verify Receipt
+                        {compactButtonLabel ?? 'Verify Receipt'}
                         {currentOffers.length > 1 ? ` (${index + 1})` : ''}
                     </Button>
                 ) : (
@@ -394,6 +402,8 @@ export default function PendingStockReceipts({
                                                                           ),
                                                                 confirmed: false,
                                                                 not_received_confirmed: false,
+                                                                missing_description:
+                                                                    '',
                                                             })
                                                         }
                                                     />
@@ -427,6 +437,8 @@ export default function PendingStockReceipts({
                                                                       ),
                                                             confirmed: false,
                                                             not_received_confirmed: false,
+                                                            missing_description:
+                                                                '',
                                                         })
                                                     }
                                                 >
@@ -543,6 +555,29 @@ export default function PendingStockReceipts({
                                                 ? 'The listed NETs were not physically received. They remain with the Driver and do not become your responsibility.'
                                                 : 'This confirms that you did not physically receive the listed NETs from the Company. Those NETs will remain in Company custody and will not become your responsibility.'}
                                         </p>
+                                        <div className="space-y-2">
+                                            <Label htmlFor="missing-net-explanation">
+                                                What was not received?
+                                            </Label>
+                                            <textarea
+                                                className="min-h-24 w-full rounded-lg border border-ash-200 bg-white p-3 text-sm text-brand-blue focus:border-brand-blue focus:outline-none"
+                                                id="missing-net-explanation"
+                                                value={
+                                                    form.data
+                                                        .missing_description
+                                                }
+                                                maxLength={2000}
+                                                minLength={10}
+                                                disabled={form.processing}
+                                                onChange={(event) =>
+                                                    form.setData(
+                                                        'missing_description',
+                                                        event.target.value,
+                                                    )
+                                                }
+                                                placeholder="Explain which NETs were not physically received."
+                                            />
+                                        </div>
                                         <div className="flex items-start gap-3 rounded-lg bg-brand-blue-light p-3">
                                             <Checkbox
                                                 id="not-received-confirmed"
@@ -628,8 +663,10 @@ export default function PendingStockReceipts({
                                             form.processing ||
                                             !form.data.confirmed ||
                                             (reviewPartial &&
-                                                !form.data
-                                                    .not_received_confirmed)
+                                                (!form.data
+                                                    .not_received_confirmed ||
+                                                    form.data.missing_description.trim()
+                                                        .length < 10))
                                         }
                                     >
                                         {form.processing

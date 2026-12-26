@@ -33,7 +33,7 @@ final class HandoverManufacturing
 
         return match ($snapshot['status'] ?? null) {
             'planned' => $snapshot['progress'] === 0 && $snapshot['completed_at'] === null,
-            'in_progress' => $snapshot['progress'] > 0 && $snapshot['progress'] < 100 && $snapshot['completed_at'] === null,
+            'in_progress' => $snapshot['progress'] >= 0 && $snapshot['progress'] < 100 && $snapshot['completed_at'] === null,
             'completed' => $snapshot['progress'] === 100 && self::completedBy($snapshot['completed_at'], $at),
             default => false,
         };

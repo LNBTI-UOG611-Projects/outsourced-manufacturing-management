@@ -25,6 +25,7 @@ function verificationTransfer(array $fixture, string $depth = 'returned', array 
         return $transport;
     }
     workerManufacturingDelivery($fixture, [$item => 'transferred'], [
+        'protocol_version' => 1,
         'type' => 'worker_to_driver', 'from_user_id' => $fixture['worker']->user_id, 'to_user_id' => $transport['driver'],
         ...$collectionOverrides,
     ], $transport, '2026-12-07T08:00:00+05:30');
@@ -32,6 +33,7 @@ function verificationTransfer(array $fixture, string $depth = 'returned', array 
         return $transport;
     }
     workerManufacturingDelivery($fixture, [$item => 'transferred'], [
+        'protocol_version' => 1,
         'type' => 'driver_to_company', 'route_stop_visit_id' => null, 'to_user_id' => $fixture['manager']->user_id,
         ...$returnOverrides,
     ], $transport, '2026-12-07T08:15:00+05:30');

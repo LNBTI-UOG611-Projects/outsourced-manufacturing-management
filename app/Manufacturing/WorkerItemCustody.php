@@ -31,7 +31,7 @@ final class WorkerItemCustody
 
     /**
      * @param  iterable<stdClass>  $items  Item id, parent id, worker id and completion timestamp.
-     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string, holder: ?string, dispatchAssignment: ?string, dispatchedAt: ?string, latestTransferAt: ?string, deliveryVisitStatus: ?string, hasUnscopedTransfer: bool, holderKind: ?string, holdingAssignment: ?string, dispatchClass: ?string, collectionClass: ?string, receiptClass: ?string, qualifiedReceipt: bool, collectionSnapshot: ?array<string, mixed>, receiptSnapshot: ?array<string, mixed>, dispatchSnapshot: ?array<string, mixed>, latestCollectionOutcome: ?string}>
+     * @return array<string, array{state: string, worker_state: 'awaiting_delivery'|'with_worker'|'transferred_away'|'needs_review', deliveredAt: ?string, collectedAt: ?string, returnedAt: ?string, holder: ?string, dispatchAssignment: ?string, dispatchedAt: ?string, latestTransferAt: ?string, deliveryVisitStatus: ?string, hasUnscopedTransfer: bool, holderKind: ?string, holdingAssignment: ?string, dispatchClass: ?string, collectionClass: ?string, receiptClass: ?string, qualifiedReceipt: bool, collectionConfirmed: bool, companyReceiptConfirmed: bool, collectionSnapshot: ?array<string, mixed>, receiptSnapshot: ?array<string, mixed>, dispatchSnapshot: ?array<string, mixed>, latestCollectionOutcome: ?string}>
      */
     public function evidence(iterable $items): array
     {
@@ -58,6 +58,7 @@ final class WorkerItemCustody
             $holderKind = $holdingAssignment = $dispatchClass = $collectionClass = $receiptClass = null;
             $dispatchSnapshot = $collectionSnapshot = $receiptSnapshot = null;
             $qualifiedReceipt = false;
+            $collectionConfirmed = $companyReceiptConfirmed = false;
             $latestCollectionOutcome = null;
             $dispatchedAt = $dispatchAssignment = $deliveryVisitStatus = null;
             $workerState = 'awaiting_delivery';
@@ -102,6 +103,7 @@ final class WorkerItemCustody
                     $deliveredAt = $event->handover_date;
                     $deliveryVisitStatus = $event->visit_status;
                     $collectedAt = $returnedAt = $latestCollectionOutcome = null;
+                    $collectionConfirmed = $companyReceiptConfirmed = false;
                 } elseif ($event->type === 'worker_to_driver') {
                     $holderKind = 'driver';
                     $holdingAssignment = $event->route_assignment_id;
@@ -114,6 +116,8 @@ final class WorkerItemCustody
                     }
                     $collectedAt = $event->handover_date;
                     $returnedAt = null;
+                    $collectionConfirmed = $this->receiverConfirmedTransfer($event, $facts, $workerId, $time, $snapshot);
+                    $companyReceiptConfirmed = false;
                 } elseif ($event->type === 'driver_to_company') {
                     $receiptClass = $snapshot['classification'] ?? 'legacy_completed';
                     $expected = match ($collectionClass) {
@@ -134,6 +138,7 @@ final class WorkerItemCustody
                     $holderKind = 'company';
                     $holdingAssignment = null;
                     $returnedAt = $event->handover_date;
+                    $companyReceiptConfirmed = $this->receiverConfirmedTransfer($event, $facts, $workerId, $time, $snapshot);
                 } elseif ($event->type === 'company_to_driver') {
                     if ($snapshot !== null) {
                         $newClass = $snapshot['classification'];
@@ -156,6 +161,7 @@ final class WorkerItemCustody
                     $deliveredAt = $deliveryVisitStatus = $collectedAt = $returnedAt = null;
                     $collectionClass = $receiptClass = $collectionSnapshot = $receiptSnapshot = null;
                     $qualifiedReceipt = false;
+                    $collectionConfirmed = $companyReceiptConfirmed = false;
                 }
                 $workerState = $holder === $workerId ? 'with_worker' : ($deliveredAt !== null ? 'transferred_away' : 'awaiting_delivery');
             }
@@ -181,7 +187,7 @@ final class WorkerItemCustody
             };
             $qualifiedReceipt = $qualifiedReceipt && $state === 'returned_to_company';
             $result[$id] = compact('state', 'deliveredAt', 'collectedAt', 'returnedAt', 'holder', 'dispatchAssignment', 'dispatchedAt', 'deliveryVisitStatus',
-                'holderKind', 'holdingAssignment', 'dispatchClass', 'collectionClass', 'receiptClass', 'qualifiedReceipt', 'collectionSnapshot', 'receiptSnapshot', 'dispatchSnapshot', 'latestCollectionOutcome')
+                'holderKind', 'holdingAssignment', 'dispatchClass', 'collectionClass', 'receiptClass', 'qualifiedReceipt', 'collectionConfirmed', 'companyReceiptConfirmed', 'collectionSnapshot', 'receiptSnapshot', 'dispatchSnapshot', 'latestCollectionOutcome')
                 + ['worker_state' => $workerState, 'latestTransferAt' => $lastTransfer?->format('Y-m-d H:i:s.uP'), 'hasUnscopedTransfer' => $unscoped !== null];
         }
 
@@ -263,6 +269,24 @@ final class WorkerItemCustody
         $decoded = $event->facts === null ? [] : json_decode($event->facts, true, flags: JSON_THROW_ON_ERROR);
 
         return is_array($decoded) ? $decoded : [];
+    }
+
+    /** Existing receiver-authenticated collection/receipt audits and native receiver verification are evidence, not offers. */
+    /** @param array<string, mixed> $facts */
+    private function receiverConfirmedTransfer(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
+    {
+        if ($event->outcome !== 'transferred' || ! in_array($event->status, ['completed', 'partial'], true)) {
+            return false;
+        }
+        if ((int) $event->protocol_version === 1 && $event->receiver_confirmed_by === $event->to_user_id
+            && $event->verification_required && $event->verified_by === $event->to_user_id
+            && HandoverManufacturing::sameTime($event->receiver_confirmed_at, $event->handover_date)
+            && HandoverManufacturing::sameTime($event->verified_at, $event->handover_date)) {
+            return true;
+        }
+
+        return in_array($facts['operation'] ?? null, ['collection', 'receipt'], true)
+            && $this->validRecordedEvidence($event, $facts, $worker, $time, $snapshot);
     }
 
     /** @param array<string, mixed> $facts */

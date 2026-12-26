@@ -23,6 +23,9 @@ export const manufacturingLabels = {
     in_progress: 'In progress',
     completed: 'Completed',
     verified: 'Verified',
+    partially_completed: 'Partially completed',
+    not_manufactured: 'Not manufactured',
+    cancelled: 'Cancelled',
 };
 
 export const custodyLabels = {

@@ -72,3 +72,62 @@ test('inconsistent custody never presents verified ownership as the main state',
         'Custody Needs Review',
     );
 });
+
+test('previous Worker-held stock is collection-ready without inventing a collection offer', () => {
+    const card = {
+        ...empty,
+        withWorker: 25,
+        received: 25,
+        isPreviousWeek: true,
+    };
+    assert.equal(workerStockState(card).current, 'Awaiting Driver Collection');
+    assert.equal(workerStockState(card).next, 'Collection Coming Soon');
+    assert.equal(card.withWorker, 25);
+});
+
+test('pending outgoing verification retains Worker custody and takes priority over collection readiness', () => {
+    const card = {
+        ...empty,
+        withWorker: 25,
+        received: 25,
+        pendingDriver: 25,
+        isPreviousWeek: true,
+    };
+    assert.equal(workerStockState(card).current, 'Pending Driver Verification');
+    assert.equal(card.withWorker, 25);
+});
+
+test('partial and complete Driver-confirmed collections have distinct states', () => {
+    assert.equal(
+        workerStockState({
+            ...empty,
+            withWorker: 1,
+            collected: 24,
+            withDriver: 24,
+        }).current,
+        'Partially Collected',
+    );
+    assert.equal(
+        workerStockState({ ...empty, collected: 25, withDriver: 25 }).current,
+        'Collected by Driver',
+    );
+    assert.equal(
+        workerStockState({ ...empty, collected: 25, atCompany: 25 }).current,
+        'With Company',
+    );
+});
+
+test('current completed NETs are awaiting collection while future unreceived stock is awaiting delivery', () => {
+    assert.equal(
+        workerStockState({
+            ...empty,
+            withWorker: 25,
+            manufacturing: { completed: 25, verified: 0 },
+        }).current,
+        'Awaiting Driver Collection',
+    );
+    assert.equal(
+        workerStockState({ ...empty, isPreviousWeek: false }).current,
+        'Awaiting Delivery',
+    );
+});

@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { House, PackageCheck } from 'lucide-react';
+import { House, PackageCheck, Hammer } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { dashboard } from '@/routes/worker';
 export default function WorkerBottomNavigation() {
@@ -9,7 +9,7 @@ export default function WorkerBottomNavigation() {
             aria-label="Worker navigation"
             className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#0f2340] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-white"
         >
-            <div className="mx-auto grid w-full max-w-3xl grid-cols-2 gap-1">
+            <div className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1">
                 {[
                     {
                         title: 'Home',
@@ -21,8 +21,14 @@ export default function WorkerBottomNavigation() {
                         title: 'Stock Custody',
                         href: '/worker/stock-custody',
                         icon: PackageCheck,
+                        active: path === '/worker/stock-custody',
+                    },
+                    {
+                        title: 'My NETs',
+                        href: '/worker/my-nets',
+                        icon: Hammer,
                         active:
-                            path === '/worker/stock-custody' ||
+                            path === '/worker/my-nets' ||
                             path.startsWith('/worker/weekly-stock'),
                     },
                 ].map((item) => (

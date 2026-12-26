@@ -18,8 +18,11 @@ import { index, progress } from '@/routes/worker/weekly-stock';
 const statuses = {
     planned: 'Manufacturing not started',
     in_progress: 'Manufacturing in progress',
-    completed: 'Completed · Awaiting verification',
+    completed: 'Manufacturing Completed',
     verified: 'Verified',
+    partially_completed: 'Partially completed',
+    not_manufactured: 'Not manufactured',
+    cancelled: 'Cancelled',
 };
 
 type Item = {
