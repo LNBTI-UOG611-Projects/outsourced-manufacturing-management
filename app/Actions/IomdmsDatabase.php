@@ -89,6 +89,8 @@ class IomdmsDatabase
             'database/migrations/2026_12_25_000001_extend_net_discrepancy_provenance.php',
             'database/migrations/2026_12_25_000002_create_stock_item_sections.php',
             'database/migrations/2026_12_25_000003_enforce_sequential_net_stages.php',
+            'database/migrations/2026_12_26_000000_protect_receiver_verified_worker_collections.php',
+            'database/migrations/2026_12_26_000001_protect_receiver_verified_company_returns.php',
         ];
     }
 

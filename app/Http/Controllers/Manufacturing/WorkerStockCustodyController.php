@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Manufacturing;
 use App\BusinessClock;
 use App\Distribution\DriverHandovers;
 use App\Distribution\DriverHandoverWeeks;
+use App\Distribution\PreviousStockCollection;
 use App\Distribution\ReceiverVerification;
 use App\Http\Controllers\Controller;
 use App\Manufacturing\DeliveryStockPlanning;
@@ -32,6 +33,7 @@ final class WorkerStockCustodyController extends Controller
     {
         $worker = $receipts->actor($request);
         abort_unless($worker->supportedRole() === UserRole::Worker, 403);
+        $collections = app(PreviousStockCollection::class)->workerContexts($worker->getKey());
         $day = (int) DB::table('iomdms.outside_workers as w')->join('iomdms.zones as z', 'z.zone_id', '=', 'w.zone_id')->where('w.user_id', $worker->getKey())->value('z.delivery_day');
         $stocks = DB::table('iomdms.stocks as s')->leftJoin('iomdms.net_types as n', 'n.net_type_id', '=', 's.net_type_id')
             ->where('s.outside_worker_id', $worker->getKey())->where('s.status', '<>', 'cancelled')->orderByDesc('s.week_start_date')->orderBy('s.stock_id')
@@ -77,7 +79,7 @@ final class WorkerStockCustodyController extends Controller
             ->whereIn('line.handover_id', $outgoing->pluck('handover_id'))->orderBy('i.unique_net_no')->get(['line.*', 'i.unique_net_no'])->groupBy('handover_id');
         $issues = DB::table('iomdms.stock_item_discrepancies as d')->join('iomdms.stock_items as i', 'i.item_id', '=', 'd.stock_item_id')
             ->whereIn('i.stock_id', $stockIds)->where('d.status', 'open')->orderByDesc('d.reported_at')->get(['i.stock_id', 'i.unique_net_no', 'd.stock_item_id', 'd.category', 'd.description', 'd.reported_at', 'd.status'])->groupBy('stock_id');
-        $pager->setCollection($pager->getCollection()->map(function ($stock) use ($worker, $offers, $lines, $byStock, $evidence, $pending, $outgoing, $collectionLines, $issues, $periods): array {
+        $pager->setCollection($pager->getCollection()->map(function ($stock) use ($worker, $offers, $lines, $byStock, $evidence, $pending, $outgoing, $collectionLines, $issues, $periods, $collections): array {
             $stockOffers = $offers->where('stock_id', $stock->stock_id);
             $stockItems = $byStock->get($stock->stock_id, collect());
             $offered = $awaiting = $latest = $receiptTimes = [];
@@ -135,7 +137,7 @@ final class WorkerStockCustodyController extends Controller
                     $state = $evidence[$line->stock_item_id];
                     if ($offer->status === 'pending' && $offer->receiver_confirmed_at === null && $line->outcome === 'pending') {
                         $awaitingDriver[] = $line->unique_net_no;
-                        if ($validAssignment && (int) $offer->protocol_version === 1 && $line->verification_required && $state['worker_state'] === 'with_worker' && $state['holder'] === $worker->getKey() && ! $state['hasUnscopedTransfer']) {
+                        if ($validAssignment && in_array((int) $offer->protocol_version, [1, 2], true) && $line->verification_required && $state['worker_state'] === 'with_worker' && $state['holder'] === $worker->getKey() && ! $state['hasUnscopedTransfer']) {
                             $pendingDriver[$line->stock_item_id] = true;
                         }
                     } elseif ($state['state'] !== 'needs_review' && ! $state['hasUnscopedTransfer'] && (DriverHandovers::confirmedOutcome($offer, $line, $offer->to_user_id)
@@ -174,7 +176,8 @@ final class WorkerStockCustodyController extends Controller
                 'planned_quantity' => (int) $stock->planned_quantity, 'offered' => count($offered), 'withWorker' => $held,
                 'awaitingWorker' => count($awaiting), 'notReceived' => $notReceived, 'needsReview' => $needsReview,
                 'received' => $received, 'withDriver' => $withDriver, 'atCompany' => $atCompany, 'collected' => $collected, 'pendingDriver' => count($pendingDriver),
-                'isPreviousWeek' => $stock->week_start_date < $periods['current']['start'], 'collectionAvailable' => false,
+                'isPreviousWeek' => $stock->week_start_date < $periods['current']['start'], 'collectionAvailable' => isset($collections[$stock->stock_id]),
+                'collection' => $collections[$stock->stock_id] ?? null,
                 'manufacturing' => $manufacturing, 'openDiscrepancies' => $open->map(fn ($issue): array => (array) $issue)->values()->all(),
                 'collectionHistory' => array_reverse($collectionHistory),
                 'pendingOffers' => $pending->where('stock_id', $stock->stock_id)->values()->all(), 'receiptHistory' => array_reverse($history)];

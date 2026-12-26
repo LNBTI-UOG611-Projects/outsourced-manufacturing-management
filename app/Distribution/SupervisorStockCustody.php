@@ -179,6 +179,11 @@ final class SupervisorStockCustody
         }
 
         return ['zone' => $zone, 'weeks' => $selection['weeks'], 'viewingPeriod' => $selection['viewingPeriod'],
+            'pendingCompanyReturns' => array_values(array_filter(app(ReceiverVerification::class)->pending($request), fn ($offer): bool => $selected !== null
+                ? $offer['route_assignment_id'] === $selected->assign_id
+                : ($filters['week'] === 'all' || ($selection['viewingPeriod'] !== null && $offer['schedule_date'] >= $selection['viewingPeriod']['start'] && $offer['schedule_date'] < $selection['viewingPeriod']['end'])))),
+            'companyReturn' => $selected === null ? null : app(CompanyStockReturn::class)->read($selected),
+            'collectionStocks' => $selected === null ? [] : app(PreviousStockCollection::class)->routeCards($selected, $filters['search']),
             'filters' => ['search' => $filters['search'], 'week' => $filters['week'], 'week_start' => $filters['week_start'], 'assignment' => $routeId, 'mode' => $mode],
             'routes' => $routes->map(fn (stdClass $row): array => ['assign_id' => $row->assign_id, 'route_name' => $row->route_name, 'driver_name' => $row->driver_name, 'vehicle_number' => $row->vehicle_number, 'schedule_date' => $row->schedule_date])->all(),
             'selectedRoute' => $selected === null ? null : ['assign_id' => $selected->assign_id, 'route_name' => $selected->route_name, 'driver_name' => $selected->driver_name, 'vehicle_number' => $selected->vehicle_number, 'schedule_date' => $selected->schedule_date, 'can_issue' => $ready], 'stocks' => $stocks];

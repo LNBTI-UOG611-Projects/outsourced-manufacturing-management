@@ -8,7 +8,11 @@ export type CustodyCounts = {
 export type CustodyReceipt = {
     handover_id: string;
     assignment_id: string;
-    type: 'company_to_driver' | 'driver_to_worker';
+    type:
+        | 'company_to_driver'
+        | 'driver_to_worker'
+        | 'worker_to_driver'
+        | 'driver_to_company';
     status: string;
     offered_at: string | null;
     confirmed_at: string | null;

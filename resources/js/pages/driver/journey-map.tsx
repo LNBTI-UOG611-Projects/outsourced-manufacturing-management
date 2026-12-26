@@ -8,6 +8,7 @@ import { Head, Link, useForm, usePoll, usePage } from '@inertiajs/react';
 import { ArrowLeft, LocateFixed } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import CompanyReturnPanel from '@/components/application/company-return-panel';
 import {
     Dialog,
     DialogContent,
@@ -30,6 +31,7 @@ export default function DriverMap({
     company,
     filters,
     simulationAllowed,
+    companyReturn,
 }: DriverJourneyProps) {
     useDriverRouteSelection(filters);
     const { start: startPolling, stop: stopPolling } = usePoll(
@@ -230,14 +232,16 @@ export default function DriverMap({
                         : current
                           ? `Stop ${current.stop_sequence}: ${current.worker_name}`
                           : allStopsCompleted
-                            ? `All Stops Completed ? ${selectedRoute.completed_stops}/${stops.length}`
+                            ? `All Worker Stops Completed — ${selectedRoute.completed_stops}/${stops.length}`
                             : 'No pending destination'}
                 </h2>
                 <p className="text-xs text-ash-600">
                     {selectedRoute.status === 'completed'
                         ? 'Read-only route using saved Worker locations.'
                         : allStopsCompleted
-                          ? 'All delivery stops are complete. Finish this journey when ready.'
+                          ? (companyReturn?.totals.with_driver ?? 0) > 0
+                              ? `${companyReturn?.totals.with_driver} collected NETs remain with Driver. Return to Company and obtain independent Supervisor receipt.`
+                              : 'All delivery stops are complete. Finish this journey when ready.'
                           : current?.status === 'arrived'
                             ? 'Arrival recorded. Continue to NET handover.'
                             : 'Follow the approved stop sequence. Arrival does not complete the stop.'}
@@ -267,7 +271,8 @@ export default function DriverMap({
                     </dl>
                 )}
                 {allStopsCompleted &&
-                    selectedRoute.status === 'in_progress' && (
+                    selectedRoute.status === 'in_progress' &&
+                    selectedRoute.can_finish === true && (
                         <Button
                             className="w-full bg-emerald-700 text-white hover:bg-emerald-800 dark:hover:bg-emerald-800"
                             onClick={() => setFinishOpen(true)}
@@ -276,6 +281,15 @@ export default function DriverMap({
                             Finish Journey
                         </Button>
                     )}
+                {companyReturn && allStopsCompleted && (
+                    <CompanyReturnPanel
+                        data={companyReturn}
+                        assignment={selectedRoute.assign_id}
+                        canArrive={selectedRoute.status === 'in_progress'}
+                        simulationAllowed={simulationAllowed}
+                        readOnly={selectedRoute.status === 'completed'}
+                    />
+                )}
                 {Object.values(finishForm.errors).map((error) => (
                     <p
                         key={error}

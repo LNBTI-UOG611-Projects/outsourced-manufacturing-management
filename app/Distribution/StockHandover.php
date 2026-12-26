@@ -189,6 +189,9 @@ final class StockHandover
                     if (! $deliveryReady) {
                         $this->routes->invalid('Finalize every Worker receipt and resolve all Driver-held NETs for this stop before completing it.');
                     }
+                    if (! app(PreviousStockCollection::class)->ready($assignment, $stop->outside_worker_id, lock: true)) {
+                        $this->routes->invalid('Finalize collection outcomes for every previous-week Worker-held NET before completing this stop.');
+                    }
                 }
                 if (DB::table('iomdms.stock_handovers')->where('route_stop_visit_id', $stop->visit_id)->where('status', 'pending')->exists()) {
                     $this->routes->invalid('Wait for the Worker to verify every pending NET offer before leaving this stop.');
@@ -242,6 +245,12 @@ final class StockHandover
             $this->routes->invalid('Select valid individual item outcomes.');
         }
         $requiresReceiver = in_array($operation, [TransferOperation::Dispatch, TransferOperation::Continue, TransferOperation::Deliver], true);
+        if ($operation === TransferOperation::Collect && PreJourneyDispatch::hasInitialOffers($assignmentId)) {
+            $this->routes->invalid('The Worker must offer previous stock; the Driver independently verifies the collection.');
+        }
+        if ($operation === TransferOperation::Receive && PreJourneyDispatch::hasInitialOffers($assignmentId)) {
+            $this->routes->invalid('The Driver must offer collected stock; Company receipt requires independent Supervisor verification.');
+        }
         if ($requiresReceiver) {
             $outcomes = array_fill_keys(array_keys($outcomes, 'transferred', true), 'pending');
             if ($outcomes === []) {

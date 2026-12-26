@@ -17,9 +17,10 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { deliveryDate } from '@/lib/driver-handovers';
+import { deliveryDate, receiptConfirmationTime } from '@/lib/driver-handovers';
 
 type Offer = {
+    type?: string;
     handover_id: string;
     route_name: string;
     worker_name: string;
@@ -28,6 +29,7 @@ type Offer = {
     offered_at: string;
     schedule_date?: string;
     offered_count?: number;
+    stock_week?: string;
 };
 export type ReceiptOffer = Offer;
 type Detail = {
@@ -76,7 +78,10 @@ export default function PendingStockReceipts({
             (item) => !form.data.received_ids.includes(item.item_id),
         ) ?? [];
     const isWorker = auth?.user?.role === 'outside_worker';
-    const isPartial = (isDriver || isWorker) && notReceived.length > 0;
+    const isSupervisor = auth?.user?.role === 'supervisor';
+    const singleScroll = isWorker || isSupervisor;
+    const isPartial =
+        (isDriver || isWorker || isSupervisor) && notReceived.length > 0;
     const refresh = useCallback(async (signal?: AbortSignal) => {
         try {
             const response = await fetch(StockReceiptController.index.url(), {
@@ -239,7 +244,7 @@ export default function PendingStockReceipts({
                                 From {offer.sender_name}
                             </p>
                             <p className="text-ash-500">{offer.route_name}</p>
-                            {isWorker && (
+                            {(isWorker || isSupervisor) && (
                                 <p className="mt-1 text-xs text-ash-600">
                                     {offer.schedule_date &&
                                         deliveryDate(offer.schedule_date)}{' '}
@@ -251,10 +256,20 @@ export default function PendingStockReceipts({
                                     )}
                                 </p>
                             )}
+                            {isSupervisor && (
+                                <p className="mt-1 text-xs text-ash-600">
+                                    Original stock week:{' '}
+                                    {offer.stock_week
+                                        ? deliveryDate(offer.stock_week)
+                                        : 'See stock history'}{' '}
+                                    · Offered:{' '}
+                                    {receiptConfirmationTime(offer.offered_at)}
+                                </p>
+                            )}
                         </div>
                         <Button onClick={() => void open(offer)}>
                             <PackageCheck className="size-4" />
-                            Verify receipt
+                            {compactButtonLabel ?? 'Verify Receipt'}
                         </Button>
                     </div>
                 ),
@@ -312,7 +327,7 @@ export default function PendingStockReceipts({
                                 </p>
                                 <div
                                     className={
-                                        isWorker
+                                        singleScroll
                                             ? 'space-y-3'
                                             : 'account-dialog-scroll max-h-[45dvh] space-y-3 overflow-y-auto pr-2'
                                     }
@@ -452,7 +467,7 @@ export default function PendingStockReceipts({
                                         </div>
                                         <div
                                             className={
-                                                isWorker
+                                                singleScroll
                                                     ? 'grid gap-2 sm:grid-cols-2'
                                                     : 'account-dialog-scroll grid max-h-[40dvh] gap-2 overflow-y-auto overscroll-contain pr-2 sm:grid-cols-2'
                                             }
@@ -460,7 +475,7 @@ export default function PendingStockReceipts({
                                             {detail.items.map((item) => (
                                                 <label
                                                     key={item.item_id}
-                                                    className="flex min-h-11 items-center gap-3 rounded-lg border border-ash-200 p-3 text-sm"
+                                                    className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm ${form.data.received_ids.includes(item.item_id) ? 'border-green-300 bg-green-50' : 'border-ash-200 bg-white'}`}
                                                 >
                                                     <Checkbox
                                                         disabled={
@@ -539,7 +554,7 @@ export default function PendingStockReceipts({
                                         </h3>
                                         <ul
                                             className={
-                                                isWorker
+                                                singleScroll
                                                     ? 'space-y-1 font-mono text-sm'
                                                     : 'account-dialog-scroll max-h-[30dvh] space-y-1 overflow-y-auto pr-2 font-mono text-sm'
                                             }
@@ -551,9 +566,14 @@ export default function PendingStockReceipts({
                                             ))}
                                         </ul>
                                         <p className="text-sm text-ash-600">
-                                            {isWorker
-                                                ? 'The listed NETs were not physically received. They remain with the Driver and do not become your responsibility.'
-                                                : 'This confirms that you did not physically receive the listed NETs from the Company. Those NETs will remain in Company custody and will not become your responsibility.'}
+                                            {isSupervisor
+                                                ? 'The listed NETs were not physically received at Company. They remain with the Driver. Physical receipt is separate from manufacturing-quality approval.'
+                                                : selectedOffer?.type ===
+                                                    'worker_to_driver'
+                                                  ? 'The listed NETs were not physically collected. They remain with the Worker and do not become your responsibility.'
+                                                  : isWorker
+                                                    ? 'The listed NETs were not physically received. They remain with the Driver and do not become your responsibility.'
+                                                    : 'This confirms that you did not physically receive the listed NETs from the Company. Those NETs will remain in Company custody and will not become your responsibility.'}
                                         </p>
                                         <div className="space-y-2">
                                             <Label htmlFor="missing-net-explanation">
@@ -671,7 +691,9 @@ export default function PendingStockReceipts({
                                     >
                                         {form.processing
                                             ? 'Confirming…'
-                                            : isDriver || isWorker
+                                            : isDriver ||
+                                                isWorker ||
+                                                isSupervisor
                                               ? isPartial
                                                   ? 'Confirm Partial Receipt'
                                                   : 'Confirm Full Receipt'

@@ -31,7 +31,11 @@ export default function CustodyReceiptHistory({
                         <h3 className="font-semibold">
                             {receipt.type === 'company_to_driver'
                                 ? 'Company \u2192 Driver'
-                                : 'Driver \u2192 Worker'}
+                                : receipt.type === 'worker_to_driver'
+                                  ? 'Worker \u2192 Driver'
+                                  : receipt.type === 'driver_to_company'
+                                    ? 'Driver \u2192 Company'
+                                    : 'Driver \u2192 Worker'}
                         </h3>
                         <span className="rounded-md bg-brand-blue-light px-2 py-1 text-xs font-medium">
                             {receiptOutcome(receipt)}

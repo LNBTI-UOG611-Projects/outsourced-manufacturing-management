@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { photo } from '@/routes/supervisor/zone-staff';
+import { inclusiveDeliveryWeek } from '@/lib/driver-handovers';
 
 type Net = {
     net_type_id: string;
@@ -95,14 +96,29 @@ const version = (stock: Stock): Version => ({
 export default function StockAssignment({
     stocks,
     workers,
-    period,
-    weeks,
-    viewingPeriod,
+    period: planningPeriod,
+    weeks: deliveryWeeks,
+    viewingPeriod: selectedPeriod,
     hasZone,
     canPlan,
     filters,
     maxQuantity,
 }: Props) {
+    const period = planningPeriod
+        ? inclusiveDeliveryWeek(planningPeriod)
+        : null;
+    const weeks = {
+        current: deliveryWeeks.current
+            ? inclusiveDeliveryWeek(deliveryWeeks.current)
+            : null,
+        upcoming: deliveryWeeks.upcoming
+            ? inclusiveDeliveryWeek(deliveryWeeks.upcoming)
+            : null,
+        previous: deliveryWeeks.previous.map(inclusiveDeliveryWeek),
+    };
+    const viewingPeriod = selectedPeriod
+        ? inclusiveDeliveryWeek(selectedPeriod)
+        : null;
     const [editor, setEditor] = useState<Editor | null>(null);
     const [assignmentConfirmed, setAssignmentConfirmed] = useState(false);
     const submitting = useRef(false);

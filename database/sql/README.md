@@ -1,5 +1,13 @@
 # IOMDMS PostgreSQL initialization and identity upgrades
 
+## Independent Company-return receipt
+
+The forward-only `2026_12_26_000001_protect_receiver_verified_company_returns.php` extends immutable receiver and missing-discrepancy provenance protections to new protocol-3 Driver-to-Company returns, preserving legacy handovers and protocol-2 Worker collections. It adds no tables or columns. See [Company-return migration and acceptance](../../docs/testing/company-return-workflow.md) for the exact targeted command, backup/connection checks and strict custody closure policy. It must not be applied to the browser demo or shared databases without separate target-specific authorization.
+
+## Worker-origin collection safeguard
+
+The targeted forward migration `2026_12_26_000000_protect_receiver_verified_worker_collections.php` adds protocol-2 receiver and immutable-history protections for Worker-to-Driver collections, preserving legacy protocol-0/1 records. It adds no tables or columns. Collection-driven unfinished manufacturing finalization requires verified receipt evidence. See [collection integration and local acceptance](../../docs/testing/previous-stock-collection-notes.md) for target verification, the exact targeted command and manual checks. Do not apply it automatically to protected environments or treat the historical schema snapshot as an upgrade script.
+
 ## Versioned architecture
 
 `IOMDMS_bootstrap_schema_v1.sql` preserves the historical SQL-first domain bootstrap (35 domain tables) byte-for-byte. Fresh initialization imports **only this versioned bootstrap**, then runs the migration manifest.

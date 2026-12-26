@@ -48,25 +48,25 @@ final class StopDeliveryReadiness
         return $stopReady;
     }
 
-    public function forWorker(stdClass $assignment, string $worker, string $driver): bool
+    public function forWorker(stdClass $assignment, string $worker, string $driver, bool $lock = true): bool
     {
         $stopStocks = DB::table('iomdms.stocks as s')->where('s.outside_worker_id', $worker)->where('s.status', '<>', 'cancelled')
             ->where(fn ($q) => $q->whereDate('s.week_start_date', $assignment->schedule_date)->orWhereExists(fn ($h) => $h->selectRaw('1')->from('iomdms.stock_handovers as offered')
-                ->whereColumn('offered.stock_id', 's.stock_id')->where('offered.route_assignment_id', $assignment->assign_id)))
-            ->orderBy('s.stock_id')->lockForUpdate()->get(['s.stock_id', 's.outside_worker_id', 's.planned_quantity']);
+                ->whereColumn('offered.stock_id', 's.stock_id')->where('offered.route_assignment_id', $assignment->assign_id)->whereIn('offered.type', ['company_to_driver', 'driver_to_worker'])))
+            ->orderBy('s.stock_id')->when($lock, fn ($q) => $q->lockForUpdate())->get(['s.stock_id', 's.outside_worker_id', 's.planned_quantity']);
         foreach ($stopStocks as $stock) {
             $stock->assign_id = $assignment->assign_id;
         }
-        $items = DB::table('iomdms.stock_items')->whereIn('stock_id', $stopStocks->pluck('stock_id'))->orderBy('item_id')->lockForUpdate()->get();
+        $items = DB::table('iomdms.stock_items')->whereIn('stock_id', $stopStocks->pluck('stock_id'))->orderBy('item_id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
         foreach ($items as $item) {
             $item->outside_worker_id = $worker;
         }
         $headers = DB::table('iomdms.stock_handovers')->where('route_assignment_id', $assignment->assign_id)->whereIn('stock_id', $stopStocks->pluck('stock_id'))
-            ->whereIn('type', ['company_to_driver', 'driver_to_worker'])->orderBy('offered_at')->orderBy('handover_id')->lockForUpdate()->get();
+            ->whereIn('type', ['company_to_driver', 'driver_to_worker'])->orderBy('offered_at')->orderBy('handover_id')->when($lock, fn ($q) => $q->lockForUpdate())->get();
         if ($headers->where('status', 'pending')->isNotEmpty()) {
             return false;
         }
-        $lines = DB::table('iomdms.stock_handover_items')->whereIn('handover_id', $headers->pluck('handover_id'))->orderBy('handover_id')->orderBy('stock_item_id')->lockForUpdate()->get()->groupBy('handover_id');
+        $lines = DB::table('iomdms.stock_handover_items')->whereIn('handover_id', $headers->pluck('handover_id'))->orderBy('handover_id')->orderBy('stock_item_id')->when($lock, fn ($q) => $q->lockForUpdate())->get()->groupBy('handover_id');
         $ready = self::summarize($stopStocks, $items->groupBy('stock_id'), $headers, $lines, app(WorkerItemCustody::class)->evidence($items), $driver);
 
         return $ready[$assignment->assign_id.':'.$worker] ?? false;

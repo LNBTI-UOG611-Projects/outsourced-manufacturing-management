@@ -5,6 +5,9 @@ import PendingStockReceipts, {
     type ReceiptOffer,
 } from '@/components/application/pending-stock-receipts';
 import { Button } from '@/components/ui/button';
+import PreviousStockOffer, {
+    type CollectionOfferContext,
+} from '@/components/application/previous-stock-offer';
 import {
     deliveryDate,
     deliveryWeekRange,
@@ -41,6 +44,7 @@ type Card = WorkerStockCounts & {
     receiptHistory: History[];
     received: number;
     collectionAvailable: boolean;
+    collection: CollectionOfferContext | null;
     manufacturing: Record<
         | 'not_started'
         | 'in_progress'
@@ -364,6 +368,9 @@ export default function StockCustody({
                                 compact
                                 compactButtonLabel="Verify New NET Receipt"
                             />
+                            {card.collection && (
+                                <PreviousStockOffer context={card.collection} />
+                            )}
                             <details className="rounded-lg border border-ash-200 p-3 text-sm">
                                 <summary className="cursor-pointer font-medium">
                                     Receipt History
@@ -544,11 +551,11 @@ export default function StockCustody({
                                     card.manufacturing.completed > 0) && (
                                     <div className="rounded-lg bg-brand-blue-light p-3 text-sm">
                                         <span className="font-medium">
-                                            Collection — Coming Soon
+                                            Awaiting Driver arrival
                                         </span>
                                         <p className="mt-1 text-xs text-ash-600">
-                                            Worker offers for Driver collection
-                                            are not available yet. NETs remain
+                                            Collection opens after the Driver
+                                            arrives at your stop. NETs remain
                                             with you until the Driver
                                             independently confirms collection.
                                         </p>

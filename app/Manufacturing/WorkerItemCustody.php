@@ -278,7 +278,7 @@ final class WorkerItemCustody
         if ($event->outcome !== 'transferred' || ! in_array($event->status, ['completed', 'partial'], true)) {
             return false;
         }
-        if ((int) $event->protocol_version === 1 && $event->receiver_confirmed_by === $event->to_user_id
+        if (in_array((int) $event->protocol_version, [1, 2, 3], true) && $event->receiver_confirmed_by === $event->to_user_id
             && $event->verification_required && $event->verified_by === $event->to_user_id
             && HandoverManufacturing::sameTime($event->receiver_confirmed_at, $event->handover_date)
             && HandoverManufacturing::sameTime($event->verified_at, $event->handover_date)) {
@@ -350,7 +350,9 @@ final class WorkerItemCustody
     private function validRecordedEvidence(stdClass $event, array $facts, string $worker, CarbonImmutable $time, mixed $snapshot): bool
     {
         $op = $facts['operation'];
-        $receiverVerified = (int) $event->protocol_version === 1 && in_array($event->type, ['company_to_driver', 'driver_to_worker'], true);
+        $receiverVerified = ((int) $event->protocol_version === 1 && in_array($event->type, ['company_to_driver', 'driver_to_worker'], true))
+            || ((int) $event->protocol_version === 2 && $event->type === 'worker_to_driver')
+            || ((int) $event->protocol_version === 3 && $event->type === 'driver_to_company');
         if ($receiverVerified && ($event->receiver_confirmed_by !== $event->to_user_id || ! $event->verification_required
             || $event->verified_by !== $event->to_user_id
             || ! HandoverManufacturing::sameTime($event->receiver_confirmed_at, $event->handover_date)

@@ -57,6 +57,9 @@ final class ReceiverVerification
                 && $stop->visit_id === $header->route_stop_visit_id && $header->from_user_id === $driver,
             TransferOperation::Dispatch, TransferOperation::Continue => $header->route_stop_visit_id === null
                 && in_array($stop->status, ['pending', 'arrived'], true) && $header->to_user_id === $driver,
+            TransferOperation::Collect => $stop->status === 'arrived' && $stop->visit_id !== null
+                && $stop->visit_id === $header->route_stop_visit_id && $header->to_user_id === $driver
+                && $header->from_user_id === $stop->outside_worker_id && (int) $header->protocol_version === 2,
             default => false,
         };
     }
@@ -71,20 +74,24 @@ final class ReceiverVerification
     public function pending(Request $request): array
     {
         $actor = $this->actor($request);
-        abort_unless(in_array($actor->supportedRole(), [UserRole::Driver, UserRole::Worker], true), 403);
+        abort_unless(in_array($actor->supportedRole(), [UserRole::Driver, UserRole::Worker, UserRole::Supervisor], true), 403);
+        $supervisorZone = $actor->supportedRole() === UserRole::Supervisor ? $this->workforce->currentZone($actor->getKey(), app(BusinessClock::class)->today())['zoneId'] : null;
 
         return array_values(DB::table('iomdms.stock_handovers as h')->join('iomdms.stocks as s', 's.stock_id', '=', 'h.stock_id')
             ->join('iomdms.system_users as worker', 'worker.user_id', '=', 's.outside_worker_id')
             ->join('iomdms.system_users as sender', 'sender.user_id', '=', 'h.from_user_id')
             ->join('iomdms.route_assignments as a', 'a.assign_id', '=', 'h.route_assignment_id')
             ->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
-            ->join('iomdms.net_types as net', 'net.net_type_id', '=', 's.net_type_id')
-            ->where('h.to_user_id', $actor->getKey())->where('h.protocol_version', 1)->where('h.status', 'pending')->whereNull('h.receiver_confirmed_at')
+            ->leftJoin('iomdms.net_types as net', 'net.net_type_id', '=', 's.net_type_id')
+            ->where('h.to_user_id', $actor->getKey())->whereIn('h.protocol_version', [1, 2, 3])->where('h.status', 'pending')->whereNull('h.receiver_confirmed_at')
+            ->when($actor->supportedRole() === UserRole::Supervisor, fn ($q) => $supervisorZone === null ? $q->whereRaw('false') : $q->where('r.zone_id', $supervisorZone)->where('h.protocol_version', 3))
             ->when($actor->supportedRole() === UserRole::Worker, fn ($q) => $q->where('s.outside_worker_id', $actor->getKey()))
-            ->where('h.type', $actor->supportedRole() === UserRole::Driver ? 'company_to_driver' : 'driver_to_worker')->orderBy('h.offered_at')->orderBy('h.handover_id')
+            ->whereIn('h.type', match ($actor->supportedRole()) {
+                UserRole::Supervisor => ['driver_to_company'], UserRole::Driver => ['company_to_driver', 'worker_to_driver'], default => ['driver_to_worker']
+            })->orderBy('h.offered_at')->orderBy('h.handover_id')
             ->selectSub(DB::table('iomdms.stock_handover_items as offered_line')->selectRaw('count(*)')->whereColumn('offered_line.handover_id', 'h.handover_id'), 'offered_count')
             ->addSelect(['h.handover_id', 'h.stock_id', 'h.offered_at', 'h.type', 'worker.name as worker_name', 'sender.name as sender_name',
-                'r.route_name', 'a.schedule_date', 'net.type_name'])->get()
+                'h.route_assignment_id', 'r.route_name', 'a.schedule_date', 's.week_start_date as stock_week', 'net.type_name'])->get()
             ->map(fn ($row): array => (array) $row)->all());
     }
 
@@ -93,7 +100,11 @@ final class ReceiverVerification
     {
         $actor = $this->actor($request);
         $header = DB::table('iomdms.stock_handovers')->where('handover_id', $id)->where('to_user_id', $actor->getKey())
-            ->where('protocol_version', 1)->whereIn('type', ['company_to_driver', 'driver_to_worker'])->firstOrFail();
+            ->whereIn('protocol_version', [1, 2, 3])->whereIn('type', ['company_to_driver', 'driver_to_worker', 'worker_to_driver', 'driver_to_company'])->firstOrFail();
+        if ($header->type === 'driver_to_company') {
+            $zone = DB::table('iomdms.route_assignments as a')->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')->where('a.assign_id', $header->route_assignment_id)->value('r.zone_id');
+            abort_unless($actor->supportedRole() === UserRole::Supervisor && (int) $header->protocol_version === 3 && is_string($zone) && app(CompanyStockReturn::class)->supervisorAuthorized($actor->getKey(), $zone), 404);
+        }
         $items = DB::table('iomdms.stock_handover_items as line')->join('iomdms.stock_items as item', 'item.item_id', '=', 'line.stock_item_id')
             ->where('line.handover_id', $id)->orderBy('item.unique_net_no')->get(['item.item_id', 'item.unique_net_no', 'line.outcome', 'line.missing']);
 
@@ -105,6 +116,9 @@ final class ReceiverVerification
     public function confirm(Request $request, string $id): array
     {
         app(BusinessClock::class)->assertWritable();
+        if ($request->user()?->supportedRole() === UserRole::Supervisor) {
+            abort_unless(DB::table('iomdms.stock_handovers')->where('handover_id', $id)->where('type', 'driver_to_company')->where('protocol_version', 3)->exists(), 403);
+        }
         $data = $request->validate(['confirmed' => ['required', 'accepted'], 'received_ids' => ['present', 'array', 'list', 'max:'.Stock::MAX_PLANNED_QUANTITY],
             'not_received_confirmed' => ['sometimes', 'boolean'], 'missing_description' => ['nullable', 'string', 'max:2000'], 'received_ids.*' => ['required', 'uuid', 'distinct:ignore_case']]);
         $received = array_map(strtolower(...), $data['received_ids']);
@@ -116,10 +130,16 @@ final class ReceiverVerification
             $stock = Stock::query()->whereKey($candidate->stock_id)->lockForUpdate()->firstOrFail();
             $actor = $this->actor($request, true);
             $header = DB::table('iomdms.stock_handovers')->where('handover_id', $id)->lockForUpdate()->firstOrFail();
-            abort_unless($header->to_user_id === $actor->getKey() && (int) $header->protocol_version === 1
+            abort_unless($header->to_user_id === $actor->getKey() && in_array((int) $header->protocol_version, [1, 2, 3], true)
                 && (($header->type === 'company_to_driver' && $actor->supportedRole() === UserRole::Driver)
+                    || ($header->type === 'worker_to_driver' && (int) $header->protocol_version === 2 && $actor->supportedRole() === UserRole::Driver && $header->from_user_id === $stock->outside_worker_id)
+                    || ($header->type === 'driver_to_company' && (int) $header->protocol_version === 3 && $actor->supportedRole() === UserRole::Supervisor)
                     || ($header->type === 'driver_to_worker' && $actor->supportedRole() === UserRole::Worker && $stock->outside_worker_id === $actor->getKey())), 403);
             $lines = DB::table('iomdms.stock_handover_items')->where('handover_id', $id)->orderBy('stock_item_id')->lockForUpdate()->get();
+            if ($header->type === 'driver_to_company') {
+                $zone = DB::table('iomdms.route_assignments as a')->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')->where('a.assign_id', $header->route_assignment_id)->value('r.zone_id');
+                abort_unless(is_string($zone) && $this->workforce->lockCurrentZoneId($actor->getKey(), app(BusinessClock::class)->today()) === $zone, 403);
+            }
             $offered = $lines->pluck('stock_item_id')->all();
             abort_if($offered === [] || array_diff($received, $offered) !== [], 422, 'Select only NETs in this offer.');
             if ($header->status !== 'pending') {
@@ -135,7 +155,7 @@ final class ReceiverVerification
             abort_unless($offer->actor_user_id === $header->from_user_id, 409);
             $facts = json_decode($offer->new_values, true, flags: JSON_THROW_ON_ERROR);
             $operation = TransferOperation::tryFrom($facts['operation'] ?? '');
-            abort_unless(in_array($operation, [TransferOperation::Dispatch, TransferOperation::Continue, TransferOperation::Deliver], true)
+            abort_unless(in_array($operation, [TransferOperation::Dispatch, TransferOperation::Continue, TransferOperation::Deliver, TransferOperation::Collect, TransferOperation::Receive], true)
                 && $operation->direction() === $header->type && ($facts['stock'] ?? null) === $stock->getKey()
                 && ($facts['recipient'] ?? null) === $actor->getKey(), 409);
             $now = CarbonImmutable::now();
@@ -150,7 +170,17 @@ final class ReceiverVerification
                 && $this->routes->activeStaff($current->delivery_staff_id, UserRole::Driver, true)
                 && $this->workforce->lockAllocationWorker($stock->outside_worker_id) === $route->zone_id
                 && $this->workforce->activeVerifiedWorker($stock->outside_worker_id, lock: true), 403);
-            if (($facts['phase'] ?? null) === 'pre_journey') {
+            if ($operation === TransferOperation::Receive) {
+                $returns = app(CompanyStockReturn::class);
+                abort_unless($header->from_user_id === $current->delivery_staff_id && $header->route_stop_visit_id === null
+                    && $returns->supervisorAuthorized($actor->getKey(), $route->zone_id), 403);
+                $journey = $this->routes->lockedJourney($current->assign_id, $current->delivery_staff_id, $now);
+                $arrival = $returns->arrival($current);
+                abort_unless(($facts['phase'] ?? null) === 'company_return' && $returns->allStopsComplete($current->assign_id, $current->route_id)
+                    && $arrival !== null && CarbonImmutable::parse($arrival->timestamp)->lessThanOrEqualTo(CarbonImmutable::parse($header->offered_at)), 409);
+                $collected = collect($returns->read($current)['stocks'])->firstWhere('stock_id', $stock->getKey());
+                abort_unless($collected !== null, 409);
+            } elseif (($facts['phase'] ?? null) === 'pre_journey') {
                 $context = app(SupervisorStockCustody::class);
                 $scope = $context->assignments($route->zone_id)->where('a.assign_id', $current->assign_id)->firstOrFail();
                 abort_unless($header->to_user_id === $current->delivery_staff_id && $context->ready($scope)
@@ -162,6 +192,9 @@ final class ReceiverVerification
                 abort_unless($stop !== null && self::journeyReceiptMatches($operation, $header, $stop, $current->delivery_staff_id), 409);
             }
             abort_unless(DB::table('iomdms.route_stops')->where('route_id', $route->route_id)->where('outside_worker_id', $stock->outside_worker_id)->exists(), 409);
+            if ($operation === TransferOperation::Collect) {
+                abort_unless($stock->week_start_date->toDateString() === CarbonImmutable::parse($current->schedule_date)->subWeek()->toDateString(), 409);
+            }
             $items = DB::table('iomdms.stock_items')->where('stock_id', $stock->getKey())->whereIn('item_id', $offered)->orderBy('item_id')->lockForUpdate()->get();
             abort_unless($items->count() === count($offered), 409);
             foreach ($items as $item) {
@@ -197,6 +230,14 @@ final class ReceiverVerification
             }
             if ($header->type === 'driver_to_worker') {
                 app(NetManufacturingLifecycle::class)->accept($stock, $actor->getKey(), $received, $id, $at);
+            }
+            if ($operation === TransferOperation::Collect) {
+                app(PreviousStockCollection::class)->finalize($stock, $received, $actor->getKey(), $id, $at);
+                foreach ($received as $itemId) {
+                    if (in_array($snapshots[$itemId]['status'], ['planned', 'in_progress'], true)) {
+                        $snapshots[$itemId]['status'] = 'partially_completed';
+                    }
+                }
             }
             DB::table('iomdms.audit_logs')->insert(['actor_user_id' => $actor->getKey(), 'entity_type' => 'stock_handover', 'entity_id' => $id,
                 'action' => 'stock_'.$header->type, 'timestamp' => $at, 'old_values' => json_encode(['status' => 'pending'], JSON_THROW_ON_ERROR),
