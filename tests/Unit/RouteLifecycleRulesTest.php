@@ -11,6 +11,29 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
+test('approval requires complete matching individual NETs while a quantity-only plan is not ready', function (string $status, int $quantity, int $items, int $matching, bool $ready) {
+    expect(RouteLifecycleRules::stockReadyForApproval($status, $quantity, $items, $matching))->toBe($ready);
+})->with([
+    ['planned', 20, 0, 0, false], ['planned', 20, 20, 20, false], ['nets_assigned', 20, 20, 20, true],
+    ['nets_assigned', 20, 19, 19, false], ['nets_assigned', 20, 21, 20, false], ['nets_assigned', 20, 20, 19, false],
+    ['nets_assigned', 0, 0, 0, false], ['in_progress', 20, 20, 20, false], ['completed', 20, 20, 20, false], ['cancelled', 20, 20, 20, false],
+]);
+
+test('Proposed structural edits permit an unused scheduled assignment with road-preview distance', function () {
+    RouteLifecycleRules::authorizeStructuralEdit('proposed', [(object) ['status' => 'scheduled', 'planned_dist_km' => 12.5]], false);
+    expect(true)->toBeTrue();
+});
+
+test('structural editing rejects approved cancelled or operational routes', function (string $routeStatus, string $journeyStatus, bool $history) {
+    expect(fn () => RouteLifecycleRules::authorizeStructuralEdit($routeStatus, [(object) ['status' => $journeyStatus]], $history))
+        ->toThrow(ValidationException::class);
+})->with([['approved', 'scheduled', false], ['cancelled', 'scheduled', false], ['proposed', 'in_progress', false], ['proposed', 'completed', false], ['proposed', 'cancelled', false], ['proposed', 'scheduled', true]]);
+
+test('every execution and confirmed-distance field prevents structural editing', function (string $field) {
+    expect(fn () => RouteLifecycleRules::authorizeStructuralEdit('proposed', [(object) ['status' => 'scheduled', $field => 'recorded']], false))
+        ->toThrow(ValidationException::class);
+})->with([...RouteLifecycleRules::PROTECTED_FIELDS, 'driver_agreement_id']);
+
 test('only proposed routes can be approved or cancelled before activity', function () {
     $assignment = (object) ['status' => 'scheduled'];
     foreach ([['proposed', 'approve'], ['proposed', 'cancel']] as [$status, $action]) {

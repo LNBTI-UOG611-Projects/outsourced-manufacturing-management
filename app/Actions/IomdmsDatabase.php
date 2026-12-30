@@ -91,6 +91,8 @@ class IomdmsDatabase
             'database/migrations/2026_12_25_000003_enforce_sequential_net_stages.php',
             'database/migrations/2026_12_26_000000_protect_receiver_verified_worker_collections.php',
             'database/migrations/2026_12_26_000001_protect_receiver_verified_company_returns.php',
+            'database/migrations/2026_12_28_142728_remove_zone_delivery_day_for_monday_deliveries.php',
+            'database/migrations/2026_12_28_153203_convert_availability_requests_to_capacity_percentages.php',
         ];
     }
 
@@ -139,6 +141,11 @@ class IomdmsDatabase
         }
         $database = $connection->scalar('SELECT current_database()');
         if ($database === 'iomdms') {
+            if (config('iomdms.local_rebuild_connection') === $connection && $connection->transactionLevel() > 0) {
+                RebuildLocalIomdms::assertConnection($connection);
+
+                return;
+            }
             throw new RuntimeException('Identity migration cannot alter the preserved development database.');
         }
         if ($database === 'iomdms_vismal_demo') {

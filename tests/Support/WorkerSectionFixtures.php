@@ -10,7 +10,6 @@ require_once __DIR__.'/RouteDeliveryFixtures.php';
 function workerSectionFixture($test, int $received = 3, int $companyReceived = 3): array
 {
     $f = routeDeliveryFixture(3);
-    DB::table('iomdms.zones')->where('zone_id', $f['zone'])->update(['delivery_day' => 1]);
     $f['stock']->forceFill(['status' => 'nets_assigned', 'net_type_id' => $f['net']->getKey()])->save();
     DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['status' => 'scheduled', 'started_at' => null]);
     $company = (string) Str::uuid();

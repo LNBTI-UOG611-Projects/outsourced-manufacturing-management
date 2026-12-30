@@ -9,6 +9,85 @@ class OpenRouteServiceOptimization
 {
     public function __construct(private readonly OpenRouteServiceDirections $directions, private readonly RoadDistanceStopOrder $ordering) {}
 
+    /**
+     * @param  list<string>  $ids
+     * @param  list<array{latitude: float, longitude: float}>  $points
+     * @param  list<string>  $routeKeys
+     * @param  list<int>  $quantities  Includes zero for the warehouse.
+     * @return array<string, mixed>
+     */
+    public function suggestRoutes(array $ids, array $points, array $routeKeys, array $quantities): array
+    {
+        if ($ids === [] || count($points) !== count($ids) + 1 || count(array_unique($ids)) !== count($ids)
+            || $points[0] !== SupervisorRoutePlanning::COMPANY || $routeKeys === [] || count($routeKeys) > count($ids)
+            || count(array_unique($routeKeys)) !== count($routeKeys) || count($quantities) !== count($points)) {
+            throw new RoadPreviewUnavailable('Each configured route requires a different Driver and at least one eligible Worker.', 422);
+        }
+        foreach ($points as $point) {
+            if (! is_finite($point['latitude']) || ! is_finite($point['longitude']) || abs($point['latitude']) > 90 || abs($point['longitude']) > 180) {
+                throw new RoadPreviewUnavailable('A Worker has missing or invalid manufacturing-location coordinates.', 422);
+            }
+        }
+        $coordinates = array_map(fn (array $point): array => [$point['longitude'], $point['latitude']], $points);
+        $base = config('services.openrouteservice.base_url');
+        $key = config('services.openrouteservice.key');
+        if (! is_string($base) || ! is_string($key) || $key === '') {
+            throw new RoadPreviewUnavailable('Route optimization is not configured.', 503);
+        }
+        $root = preg_replace('~/v2(?:/.*)?$~', '', rtrim($base, '/'));
+        if (! is_string($root)) {
+            throw new RoadPreviewUnavailable;
+        }
+        $identity = hash('sha256', $root.'|'.$key);
+        $cache = Cache::store(config('services.openrouteservice.cache_store', 'file'));
+        $matrixKey = 'ors:multi-matrix:'.$identity.':'.hash('sha256', json_encode($coordinates, JSON_THROW_ON_ERROR));
+        $matrix = $cache->get($matrixKey);
+        if (! is_array($matrix)) {
+            $size = count($points);
+            $matrix = array_fill(0, $size, array_fill(0, $size, 0.0));
+            $chunks = array_chunk(range(0, $size - 1), 50);
+            foreach ($chunks as $sources) {
+                foreach ($chunks as $destinations) {
+                    $indices = array_values(array_unique([...$sources, ...$destinations]));
+                    $positions = array_flip($indices);
+                    $payload = ['locations' => array_map(fn (int $index): array => $coordinates[$index], $indices),
+                        'sources' => array_map(fn (int $index): int => $positions[$index], $sources),
+                        'destinations' => array_map(fn (int $index): int => $positions[$index], $destinations), 'metrics' => ['distance'], 'units' => 'm'];
+                    $blockKey = $matrixKey.':'.hash('sha256', json_encode([$sources, $destinations], JSON_THROW_ON_ERROR));
+                    $block = $cache->get($blockKey);
+                    if (! is_array($block)) {
+                        $raw = $this->request($root.'/v2/matrix/driving-car', $payload);
+                        $block = $this->matrix($raw['distances'] ?? null, count($sources), count($destinations));
+                        $cache->put($blockKey, $block, 600);
+                    }
+                    foreach ($sources as $row => $source) {
+                        foreach ($destinations as $column => $destination) {
+                            $matrix[$source][$destination] = $block[$row][$column];
+                        }
+                    }
+                }
+            }
+            $cache->put($matrixKey, $matrix, 600);
+        }
+        $matrix = $this->matrix($matrix, count($points));
+        $groups = $this->ordering->balanced($matrix, count($routeKeys), $quantities);
+        $routes = [];
+        foreach ($groups as $index => $order) {
+            if (count($order) > 100) {
+                throw new RoadPreviewUnavailable('This plan exceeds the existing 100-stop limit per route. Add another eligible Driver and route.', 422);
+            }
+            $orderedPoints = [$points[0], ...array_map(fn (int $position): array => $points[$position], $order)];
+            $workerIds = array_map(fn (int $position): string => $ids[$position - 1], $order);
+            $preview = $this->directions->preview($orderedPoints);
+            app(RouteOptimizationEvidence::class)->remember($workerIds, $orderedPoints,
+                ['manual' => ['worker_ids' => $workerIds, ...$preview], 'optimized' => ['worker_ids' => $workerIds, ...$preview]]);
+            $routes[] = ['key' => $routeKeys[$index], 'worker_ids' => $workerIds, 'net_quantity' => array_sum(array_map(fn (int $position): int => $quantities[$position], $order)), ...$preview];
+        }
+
+        return ['routes' => $routes, 'method' => 'Balanced ORS road-distance matrix heuristic',
+            'note' => 'Suggestion only, not a global optimum. Score: normalized total road distance + 0.80 distance variation + 1.25 stop-count variation + 0.15 NET-quantity variation (squared coefficients of variation). Uses the existing warehouse-start, last-Worker finish; no return-to-warehouse leg is included.'];
+    }
+
     /** @param list<string> $ids
      * @param  list<array{latitude: float, longitude: float}>  $points
      * @return array<string, mixed>
@@ -103,7 +182,7 @@ class OpenRouteServiceOptimization
         $cooldown = 'ors:optimization-cooldown:'.hash('sha256', $parts['host'].'|'.$key);
         $until = $cache->get($cooldown);
         if (is_int($until) && $until > time()) {
-            throw new RoadPreviewUnavailable('Optimization quota reached. Keep the manual route or retry after the cooldown.', 429, $until - time());
+            throw new RoadPreviewUnavailable('Routing quota reached. Your planning selections are preserved. Retry after the cooldown.', 429, $until - time());
         }
         $options = ['allow_redirects' => false];
         $ca = config('services.openrouteservice.ca_bundle');
@@ -115,21 +194,28 @@ class OpenRouteServiceOptimization
         }
         try {
             $response = Http::withHeaders(['Authorization' => $key])->acceptJson()->asJson()->withOptions($options)
-                ->connectTimeout(4)->timeout(20)->post($url, $payload);
-        } catch (\Throwable) {
-            throw new RoadPreviewUnavailable('Optimization could not reach the routing service. Your manual route is unchanged.');
+                ->connectTimeout(4)->timeout(20)
+                ->retry(2, 200, fn (\Throwable $exception): bool => OpenRouteServiceDirections::transientConnection($exception), throw: false)
+                ->post($url, $payload);
+        } catch (\Throwable $exception) {
+            throw OpenRouteServiceDirections::connectionFailure($exception, str_contains($url, '/matrix/') ? 'matrix' : 'optimization');
         }
         if ($response->status() === 429) {
             $delay = ctype_digit($response->header('Retry-After')) ? (int) $response->header('Retry-After') : 60;
             $delay = max(1, min(3600, $delay));
             $cache->put($cooldown, time() + $delay, $delay);
-            throw new RoadPreviewUnavailable('Optimization quota reached. Keep the manual route or retry after the cooldown.', 429, $delay);
+            throw new RoadPreviewUnavailable('Routing quota reached. Your planning selections are preserved. Retry after the cooldown.', 429, $delay);
         }
         if ($allowUnsupported && in_array($response->status(), [400, 404, 405, 406, 415, 422, 501], true)) {
             return null;
         }
         if (! $response->successful()) {
-            throw new RoadPreviewUnavailable('Optimization is unavailable for these stops. Your manual route is unchanged.');
+            throw new RoadPreviewUnavailable(match (true) {
+                in_array($response->status(), [401, 403], true) => 'The routing service rejected access. Ask the administrator to check API credentials and endpoint permissions.',
+                $response->status() === 413 => 'This routing request exceeds the provider limit. Use fewer stops per route and retry.',
+                $response->clientError() => 'The routing service could not calculate these stops. Check the registered Worker locations and retry.',
+                default => 'Route optimization is temporarily unavailable. Your planning selections are preserved. Retry to calculate balanced routes.',
+            });
         }
         $body = $response->json();
         if (! is_array($body)) {
@@ -140,20 +226,21 @@ class OpenRouteServiceOptimization
     }
 
     /** @return list<list<float>> */
-    private function matrix(mixed $raw, int $size): array
+    private function matrix(mixed $raw, int $size, ?int $columns = null): array
     {
+        $columns ??= $size;
         if (! is_array($raw) || ! array_is_list($raw) || count($raw) !== $size) {
             throw new RoadPreviewUnavailable('A road-distance matrix could not be calculated for all selected stops.');
         }
         $matrix = [];
         foreach ($raw as $row) {
-            if (! is_array($row) || ! array_is_list($row) || count($row) !== $size) {
+            if (! is_array($row) || ! array_is_list($row) || count($row) !== $columns) {
                 throw new RoadPreviewUnavailable('A road-distance matrix could not be calculated for all selected stops.');
             }
             $values = [];
             foreach ($row as $distance) {
                 if (! is_numeric($distance) || ! is_finite((float) $distance) || $distance < 0 || $distance > 100000000) {
-                    throw new RoadPreviewUnavailable('Some selected stops cannot be connected by road. Your manual route is unchanged.');
+                    throw new RoadPreviewUnavailable('Some selected stops cannot be connected by road. Check Worker locations; your planning selections are preserved.');
                 }
                 $values[] = (float) $distance;
             }

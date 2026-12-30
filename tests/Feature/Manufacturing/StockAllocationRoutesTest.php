@@ -115,7 +115,7 @@ test('registered submissions reject invalid inputs and authoritative changes wit
         'capacity' => DB::table('iomdms.worker_qualifications')->where('net_type_id', $net)->update(['weekly_capacity' => 2]),
         'unavailable' => DB::table('iomdms.availability_requests')->insert([
             'outside_worker_id' => $fixture['worker']->user_id, 'week_start_date' => '2026-12-07',
-            'request_type' => 'unavailable', 'status' => 'approved',
+            'requested_capacity_percent' => 0, 'status' => 'approved',
         ]),
         'stale' => $stock->update(['planned_quantity' => 4]),
         'locked off' => config(['manufacturing.weekly_stock_allocation' => false]),
@@ -156,8 +156,8 @@ describe('allocation read routes', function () {
         stockItemQualify($worker->user_id, $inactive->getKey());
         NetType::query()->create(['type_name' => 'Unqualified advice-only fixture', 'unit_mfg_price' => '20.00']);
         DB::table('iomdms.availability_requests')->insert([
-            'outside_worker_id' => $worker->user_id, 'week_start_date' => '2026-12-07', 'request_type' => 'quantity_change',
-            'requested_qty' => 4, 'status' => 'approved',
+            'outside_worker_id' => $worker->user_id, 'week_start_date' => '2026-12-07',
+            'requested_capacity_percent' => '0.40', 'status' => 'approved',
         ]);
 
         $this->actingAs($fixture['supervisor'])->get(route('supervisor.weekly-stock.allocation.show', [
@@ -168,8 +168,8 @@ describe('allocation read routes', function () {
             ->where('stock.planned_quantity', 3)->where('eligibility.eligible', true)
             ->has('netTypes', 1)->where('netTypes.0.net_type_id', $fixture['net']->getKey())
             ->has('adviceNetTypes', 2)
-            ->where('netTypes.0.remaining', 1000)->where('netTypes.0.unit_mfg_price', '120.50')
-            ->where('availability.remainingOverall', 4)
+            ->where('netTypes.0.remaining', 4)->where('netTypes.0.unit_mfg_price', '120.50')
+            ->where('availability.remainingOverall', null)
             ->where('backUrl', route('supervisor.weekly-stock.index', ['outside_worker_id' => $worker->user_id, 'page' => 2])));
         $this->getJson(route('supervisor.weekly-stock.allocation.show', ['stockId' => $stock->getKey(), 'return_page' => 0]))->assertNotFound();
         $stock->update(['planned_quantity' => 1001]);
@@ -197,7 +197,7 @@ describe('allocation read routes', function () {
         $newHeader('2027-01-11', StockStatus::Planned, 1001);
         $blocked = $newHeader('2027-01-18', StockStatus::Planned);
         DB::table('iomdms.availability_requests')->insert([
-            'outside_worker_id' => $worker->user_id, 'week_start_date' => '2027-01-18', 'request_type' => 'unavailable', 'status' => 'approved',
+            'outside_worker_id' => $worker->user_id, 'week_start_date' => '2027-01-18', 'requested_capacity_percent' => 0, 'status' => 'approved',
         ]);
         $this->actingAs($fixture['supervisor'])->get(route('supervisor.weekly-stock.index'))
             ->assertInertia(fn (Assert $page) => $page->has('batches.data', 8)

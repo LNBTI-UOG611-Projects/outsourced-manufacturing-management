@@ -35,7 +35,6 @@ describe('SCRUM-32 assignments', function () {
         $this->withoutVite();
         $worker = completedStaffTestUser('outside_worker');
         $zone = DB::table('iomdms.outside_workers')->where('user_id', $worker->getKey())->value('zone_id');
-        DB::table('iomdms.zones')->where('zone_id', $zone)->update(['delivery_day' => 2]);
         $net = NetType::query()->create(['type_name' => 'Delivery Week Type', 'unit_mfg_price' => '10.00']);
         $serial = 0;
         foreach ([5] as $quantity) {

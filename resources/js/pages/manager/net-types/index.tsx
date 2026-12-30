@@ -1,3 +1,4 @@
+import DirectoryPage from '@/components/application/directory-page';
 import { Form, Head, Link, router, useForm } from '@inertiajs/react';
 import { Expand, Package, Pencil, Plus, Search } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -117,7 +118,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
             rateInMinorUnits(selected.unit_mfg_price);
 
     return (
-        <div className="space-y-6 p-5 md:p-8">
+        <DirectoryPage>
             <Head title="Net Types" />
 
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -210,7 +211,7 @@ export default function NetTypes({ search, status, netTypes }: Props) {
 
             <section
                 aria-label="Net types"
-                className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3"
+                className="application-results grid content-start items-start gap-4 px-1 pb-2 md:grid-cols-2 2xl:grid-cols-3"
             >
                 {netTypes.data.map((netType) => (
                     <article
@@ -629,6 +630,6 @@ export default function NetTypes({ search, status, netTypes }: Props) {
                     onClose={() => setHistory(null)}
                 />
             )}
-        </div>
+        </DirectoryPage>
     );
 }

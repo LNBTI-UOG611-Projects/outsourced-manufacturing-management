@@ -25,8 +25,7 @@ final class WorkerMyNets
         $worker = app(ReceiverVerification::class)->actor($request);
         abort_unless($worker->supportedRole() === UserRole::Worker, 403);
         $input = $request->validate(['week' => ['nullable', 'date_format:Y-m-d'], 'status' => ['nullable', Rule::in(self::FILTERS)], 'search' => ['nullable', 'string', 'max:120'], 'page' => ['nullable', 'integer', 'between:1,1000000']]);
-        $day = (int) DB::table('iomdms.outside_workers as worker')->join('iomdms.zones as z', 'z.zone_id', '=', 'worker.zone_id')->where('worker.user_id', $worker->getKey())->value('z.delivery_day');
-        $upcoming = app(DeliveryStockPlanning::class)->upcoming($day, app(BusinessClock::class)->today());
+        $upcoming = app(DeliveryStockPlanning::class)->upcoming(app(BusinessClock::class)->today());
         $current = CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString();
         $week = $input['week'] ?? $current;
         $filters = ['week' => $week, 'status' => $input['status'] ?? 'all', 'search' => trim($input['search'] ?? '')];

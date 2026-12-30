@@ -4,6 +4,7 @@ use App\Distribution\DriverAvailability;
 use App\Distribution\DriverAvailabilityLookup;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -41,10 +42,11 @@ function journeyVersion(string $id): string
 }
 
 beforeEach(function () {
+    $this->travelTo(CarbonImmutable::parse('2026-12-21 10:00:00', 'Asia/Colombo'));
     $this->date = now()->toDateString();
     $this->later = now()->addWeek()->toDateString();
-    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'North', 'delivery_day' => now()->dayOfWeekIso], 'zone_id');
-    $this->otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'South', 'delivery_day' => now()->dayOfWeekIso], 'zone_id');
+    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'North'], 'zone_id');
+    $this->otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'South'], 'zone_id');
     $this->actor = journeyStaff('supervisor', 'supervisors');
     $this->manager = journeyStaff('manager', 'managers');
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([

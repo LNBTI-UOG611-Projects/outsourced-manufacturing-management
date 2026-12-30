@@ -86,7 +86,6 @@ type ApprovedRoute = {
     route_name: string;
     schedule_date: string;
     vehicle_number: string | null;
-    delivery_day: number;
 };
 type Props = {
     companyReturn: CompanyReturnData | null;
@@ -266,7 +265,7 @@ export default function DriverHandovers({
                                     route.assign_id === filters.assignment,
                             );
                             const zonePeriods = selectedRoute
-                                ? [periods[String(selectedRoute.delivery_day)]]
+                                ? [periods['1']]
                                 : Object.values(periods);
                             const previous =
                                 previousWeeks.find(

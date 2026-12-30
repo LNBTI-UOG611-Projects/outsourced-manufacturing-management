@@ -15,22 +15,25 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use stdClass;
+use Symfony\Component\HttpFoundation\InputBag;
 
 final class DeliveryStockPlanning
 {
+    public const DELIVERY_DAY = 1;
+
     public function __construct(private readonly SupervisorStaffAccess $access, private readonly WeeklyStockWorkforce $workforce) {}
 
     /** @return array{start: string, end: string} */
-    public function upcoming(int $day, ?CarbonImmutable $today = null): array
+    public function upcoming(?CarbonImmutable $today = null): array
     {
         $today ??= app(BusinessClock::class)->today();
-        $days = ($day - $today->isoWeekday() + 7) % 7;
+        $days = (self::DELIVERY_DAY - $today->isoWeekday() + 7) % 7;
         $start = $today->addDays($days === 0 ? 7 : $days);
 
         return ['start' => $start->toDateString(), 'end' => $start->addWeek()->toDateString()];
     }
 
-    /** @return array{usage: array<string, int>, used: int, maximum: ?int, blocked: ?string} */
+    /** @return array{usage: array<string, int>, used: int, maximum: ?int, capacity_percent: string, blocked: ?string} */
     public function usage(string $worker, string $week, ?string $exclude = null): array
     {
         return $this->usageForWorkers([$worker], $week, $exclude)[$worker];
@@ -38,7 +41,7 @@ final class DeliveryStockPlanning
 
     /**
      * @param  list<string>  $workers
-     * @return array<string, array{usage: array<string, int>, used: int, maximum: ?int, blocked: ?string}>
+     * @return array<string, array{usage: array<string, int>, used: int, maximum: ?int, capacity_percent: string, blocked: ?string}>
      */
     public function usageForWorkers(array $workers, string $week, ?string $exclude = null): array
     {
@@ -50,7 +53,7 @@ final class DeliveryStockPlanning
             ->whereRaw('week_start_date + 7 > ?::date', [$week])->when($exclude !== null, fn ($q) => $q->where('stock_id', '<>', $exclude))->get();
         $items = DB::table('iomdms.stock_items')->whereIn('stock_id', $stocks->pluck('stock_id'))->select('stock_id', 'net_type_id')->selectRaw('count(*) AS quantity')->groupBy('stock_id', 'net_type_id')->get()->groupBy('stock_id');
         $requests = DB::table('iomdms.availability_requests')->whereIn('outside_worker_id', $workers)->where('status', 'approved')
-            ->where('week_start_date', '<', $end)->whereRaw('week_start_date + 7 > ?::date', [$week])->get()->groupBy('outside_worker_id');
+            ->whereDate('week_start_date', $week)->get()->groupBy('outside_worker_id');
         $byWorker = $stocks->groupBy('outside_worker_id');
         $result = [];
         foreach ($workers as $worker) {
@@ -76,7 +79,7 @@ final class DeliveryStockPlanning
                 $this->draft($stock);
                 $this->version($stock, $data['expected']);
             }
-            $period = $this->upcoming((int) $zone->delivery_day);
+            $period = $this->upcoming();
             $currentStart = CarbonImmutable::parse($period['start'])->subWeek()->toDateString();
             if (! in_array($data['expected_week_start_date'], [$currentStart, $period['start']], true)) {
                 $this->invalid('week', 'The delivery week changed. Refresh the page before planning.');
@@ -100,6 +103,91 @@ final class DeliveryStockPlanning
             $this->audit($actor, $stock, $before === null ? 'stock.planned' : 'stock.plan_updated', $before);
 
             return $stock;
+        }, 3);
+    }
+
+    /** @return list<string> */
+    public function quantityWorkerIds(User $actor, string $week): array
+    {
+        $workers = $this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', 'outside_worker')
+            ->whereNotExists(fn ($query) => $query->from('iomdms.route_stops as stop')->join('iomdms.route_assignments as assignment', 'assignment.route_id', '=', 'stop.route_id')
+                ->whereColumn('stop.outside_worker_id', 'system_users.user_id')->whereDate('assignment.schedule_date', $week)->where('assignment.status', '<>', 'cancelled')));
+        $ids = array_values($workers->map(fn (User $worker): string => $worker->user_id)->all());
+        $usage = $this->usageForWorkers($ids, $week);
+        $stocks = Stock::query()->whereIn('outside_worker_id', $ids)->whereDate('week_start_date', $week)
+            ->where('status', '<>', StockStatus::Cancelled->value)->get()->keyBy('outside_worker_id');
+        $skills = DB::table('iomdms.worker_qualifications as skill')->join('iomdms.net_types as net', 'net.net_type_id', '=', 'skill.net_type_id')
+            ->whereIn('skill.outside_worker_id', $ids)->where('skill.status', 'qualified')->where('net.status', 'active')
+            ->get(['skill.outside_worker_id', 'skill.net_type_id', 'skill.weekly_capacity'])->groupBy('outside_worker_id');
+        $eligible = [];
+        foreach ($ids as $id) {
+            $stock = $stocks->get($id);
+            $used = $usage[$id];
+            $remainingCapacities = [];
+            foreach ($skills->get($id, collect()) as $skill) {
+                $remaining = CapacityPercentage::effective((int) $skill->weekly_capacity, $used['capacity_percent']) - ($used['usage'][$skill->net_type_id] ?? 0);
+                $totalRemaining = $used['maximum'] === null ? Stock::MAX_PLANNED_QUANTITY : $used['maximum'] - $used['used'];
+                $remainingCapacities[] = min($remaining, $totalRemaining);
+            }
+            if (DeliveryStockUsage::canPlanNewStock($stock !== null, $used['capacity_percent'], $used['blocked'], $remainingCapacities)) {
+                $eligible[] = $id;
+            }
+        }
+
+        sort($eligible);
+
+        return $eligible;
+    }
+
+    /** @return list<string> */
+    public function finalizeQuantities(Request $request): array
+    {
+        app(BusinessClock::class)->assertWritable();
+        $data = $request->validate([
+            'confirmed' => ['required', 'accepted'],
+            'expected_week_start_date' => ['required', 'date_format:Y-m-d'],
+            'workers' => ['required', 'array', 'list', 'min:1', 'max:1000'],
+            'workers.*' => ['required', 'array:outside_worker_id,net_type_id,planned_quantity,stock_id,expected'],
+            'workers.*.outside_worker_id' => ['required', 'uuid', 'distinct:ignore_case'],
+            'workers.*.net_type_id' => ['required', 'uuid'],
+            'workers.*.planned_quantity' => ['required', 'integer', 'min:1', 'max:'.Stock::MAX_PLANNED_QUANTITY],
+            'workers.*.stock_id' => ['present', 'nullable', 'uuid', 'distinct:ignore_case'],
+            'workers.*.expected' => ['sometimes', 'array:outside_worker_id,net_type_id,week_start_date,planned_quantity'],
+        ]);
+
+        return DB::transaction(function () use ($request, $data): array {
+            DB::select('SELECT pg_advisory_xact_lock(?)', [81219001]);
+            $actor = $this->access->actor($request);
+            $zoneId = $this->workforce->lockCurrentZoneId($actor->getKey(), app(BusinessClock::class)->today());
+            abort_unless($zoneId !== null, 403);
+            $zone = DB::table('iomdms.zones')->where('zone_id', $zoneId)->sharedLock()->firstOrFail();
+            $week = $this->upcoming()['start'];
+            if ($data['expected_week_start_date'] !== $week) {
+                $this->invalid('week', 'The upcoming delivery week changed. Refresh before finalizing.');
+            }
+            $this->coverage($actor, $zoneId, $week);
+            $ids = array_map(strtolower(...), array_column($data['workers'], 'outside_worker_id'));
+            sort($ids);
+            if ($ids !== $this->quantityWorkerIds($actor, $week)) {
+                $this->invalid('workers', 'Worker eligibility changed. Refresh and enter quantities for every eligible Worker.');
+            }
+            $saved = [];
+            foreach ($data['workers'] as $entry) {
+                $current = Stock::query()->where('outside_worker_id', strtolower($entry['outside_worker_id']))
+                    ->whereDate('week_start_date', $week)->where('status', '<>', StockStatus::Cancelled->value)->lockForUpdate()->first();
+                if ($current?->getKey() !== $entry['stock_id']) {
+                    $this->invalid('workers', 'A stock plan changed. Refresh and review all quantities before finalizing.');
+                }
+                $payload = array_diff_key($entry, ['stock_id' => true]);
+                $payload['expected_week_start_date'] = $week;
+                $copy = clone $request;
+                $copy->request = new InputBag($payload);
+                $copy->setJson(new InputBag($payload));
+                $stock = $this->save($copy, $entry['stock_id']);
+                $saved[] = $stock->getKey();
+            }
+
+            return $saved;
         }, 3);
     }
 
@@ -152,9 +240,9 @@ final class DeliveryStockPlanning
             $this->invalid('lines', 'Every item must use the planned Net Type. Mixed types are not allowed.');
         }
         $zone = DB::table('iomdms.zones')->where('zone_id', $zoneId)->firstOrFail();
-        $upcoming = $this->upcoming((int) $zone->delivery_day)['start'];
+        $upcoming = $this->upcoming()['start'];
         $today = app(BusinessClock::class)->today();
-        $current = $today->subDays(($today->isoWeekday() - (int) $zone->delivery_day + 7) % 7)->toDateString();
+        $current = $today->subDays(($today->isoWeekday() - DeliveryStockPlanning::DELIVERY_DAY + 7) % 7)->toDateString();
         if (! in_array($stock->week_start_date->toDateString(), [$current, $upcoming], true)) {
             $this->invalid('week', 'Only a current or upcoming delivery week can receive Nets.');
         }
@@ -193,7 +281,7 @@ final class DeliveryStockPlanning
         if ($usage['blocked'] !== null) {
             $this->invalid('planned_quantity', $usage['blocked']);
         }
-        if ($quantity > (int) $skill->weekly_capacity - ($usage['usage'][$net] ?? 0) || ($usage['maximum'] !== null && $quantity > $usage['maximum'] - $usage['used'])) {
+        if ($quantity > CapacityPercentage::effective((int) $skill->weekly_capacity, $usage['capacity_percent']) - ($usage['usage'][$net] ?? 0) || ($usage['maximum'] !== null && $quantity > $usage['maximum'] - $usage['used'])) {
             $this->invalid('planned_quantity', 'Quantity exceeds the remaining weekly capacity.');
         }
     }

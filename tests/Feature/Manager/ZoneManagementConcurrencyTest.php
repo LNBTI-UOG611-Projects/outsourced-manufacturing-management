@@ -36,7 +36,7 @@ test('simultaneous assignment operations serialize and reject zone or Supervisor
         $fixture = $db->transaction(function () use ($db): array {
             return ['actors' => [completedStaffTestUser('manager'), completedStaffTestUser('manager')],
                 'supervisors' => [completedStaffTestUser('supervisor'), completedStaffTestUser('supervisor')],
-                'zones' => [$db->table('iomdms.zones')->insertGetId(['zone_name' => 'Concurrency zone A', 'delivery_day' => 1], 'zone_id'), $db->table('iomdms.zones')->insertGetId(['zone_name' => 'Concurrency zone B', 'delivery_day' => 2], 'zone_id')]];
+                'zones' => [$db->table('iomdms.zones')->insertGetId(['zone_name' => 'Concurrency zone A'], 'zone_id'), $db->table('iomdms.zones')->insertGetId(['zone_name' => 'Concurrency zone B'], 'zone_id')]];
         });
         $mode = str_starts_with($conflict, 'raw ') ? 'raw' : ($conflict === 'renewal' ? 'renew' : 'assign');
         $parent = $mode === 'renew' ? $db->table('iomdms.supervisor_zone_assignments')->insertGetId(['manager_id' => $fixture['actors'][0]->getKey(), 'supervisor_id' => $fixture['supervisors'][0]->getKey(), 'zone_id' => $fixture['zones'][0], 'effective_from' => AssignmentPeriod::today(), 'effective_to' => AssignmentPeriod::today(), 'status' => 'active'], 'assignment_id') : null;

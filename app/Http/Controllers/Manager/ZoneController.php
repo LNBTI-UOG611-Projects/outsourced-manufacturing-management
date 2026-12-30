@@ -28,16 +28,16 @@ final class ZoneController extends Controller
         $this->access->actor($request);
         if (! Schema::hasColumn('iomdms.supervisor_zone_assignments', 'occupancy_period')) {
             return Inertia::render('manager/zones', ['migrationRequired' => true, 'zones' => ['data' => [], 'total' => 0, 'current_page' => 1, 'last_page' => 1, 'prev_page_url' => null, 'next_page_url' => null],
-                'supervisors' => [], 'days' => ManageZones::DAYS, 'today' => AssignmentPeriod::today(), 'filters' => ['search' => '', 'delivery_day' => '', 'assignment' => ''], 'createdZone' => null]);
+                'supervisors' => [], 'counts' => ['all' => 0, 'assigned' => 0, 'unassigned' => 0], 'today' => AssignmentPeriod::today(), 'filters' => ['search' => '', 'assignment' => ''], 'createdZone' => null]);
         }
-        $filters = $request->validate(['search' => ['nullable', 'string', 'max:160'], 'delivery_day' => ['nullable', 'integer', 'between:1,7'], 'assignment' => ['nullable', Rule::in(['assigned', 'unassigned'])]]);
+        $filters = $request->validate(['search' => ['nullable', 'string', 'max:160'], 'assignment' => ['nullable', Rule::in(['assigned', 'unassigned'])]]);
         $current = AssignmentPeriod::query(AssignmentPeriod::today(), AssignmentPeriod::today());
         $query = DB::table('iomdms.zones')->selectRaw('zones.*, zones.xmin::text as version');
+        $all = (clone $query)->count();
+        $assigned = (clone $query)->whereIn('zone_id', (clone $current)->select('zone_id'))->count();
+        $counts = ['all' => $all, 'assigned' => $assigned, 'unassigned' => $all - $assigned];
         if (filled($filters['search'] ?? null)) {
             $query->where('zone_name', 'ilike', '%'.addcslashes(trim($filters['search']), '\\%_').'%');
-        }
-        if (filled($filters['delivery_day'] ?? null)) {
-            $query->where('delivery_day', $filters['delivery_day']);
         }
         if (($filters['assignment'] ?? '') === 'assigned') {
             $query->whereIn('zone_id', (clone $current)->select('zone_id'));
@@ -67,8 +67,8 @@ final class ZoneController extends Controller
         $candidates = $this->access->eligibleAccounts($candidateQuery)->map(fn (User $user): array => ['user_id' => $user->getKey(), 'name' => $user->name, 'email' => $user->email])->values();
         $created = $request->session()->get('created_zone_id');
 
-        return Inertia::render('manager/zones', ['zones' => $zones, 'supervisors' => $candidates, 'days' => ManageZones::DAYS, 'today' => AssignmentPeriod::today(),
-            'filters' => ['search' => $filters['search'] ?? '', 'delivery_day' => $filters['delivery_day'] ?? '', 'assignment' => $filters['assignment'] ?? ''],
+        return Inertia::render('manager/zones', ['zones' => $zones, 'counts' => $counts, 'supervisors' => $candidates, 'today' => AssignmentPeriod::today(),
+            'filters' => ['search' => $filters['search'] ?? '', 'assignment' => $filters['assignment'] ?? ''],
             'notice' => $request->session()->get('zone_notice'), 'createdZone' => is_string($created) ? DB::table('iomdms.zones')->where('zone_id', $created)->first(['zone_id', 'zone_name']) : null]);
     }
 
@@ -145,7 +145,7 @@ final class ZoneController extends Controller
     /** @return array<string, mixed> */
     private function zoneData(Request $request, bool $edit): array
     {
-        return $this->validateFields($request, ['zone_name' => ['required', 'string', 'max:160'], 'delivery_day' => ['required', 'integer', 'between:1,7'],
+        return $this->validateFields($request, ['zone_name' => ['required', 'string', 'max:160'], 'delivery_day' => ['prohibited'],
             ...($edit ? ['expected_version' => ['required', 'string', 'regex:/^[0-9]+$/D']] : [])]);
     }
 

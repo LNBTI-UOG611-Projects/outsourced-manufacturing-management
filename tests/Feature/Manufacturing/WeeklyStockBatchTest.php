@@ -64,8 +64,8 @@ beforeEach(function () {
     $this->zone = (string) Str::uuid();
     $this->otherZone = (string) Str::uuid();
     DB::table('iomdms.zones')->insert([
-        ['zone_id' => $this->zone, 'zone_name' => 'North Zone', 'delivery_day' => 3],
-        ['zone_id' => $this->otherZone, 'zone_name' => 'South Zone', 'delivery_day' => 4],
+        ['zone_id' => $this->zone, 'zone_name' => 'North Zone'],
+        ['zone_id' => $this->otherZone, 'zone_name' => 'South Zone'],
     ]);
     $this->worker = weeklyStockWorker($this->zone, 'Active Worker');
     $this->otherWorker = weeklyStockWorker($this->otherZone, 'Hidden Worker');
@@ -729,8 +729,8 @@ test('listing retains one view when an assignment change commits after authoriza
             $originalZone = (string) Str::uuid();
             $destinationZone = (string) Str::uuid();
             DB::table('iomdms.zones')->insert([
-                ['zone_id' => $originalZone, 'zone_name' => 'Snapshot Zone', 'delivery_day' => 1],
-                ['zone_id' => $destinationZone, 'zone_name' => 'Destination Zone', 'delivery_day' => 2],
+                ['zone_id' => $originalZone, 'zone_name' => 'Snapshot Zone'],
+                ['zone_id' => $destinationZone, 'zone_name' => 'Destination Zone'],
             ]);
             $originalWorker = weeklyStockWorker($originalZone, 'Snapshot Worker');
             $destinationWorker = weeklyStockWorker($destinationZone, 'Destination Worker');

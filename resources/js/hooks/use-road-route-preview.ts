@@ -13,10 +13,17 @@ type Result = {
     retryAt?: number;
 };
 
-export function useRoadRoutePreview(selected: string[], assignmentId?: string) {
+export function useRoadRoutePreview(
+    selected: string[],
+    assignmentId?: string,
+    editingAssignmentId?: string,
+) {
     const key = JSON.stringify({
         worker_ids: selected,
         assignment_id: assignmentId ?? null,
+        ...(editingAssignmentId
+            ? { editing_assignment_id: editingAssignmentId }
+            : {}),
     });
     const [result, setResult] = useState<Result | null>(null);
     const [attempt, setAttempt] = useState(0);

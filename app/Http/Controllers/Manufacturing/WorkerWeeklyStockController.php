@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Manufacturing;
 
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\EnableWorkerManufacturingProgress;
+use App\Manufacturing\DeliveryStockPlanning;
 use App\Manufacturing\RecordWorkerProgress;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
@@ -38,7 +39,7 @@ final class WorkerWeeklyStockController extends Controller
         abort_unless($worker instanceof User, 403);
         $filters = $this->filters($request);
         $current = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE)->startOfWeek(CarbonInterface::MONDAY);
-        $deliveryDay = (int) (DB::table('iomdms.outside_workers as worker')->join('iomdms.zones as zone', 'zone.zone_id', '=', 'worker.zone_id')->where('worker.user_id', $worker->getKey())->value('zone.delivery_day') ?? 1);
+        $deliveryDay = DeliveryStockPlanning::DELIVERY_DAY;
         $deliveryMode = Stock::query()->where('outside_worker_id', $worker->getKey())->whereNotNull('net_type_id')->exists();
         if ($deliveryMode) {
             $today = CarbonImmutable::today(Stock::BUSINESS_TIMEZONE);

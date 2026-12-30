@@ -10,7 +10,7 @@ function assignmentSchemaFixture(): array
 {
     $manager = completedStaffTestUser('manager');
     $supervisor = completedStaffTestUser('supervisor');
-    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Lifecycle schema zone', 'delivery_day' => 1], 'zone_id');
+    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Lifecycle schema zone'], 'zone_id');
 
     return ['manager_id' => $manager->getKey(), 'supervisor_id' => $supervisor->getKey(), 'zone_id' => $zone,
         'effective_from' => '2026-12-19', 'effective_to' => '2026-12-31', 'status' => 'active'];

@@ -31,7 +31,7 @@ test('supervisor account zone filtering includes only currently active assignmen
     legacyAssignmentConflicts();
     $admin = User::factory()->create(['role' => 'admin']);
     $manager = completedStaffTestUser('manager');
-    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Filter zone', 'delivery_day' => 1], 'zone_id');
+    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Filter zone'], 'zone_id');
     $matching = completedStaffTestUser('supervisor');
     foreach ([
         [$matching, 'active', now()->subDay(), null],
@@ -161,7 +161,7 @@ test('creation records audit and sends password setup and verification links', f
         'name' => 'New Driver',
         'email' => 'newdriver@example.test',
         'role' => 'delivery_staff',
-        'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Registration zone', 'delivery_day' => 1], 'zone_id'),
+        'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Registration zone'], 'zone_id'),
         'vehicle_number' => 'REG-001',
         'licence_no' => 'DL-001',
     ])->assertRedirect(route('admin.accounts'))->assertSessionHasNoErrors();
@@ -194,7 +194,7 @@ test('a new account can establish a password through the existing broker and ver
         'name' => 'New Worker',
         'email' => 'newworker@example.test',
         'role' => 'outside_worker',
-        'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Worker zone', 'delivery_day' => 1], 'zone_id'),
+        'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Worker zone'], 'zone_id'),
         'address' => 'Worker address',
     ])->assertSessionHasNoErrors();
     $account = User::query()->where('email', 'newworker@example.test')->firstOrFail();

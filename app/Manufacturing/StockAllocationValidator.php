@@ -74,15 +74,15 @@ final class StockAllocationValidator
         }
 
         $capacities = $qualifications->pluck('weekly_capacity', 'net_type_id')->map(fn ($value): int => (int) $value)->all();
-        $approved = $requests->get(['request_type', 'requested_qty']);
+        $approved = $requests->get(['requested_capacity_percent']);
+        $percent = (string) ($approved->min('requested_capacity_percent') ?? '100.00');
+        $capacities = array_map(fn (int $capacity): int => CapacityPercentage::effective($capacity, $percent), $capacities);
         $blocked = match (true) {
             $approved->count() > 1 => ['availability' => 'Multiple approved availability decisions must be resolved before allocating.'],
-            $approved->first()?->request_type === 'unavailable' => ['availability' => 'This worker is unavailable for the production week.'],
+            CapacityPercentage::basisPoints($percent) === 0 => ['availability' => 'This worker is unavailable for the production week.'],
             default => [],
         };
-        $weeklyMaximum = $approved->count() === 1 && $approved->first()->request_type === 'quantity_change'
-            ? (int) $approved->first()->requested_qty
-            : null;
+        $weeklyMaximum = null;
 
         $commitments = DB::table('iomdms.stocks as stock')
             ->join('iomdms.stock_items as item', 'item.stock_id', '=', 'stock.stock_id')
@@ -115,7 +115,7 @@ final class StockAllocationValidator
         }
 
         $used = array_sum($usage);
-        $remainingOverall = $weeklyMaximum === null ? null : max(0, $weeklyMaximum - $used);
+        $remainingOverall = null;
 
         return compact('capacities', 'usage', 'used', 'weeklyMaximum', 'remainingOverall', 'blocked');
     }

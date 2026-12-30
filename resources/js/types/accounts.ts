@@ -25,4 +25,5 @@ export type Account = {
     worker_zone_name: string | null;
     licence_no: string | null;
     two_factor_enabled: boolean;
+    is_verified?: boolean;
 };

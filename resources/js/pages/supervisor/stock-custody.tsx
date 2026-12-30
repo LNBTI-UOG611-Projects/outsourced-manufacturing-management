@@ -1,3 +1,4 @@
+import DirectoryPage from '@/components/application/directory-page';
 import { Head, router, useForm, usePoll } from '@inertiajs/react';
 import {
     useCallback,
@@ -304,7 +305,7 @@ export default function StockCustody({
     return (
         <>
             <Head title="Stock Custody" />
-            <div className="space-y-5 p-5 md:p-8">
+            <DirectoryPage>
                 <header>
                     <h1 className="text-2xl font-semibold tracking-tight text-brand-blue md:text-3xl">
                         Stock Custody
@@ -491,244 +492,258 @@ export default function StockCustody({
                                 </Button>
                             </div>
                         </form>
-                        {selectedRoute &&
-                            collectionStocks.length > 0 &&
-                            !(
-                                companyReturn?.all_stops_completed &&
-                                companyReturn.totals.collected > 0
-                            ) && (
-                                <PreviousStockCards
-                                    cards={collectionStocks}
-                                    verify={false}
+                        <div className="application-results space-y-4 px-1 pb-2">
+                            {selectedRoute &&
+                                collectionStocks.length > 0 &&
+                                !(
+                                    companyReturn?.all_stops_completed &&
+                                    companyReturn.totals.collected > 0
+                                ) && (
+                                    <PreviousStockCards
+                                        cards={collectionStocks}
+                                        verify={false}
+                                    />
+                                )}
+                            <section
+                                className="space-y-3"
+                                aria-label="Pending Company Returns"
+                            >
+                                <h2 className="font-semibold text-brand-blue">
+                                    Pending Company Returns
+                                </h2>
+                                <PendingStockReceipts
+                                    providedOffers={pendingCompanyReturns}
+                                    hideHeading
+                                    compactButtonLabel="Verify Return"
                                 />
-                            )}
-                        <section
-                            className="space-y-3"
-                            aria-label="Pending Company Returns"
-                        >
-                            <h2 className="font-semibold text-brand-blue">
-                                Pending Company Returns
-                            </h2>
-                            <PendingStockReceipts
-                                providedOffers={pendingCompanyReturns}
-                                hideHeading
-                                compactButtonLabel="Verify Return"
-                            />
-                            {pendingCompanyReturns.length === 0 && (
-                                <p className="text-sm text-ash-600">
-                                    No Company returns await your receipt for
-                                    these filters.
-                                </p>
-                            )}
-                        </section>
-                        {selectedRoute &&
-                            companyReturn?.all_stops_completed && (
-                                <CompanyReturnPanel
-                                    data={companyReturn}
-                                    assignment={selectedRoute.assign_id}
-                                    readOnly
-                                />
-                            )}
-                        {!selectedRoute ? (
-                            <Empty>
-                                Select an approved route to view its stocks.
-                            </Empty>
-                        ) : mode === 'receive' ? (
-                            <Empty>
-                                Review Pending Company Returns above. Physical
-                                receipt preserves manufacturing status and is
-                                separate from quality inspection.
-                            </Empty>
-                        ) : (
-                            <>
-                                <div className="text-sm text-ash-600">
-                                    <span className="font-medium text-brand-blue">
-                                        {selectedRoute.route_name}
-                                    </span>{' '}
-                                    · {selectedRoute.driver_name} ·{' '}
-                                    {selectedRoute.vehicle_number}
-                                </div>
-                                {!selectedRoute.can_issue && (
-                                    <p className="text-sm text-brand-red">
-                                        Issuing is unavailable: the journey has
-                                        started, the date has passed, or the
-                                        assigned Driver or vehicle is not
-                                        eligible.
+                                {pendingCompanyReturns.length === 0 && (
+                                    <p className="text-sm text-ash-600">
+                                        No Company returns await your receipt
+                                        for these filters.
                                     </p>
                                 )}
-                                <div className="grid gap-4 xl:grid-cols-2">
-                                    {stocks?.data.map((stock) => (
-                                        <article
-                                            key={stock.stock_id}
-                                            className="rounded-2xl border border-ash-200 bg-white p-5"
-                                        >
-                                            <div className="flex items-start justify-between gap-3">
-                                                <div className="min-w-0">
-                                                    <h2 className="font-semibold text-brand-blue">
-                                                        {stock.sequence}.{' '}
-                                                        {stock.worker_name}
-                                                    </h2>
-                                                    <p className="mt-1 text-xs text-ash-500">
-                                                        {stock.employee_code}
-                                                    </p>
-                                                </div>
-                                                <span
-                                                    className={`max-w-[55%] shrink-0 rounded-md px-2 py-1 text-center text-xs font-medium ${custodyBadge[stock.custody_status]}`}
-                                                >
-                                                    {custodyStateLabel(
-                                                        stock.custody_counts,
-                                                        stock.custody_status,
-                                                    )}
-                                                </span>
-                                            </div>
-                                            <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                                                <div>
-                                                    <dt className="text-ash-500">
-                                                        Net Type
-                                                    </dt>
-                                                    <dd className="mt-1 font-medium">
-                                                        {stock.type_name}
-                                                    </dd>
-                                                </div>
-                                                <div>
-                                                    <dt className="text-ash-500">
-                                                        Quantity
-                                                    </dt>
-                                                    <dd className="mt-1 font-medium">
-                                                        {stock.quantity}
-                                                    </dd>
-                                                </div>
-                                            </dl>
-                                            {stock.not_received_numbers.length >
-                                                0 && (
-                                                <details className="mt-3 rounded-lg bg-brand-red-light p-3 text-sm text-brand-red">
-                                                    <summary className="cursor-pointer font-medium">
-                                                        Not Received:{' '}
-                                                        {
-                                                            stock
-                                                                .not_received_numbers
-                                                                .length
-                                                        }
-                                                    </summary>
-                                                    <p className="mt-2 font-mono break-words">
-                                                        {stock.not_received_numbers.join(
-                                                            ', ',
+                            </section>
+                            {selectedRoute &&
+                                companyReturn?.all_stops_completed && (
+                                    <CompanyReturnPanel
+                                        data={companyReturn}
+                                        assignment={selectedRoute.assign_id}
+                                        readOnly
+                                    />
+                                )}
+                            {!selectedRoute ? (
+                                <Empty>
+                                    Select an approved route to view its stocks.
+                                </Empty>
+                            ) : mode === 'receive' ? (
+                                <Empty>
+                                    Review Pending Company Returns above.
+                                    Physical receipt preserves manufacturing
+                                    status and is separate from quality
+                                    inspection.
+                                </Empty>
+                            ) : (
+                                <>
+                                    <div className="text-sm text-ash-600">
+                                        <span className="font-medium text-brand-blue">
+                                            {selectedRoute.route_name}
+                                        </span>{' '}
+                                        · {selectedRoute.driver_name} ·{' '}
+                                        {selectedRoute.vehicle_number}
+                                    </div>
+                                    {!selectedRoute.can_issue && (
+                                        <p className="text-sm text-brand-red">
+                                            Issuing is unavailable: the journey
+                                            has started, the date has passed, or
+                                            the assigned Driver or vehicle is
+                                            not eligible.
+                                        </p>
+                                    )}
+                                    <div className="grid gap-4 xl:grid-cols-2">
+                                        {stocks?.data.map((stock) => (
+                                            <article
+                                                key={stock.stock_id}
+                                                className="rounded-2xl border border-ash-200 bg-white p-5"
+                                            >
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <div className="min-w-0">
+                                                        <h2 className="font-semibold text-brand-blue">
+                                                            {stock.sequence}.{' '}
+                                                            {stock.worker_name}
+                                                        </h2>
+                                                        <p className="mt-1 text-xs text-ash-500">
+                                                            {
+                                                                stock.employee_code
+                                                            }
+                                                        </p>
+                                                    </div>
+                                                    <span
+                                                        className={`max-w-[55%] shrink-0 rounded-md px-2 py-1 text-center text-xs font-medium ${custodyBadge[stock.custody_status]}`}
+                                                    >
+                                                        {custodyStateLabel(
+                                                            stock.custody_counts,
+                                                            stock.custody_status,
                                                         )}
-                                                    </p>
-                                                    <p className="mt-1 text-xs">
-                                                        Finalized receipt. These
-                                                        NETs remain at Company;
-                                                        they cannot be offered
-                                                        again in this delivery.
-                                                    </p>
-                                                </details>
-                                            )}
-                                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ash-100 pt-3">
-                                                <p className="text-xs text-ash-500">
-                                                    Company:{' '}
-                                                    {
-                                                        stock.custody_counts
-                                                            .company
-                                                    }{' '}
-                                                    &middot; Driver:{' '}
-                                                    {
-                                                        stock.custody_counts
-                                                            .driver
-                                                    }{' '}
-                                                    &middot; Worker:{' '}
-                                                    {
-                                                        stock.custody_counts
-                                                            .worker
-                                                    }{' '}
-                                                    &middot; Pending:{' '}
-                                                    {
-                                                        stock.custody_counts
-                                                            .pending
-                                                    }
-                                                    {stock.custody_counts
-                                                        .review > 0 && (
-                                                        <>
-                                                            {' '}
-                                                            &middot; Review:{' '}
+                                                    </span>
+                                                </div>
+                                                <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                                                    <div>
+                                                        <dt className="text-ash-500">
+                                                            Net Type
+                                                        </dt>
+                                                        <dd className="mt-1 font-medium">
+                                                            {stock.type_name}
+                                                        </dd>
+                                                    </div>
+                                                    <div>
+                                                        <dt className="text-ash-500">
+                                                            Quantity
+                                                        </dt>
+                                                        <dd className="mt-1 font-medium">
+                                                            {stock.quantity}
+                                                        </dd>
+                                                    </div>
+                                                </dl>
+                                                {stock.not_received_numbers
+                                                    .length > 0 && (
+                                                    <details className="mt-3 rounded-lg bg-brand-red-light p-3 text-sm text-brand-red">
+                                                        <summary className="cursor-pointer font-medium">
+                                                            Not Received:{' '}
                                                             {
                                                                 stock
-                                                                    .custody_counts
-                                                                    .review
+                                                                    .not_received_numbers
+                                                                    .length
                                                             }
-                                                        </>
-                                                    )}
-                                                </p>
-                                                <Button
-                                                    size="sm"
-                                                    variant="outline"
-                                                    onClick={() =>
-                                                        void open(stock, true)
-                                                    }
-                                                >
-                                                    <History className="size-4" />
-                                                    History
-                                                </Button>
-                                                {stock.eligible_ids.length >
-                                                    0 && (
+                                                        </summary>
+                                                        <p className="mt-2 font-mono break-words">
+                                                            {stock.not_received_numbers.join(
+                                                                ', ',
+                                                            )}
+                                                        </p>
+                                                        <p className="mt-1 text-xs">
+                                                            Finalized receipt.
+                                                            These NETs remain at
+                                                            Company; they cannot
+                                                            be offered again in
+                                                            this delivery.
+                                                        </p>
+                                                    </details>
+                                                )}
+                                                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ash-100 pt-3">
+                                                    <p className="text-xs text-ash-500">
+                                                        Company:{' '}
+                                                        {
+                                                            stock.custody_counts
+                                                                .company
+                                                        }{' '}
+                                                        &middot; Driver:{' '}
+                                                        {
+                                                            stock.custody_counts
+                                                                .driver
+                                                        }{' '}
+                                                        &middot; Worker:{' '}
+                                                        {
+                                                            stock.custody_counts
+                                                                .worker
+                                                        }{' '}
+                                                        &middot; Pending:{' '}
+                                                        {
+                                                            stock.custody_counts
+                                                                .pending
+                                                        }
+                                                        {stock.custody_counts
+                                                            .review > 0 && (
+                                                            <>
+                                                                {' '}
+                                                                &middot; Review:{' '}
+                                                                {
+                                                                    stock
+                                                                        .custody_counts
+                                                                        .review
+                                                                }
+                                                            </>
+                                                        )}
+                                                    </p>
                                                     <Button
                                                         size="sm"
+                                                        variant="outline"
                                                         onClick={() =>
-                                                            void open(stock)
+                                                            void open(
+                                                                stock,
+                                                                true,
+                                                            )
                                                         }
                                                     >
-                                                        <PackageCheck className="size-4" />
-                                                        Offer NETs to Driver
+                                                        <History className="size-4" />
+                                                        History
                                                     </Button>
-                                                )}
-                                            </div>
-                                        </article>
-                                    ))}
-                                </div>
-                                {stocks?.data.length === 0 && (
-                                    <Empty>
-                                        No stocks match this route and search.
-                                    </Empty>
-                                )}
-                                {stocks && stocks.last_page > 1 && (
-                                    <div className="flex items-center justify-between gap-3 text-sm">
-                                        <p className="text-ash-500">
-                                            {stocks.total} stocks · Page{' '}
-                                            {stocks.current_page} of{' '}
-                                            {stocks.last_page}
-                                        </p>
-                                        <div className="flex gap-2">
-                                            <Button
-                                                variant="outline"
-                                                disabled={!stocks.prev_page_url}
-                                                onClick={() =>
-                                                    stocks.prev_page_url &&
-                                                    router.get(
-                                                        stocks.prev_page_url,
-                                                    )
-                                                }
-                                            >
-                                                Previous
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                disabled={!stocks.next_page_url}
-                                                onClick={() =>
-                                                    stocks.next_page_url &&
-                                                    router.get(
-                                                        stocks.next_page_url,
-                                                    )
-                                                }
-                                            >
-                                                Next
-                                            </Button>
-                                        </div>
+                                                    {stock.eligible_ids.length >
+                                                        0 && (
+                                                        <Button
+                                                            size="sm"
+                                                            onClick={() =>
+                                                                void open(stock)
+                                                            }
+                                                        >
+                                                            <PackageCheck className="size-4" />
+                                                            Offer NETs to Driver
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            </article>
+                                        ))}
                                     </div>
-                                )}
-                            </>
-                        )}
+                                    {stocks?.data.length === 0 && (
+                                        <Empty>
+                                            No stocks match this route and
+                                            search.
+                                        </Empty>
+                                    )}
+                                    {stocks && stocks.last_page > 1 && (
+                                        <div className="flex items-center justify-between gap-3 text-sm">
+                                            <p className="text-ash-500">
+                                                {stocks.total} stocks · Page{' '}
+                                                {stocks.current_page} of{' '}
+                                                {stocks.last_page}
+                                            </p>
+                                            <div className="flex gap-2">
+                                                <Button
+                                                    variant="outline"
+                                                    disabled={
+                                                        !stocks.prev_page_url
+                                                    }
+                                                    onClick={() =>
+                                                        stocks.prev_page_url &&
+                                                        router.get(
+                                                            stocks.prev_page_url,
+                                                        )
+                                                    }
+                                                >
+                                                    Previous
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    disabled={
+                                                        !stocks.next_page_url
+                                                    }
+                                                    onClick={() =>
+                                                        stocks.next_page_url &&
+                                                        router.get(
+                                                            stocks.next_page_url,
+                                                        )
+                                                    }
+                                                >
+                                                    Next
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
                     </>
                 )}
-            </div>
+            </DirectoryPage>
             <Dialog
                 open={opened && !historyMode}
                 onOpenChange={(value) => {

@@ -23,7 +23,7 @@ function stockItemFixture(int $quantity = 3): array
     $worker = $createStaff(UserRole::Worker);
     DB::table('iomdms.managers')->insert(['user_id' => $manager->user_id]);
     DB::table('iomdms.supervisors')->insert(['user_id' => $supervisor->user_id]);
-    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Item Fixture Zone', 'delivery_day' => 2], 'zone_id');
+    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Item Fixture Zone'], 'zone_id');
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zone, 'address' => 'Synthetic fixture']);
     $assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
         'manager_id' => $manager->user_id, 'supervisor_id' => $supervisor->user_id,

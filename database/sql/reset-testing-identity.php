@@ -104,7 +104,7 @@ $database->transaction(function () use ($database, $assertTarget, $password): vo
     $database->table('iomdms.admins')->insert(['user_id' => $userId]);
 
     foreach (['Veyangoda', 'Gampaha', 'Nittambuwa', 'Minuwangoda', 'Ja Ela', 'Migamuwa', 'Mirigama'] as $index => $zone) {
-        $database->table('iomdms.zones')->insert(['zone_name' => $zone, 'delivery_day' => $index + 1]);
+        $database->table('iomdms.zones')->insert(['zone_name' => $zone]);
     }
 });
 

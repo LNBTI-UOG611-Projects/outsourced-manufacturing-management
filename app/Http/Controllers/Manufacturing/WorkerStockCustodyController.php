@@ -34,14 +34,13 @@ final class WorkerStockCustodyController extends Controller
         $worker = $receipts->actor($request);
         abort_unless($worker->supportedRole() === UserRole::Worker, 403);
         $collections = app(PreviousStockCollection::class)->workerContexts($worker->getKey());
-        $day = (int) DB::table('iomdms.outside_workers as w')->join('iomdms.zones as z', 'z.zone_id', '=', 'w.zone_id')->where('w.user_id', $worker->getKey())->value('z.delivery_day');
         $stocks = DB::table('iomdms.stocks as s')->leftJoin('iomdms.net_types as n', 'n.net_type_id', '=', 's.net_type_id')
             ->where('s.outside_worker_id', $worker->getKey())->where('s.status', '<>', 'cancelled')->orderByDesc('s.week_start_date')->orderBy('s.stock_id')
             ->get(['s.stock_id', 's.outside_worker_id', 's.week_start_date', 's.planned_quantity', 'n.type_name']);
         // Reuse the same exclusive-end delivery-week boundaries and private business clock as Drivers.
-        $selection = app(DriverHandoverWeeks::class)->resolve($request, $stocks->map(fn ($s) => (object) ['delivery_day' => $day, 'schedule_date' => $s->week_start_date]));
-        $upcoming = app(DeliveryStockPlanning::class)->upcoming($day, app(BusinessClock::class)->today());
-        $periods = $selection['periods'][$day] ?? ['current' => ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']], 'upcoming' => $upcoming];
+        $selection = app(DriverHandoverWeeks::class)->resolve($request, $stocks->map(fn ($s) => (object) ['schedule_date' => $s->week_start_date]));
+        $upcoming = app(DeliveryStockPlanning::class)->upcoming(app(BusinessClock::class)->today());
+        $periods = $selection['periods'][DeliveryStockPlanning::DELIVERY_DAY] ?? ['current' => ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']], 'upcoming' => $upcoming];
         $filters = array_intersect_key($selection['filters'], array_flip(['week', 'week_start']));
         $period = match ($filters['week']) {
             'current', 'upcoming' => $periods[$filters['week']],

@@ -107,7 +107,7 @@ test('a second application or workforce participant sees the committed operation
         if (in_array('approve', [$first, $second], true)) {
             $coordinator->table('iomdms.availability_requests')->insert([
                 'outside_worker_id' => $fixture['worker']->user_id, 'week_start_date' => '2026-12-07',
-                'request_type' => 'unavailable', 'status' => 'pending',
+                'requested_capacity_percent' => 0, 'status' => 'pending',
             ]);
         }
         [$leader, $release] = allocationParticipant($fixture, $first, true);

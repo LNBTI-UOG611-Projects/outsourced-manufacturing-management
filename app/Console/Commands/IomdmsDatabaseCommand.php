@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Actions\IomdmsDatabase;
+use App\Actions\RebuildLocalIomdms;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +12,7 @@ use Throwable;
 
 class IomdmsDatabaseCommand extends Command
 {
-    protected $signature = 'iomdms:database {--database= : Exact target PostgreSQL database name} {--upgrade : Apply versioned migrations to an existing SQL-first database} {--authorize-demo-upgrade : Explicitly authorize an existing local iomdms_vismal_demo upgrade only} {--backfill= : Reviewed legacy identity backfill JSON file}';
+    protected $signature = 'iomdms:database {--database= : Exact target PostgreSQL database name} {--upgrade : Apply versioned migrations to an existing SQL-first database} {--authorize-demo-upgrade : Explicitly authorize an existing local iomdms_vismal_demo upgrade only} {--backfill= : Reviewed legacy identity backfill JSON file} {--rebuild-local : Destructively rebuild only local 127.0.0.1:5432/iomdms} {--backup= : Verified custom archive with matching JSON manifest required for local rebuild}';
 
     protected $description = 'Initialize or upgrade an explicitly named isolated integration database without resetting data';
 
@@ -22,6 +23,19 @@ class IomdmsDatabaseCommand extends Command
         try {
             $target = (string) $this->option('database');
             $authorizeDemo = (bool) $this->option('authorize-demo-upgrade');
+            if ($this->option('rebuild-local')) {
+                if ($target !== 'iomdms' || $this->option('upgrade') || $authorizeDemo || $this->option('backfill')
+                    || $this->option('env') === 'neon.local' || $this->laravel->configurationIsCached()) {
+                    throw new RuntimeException('Local rebuild requires --database=iomdms, uncached local configuration and no upgrade/backfill/Neon options.');
+                }
+                app(RebuildLocalIomdms::class)->run(DB::connection('pgsql'), (string) $this->option('backup'),
+                    fn (): int => $this->call('migrate', [
+                        '--database' => 'pgsql', '--path' => IomdmsDatabase::migrations(), '--force' => true, '--no-interaction' => true,
+                    ]));
+                $this->info('Local iomdms rebuilt atomically; all application records are empty. No database was created.');
+
+                return self::SUCCESS;
+            }
             if ($authorizeDemo && ! $this->option('upgrade')) {
                 throw new RuntimeException('Demo authorization requires --upgrade; initialization remains forbidden.');
             }

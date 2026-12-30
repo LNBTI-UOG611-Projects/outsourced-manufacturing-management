@@ -1,5 +1,36 @@
 # IOMDMS PostgreSQL initialization and identity upgrades
 
+## Destructive local rebuild (explicit approval required)
+
+`--rebuild-local` is disabled by default and is independent of normal initialization
+or upgrade mode. It permits only a console process in the `local` environment,
+uncached configuration, and the configured **and live** PostgreSQL identity
+`127.0.0.1:5432/iomdms`, with `search_path=public`. It does not create a database.
+Neon, other databases, redirected connections, concurrent clients and external
+schema dependencies are rejected. Ordinary migrations still cannot upgrade the
+protected `iomdms` database.
+
+After explicit approval to discard this local application's records, supply its
+verified custom-format `pg_dump` backup and matching `.json` inventory/checksum
+manifest. The manifest must describe the existing 35-domain-table baseline and
+both public Laravel tables; all current row fingerprints must still match it.
+`pg_restore` must be available on PATH. The backup stays outside the database.
+
+```powershell
+php artisan iomdms:database --database=iomdms --rebuild-local --backup=storage/app/private/local-iomdms-before-tempmain-20261226-092919-bd4aeb.dump --no-interaction
+```
+
+This deletes only `iomdms` and the explicitly approved `public.migrations` and
+`public.password_reset_tokens`, then executes the historical bootstrap and the
+full versioned migration manifest. Migration 9 installs `public.btree_gist` if
+needed. It is **destructive local development tooling**, not a production upgrade
+or a general `migrate:fresh` substitute. The backup is checked before deletion;
+reset and all migrations share one PostgreSQL transaction. Failure rolls back
+the old schema and records. Rebuild approval is bound to that exact connection
+and active transaction and is cleared on completion or failure. No users, password
+timestamps or business fixtures are seeded. Initial Admin provisioning still
+requires a separately approved secure process.
+
 ## Independent Company-return receipt
 
 The forward-only `2026_12_26_000001_protect_receiver_verified_company_returns.php` extends immutable receiver and missing-discrepancy provenance protections to new protocol-3 Driver-to-Company returns, preserving legacy handovers and protocol-2 Worker collections. It adds no tables or columns. See [Company-return migration and acceptance](../../docs/testing/company-return-workflow.md) for the exact targeted command, backup/connection checks and strict custody closure policy. It must not be applied to the browser demo or shared databases without separate target-specific authorization.
@@ -12,11 +43,11 @@ The targeted forward migration `2026_12_26_000000_protect_receiver_verified_work
 
 `IOMDMS_bootstrap_schema_v1.sql` preserves the historical SQL-first domain bootstrap (35 domain tables) byte-for-byte. Fresh initialization imports **only this versioned bootstrap**, then runs the migration manifest.
 
-`IOMDMS_confirmed_schema.sql` and `IOMDMS_current_schema.sql` retain the shared baseline schema references from before the NET manufacturing extension. The former is the readable full-install reference, and the latter is a PostgreSQL schema-only export. They contain no application data or migration ledger rows. Migrations 17–20 below are additionally required for the new backend; these preserved snapshots are not substitutes for the complete migration manifest.
+`IOMDMS_confirmed_schema.sql` is the readable full-schema reference, and `IOMDMS_current_schema.sql` is a PostgreSQL schema-only export. Both describe the current structure after migration 24 and contain no application data or migration ledger rows. They are references, not substitutes for the complete migration manifest.
 
 **Do not import either final snapshot before the existing migrations.** Doing so applies structural changes twice. Do not import these references into existing databases. Use the initializer for a fresh installation and versioned migrations for upgrades; the final snapshots are not a replacement for migration-ledger initialization.
 
-The twenty migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
+The twenty-four migration paths in `App\Actions\IomdmsDatabase::migrations()` are the authoritative initialization order:
 
 1. Fortify identity columns.
 2. Password reset tokens.
@@ -38,6 +69,10 @@ The twenty migration paths in `App\Actions\IomdmsDatabase::migrations()` are the
 18. `2026_12_25_000001_extend_net_discrepancy_provenance`.
 19. `2026_12_25_000002_create_stock_item_sections`.
 20. `2026_12_25_000003_enforce_sequential_net_stages`.
+21. `2026_12_26_000000_protect_receiver_verified_worker_collections`.
+22. `2026_12_26_000001_protect_receiver_verified_company_returns`.
+23. `2026_12_28_142728_remove_zone_delivery_day_for_monday_deliveries`.
+24. `2026_12_28_153203_convert_availability_requests_to_capacity_percentages`.
 
 Migrations 17–18 extend the 16-migration baseline with seven NET manufacturing states, Driver/Worker discrepancy reporters, exact originating handover-item linkage, structured Supervisor inspection outcomes and immutable discrepancy history. Apply both in order before deploying the updated receipt service. Existing data is preserved; historical shortages are not reconciled automatically. Original bootstrap and existing reference exports remain unchanged in this increment; ordered migrations are authoritative for the extension.
 
@@ -147,8 +182,8 @@ verification and earnings continue to reference the original stock/item UUIDs.
 The Worker reader retains historical headers and non-Monday delivery weeks, and
 calendar production summaries include stock start dates within their calendar week.
 
-The current schema reference is a schema-only export after migration 13. Apply
-this forward-only migration through the approved upgrade command after a verified
+The current schema reference is a schema-only export after migration 24. Apply
+forward-only migrations through the approved upgrade command after a verified
 backup; do not use destructive reset helpers on an existing manual database.
 
 ## Worker qualification lifecycle
@@ -172,9 +207,10 @@ local demo additionally requires `--authorize-demo-upgrade`; never run reset
 helpers as an upgrade or target the preserved `iomdms`. The migration manifest
 also initializes guarded automated tests through that same ordered manifest.
 
-`IOMDMS_current_schema.sql` was regenerated schema-only from the authorized local
-demo after migration 13 on 20 December 2026. It contains no table data and remains
-a reference, not an alternative bootstrap. The historical versioned bootstrap remains unchanged; the readable confirmed reference matches this final schema.
+`IOMDMS_current_schema.sql` is regenerated schema-only from the authorized local
+database after migration 24 on 28 December 2026. It contains no table data and
+remains a reference, not an alternative bootstrap. The historical versioned
+bootstrap remains unchanged; the readable confirmed reference matches this final schema.
 
 ## Scheduled renewal status correction
 
@@ -429,12 +465,12 @@ For a fresh installation, use `iomdms:database` as documented above. It imports 
 
 Weekly Stock lets Supervisors list Stock headers and create, edit or cancel Planned batches. Its manufacturing query layer reads the confirmed workforce tables so Avishka can test independently. During final integration, test registration, zone reassignment and worker relocation with Abishek's M02 implementation. Verify both overlapping assignments deny access and valid non-overlapping handovers work. Exercise StockItem creation alongside batch edits and cancellation and verify qualification, capacity and applied-price behavior across the integrated workflows.
 
-| Proposed shared model                                                          | Confirmed relationship and ownership                                                                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `App\Models\User`                                                              | Existing identity model for `iomdms.system_users` with UUID `user_id`. A verified `supervisor` account also requires a Supervisor profile.                                                                                                                                                                                                                                          |
-| `App\Models\CompanyStaff`, `App\Models\Supervisor`, `App\Models\OutsideWorker` | Proposed names to coordinate with M02. Profiles share the user UUID through `company_staff.user_id`. `outside_workers.zone_id` references the worker's current zone. A worker eligible for creation has role `outside_worker`, account status `active`, and staff status `active`.                                                                                                  |
-| `App\Models\Zone`, `App\Models\SupervisorZoneAssignment`                       | Proposed M02 names. Zones use UUID `zone_id`. The `delivery_day` is independent of production weeks. Assignments use UUID `assignment_id` and connect Manager UUID, Supervisor UUID, and zone UUID. The immutable bootstrap includes legacy `scheduled`; migration 9 restricts current statuses to `active`, `ended`, and `cancelled` with mandatory end dates and linked renewals. |
-| `App\Models\Stock`                                                             | M03 model for `iomdms.stocks` with UUID `stock_id`. The `outside_worker_id` references `outside_workers.user_id`. Each new header starts `planned` with a positive integer quantity. A worker can have one non-cancelled Stock per production week.                                                                                                                                 |
+| Proposed shared model                                                          | Confirmed relationship and ownership                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `App\Models\User`                                                              | Existing identity model for `iomdms.system_users` with UUID `user_id`. A verified `supervisor` account also requires a Supervisor profile.                                                                                                                                                                                                                                                                                                                                           |
+| `App\Models\CompanyStaff`, `App\Models\Supervisor`, `App\Models\OutsideWorker` | Proposed names to coordinate with M02. Profiles share the user UUID through `company_staff.user_id`. `outside_workers.zone_id` references the worker's current zone. A worker eligible for creation has role `outside_worker`, account status `active`, and staff status `active`.                                                                                                                                                                                                   |
+| `App\Models\Zone`, `App\Models\SupervisorZoneAssignment`                       | Proposed M02 names. Zones use UUID `zone_id`. All zones deliver on Monday; stock weeks run Monday?Sunday (exclusive next-Monday end). Migration 23 removes the obsolete per-zone delivery-day column. Assignments use UUID `assignment_id` and connect Manager UUID, Supervisor UUID, and zone UUID. The immutable bootstrap includes legacy `scheduled`; migration 9 restricts current statuses to `active`, `ended`, and `cancelled` with mandatory end dates and linked renewals. |
+| `App\Models\Stock`                                                             | M03 model for `iomdms.stocks` with UUID `stock_id`. The `outside_worker_id` references `outside_workers.user_id`. Each new header starts `planned` with a positive integer quantity. A worker can have one non-cancelled Stock per production week.                                                                                                                                                                                                                                  |
 
 - The list uses the worker's current zone and the Supervisor's current access. Authorization requires an `active` assignment covering the action date. Creation additionally requires one matching assignment to cover the selected Monday through Sunday. Start and end dates are inclusive, and a null end date is open-ended. Dates use `Asia/Colombo`, and creation accepts the current Monday or a later Monday. Historical records in authorized zones can include workers who are no longer eligible for new batches. A date selected in the list filter is normalized to its production Monday.
 - The Supervisor-to-zone relationship is one-to-one at any point in time. A Supervisor can manage one zone, and a zone can have one Supervisor. Weekly Stock blocks access to workers and Stocks and disables creation when the current assignment is missing or either side conflicts. Create and Edit also reject overlaps on either side anywhere in the selected Monday–Sunday week. The checks use active assignments with inclusive effective dates. Historical and future reassignments can share an endpoint when their dates do not overlap. The list keeps the week and worker filters and ignores legacy zone values. Worker relocation can change historical visibility because the Stock header carries no zone snapshot.

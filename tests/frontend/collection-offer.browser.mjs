@@ -136,7 +136,6 @@ try {
                     route_name: 'Synthetic approved route',
                     schedule_date: '2027-01-04',
                     vehicle_number: 'SYN-001',
-                    delivery_day: 1,
                 },
             ],
             periods: { 1: page.props.periods },

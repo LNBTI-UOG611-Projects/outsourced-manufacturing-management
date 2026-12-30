@@ -21,7 +21,6 @@ function companyReturnFixture(TestCase $test, int $quantity = 3, bool $completed
         $defectId = (string) Str::uuid();
         app(NetDiscrepancies::class)->workerReport(custodySessionRequest($f['worker']->getKey()), $f['items'][0], $defectId, 'Synthetic open manufacturing defect remains pending Company inspection.');
     }
-    DB::table('iomdms.zones')->where('zone_id', $f['zone'])->update(['delivery_day' => 1]);
     DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['schedule_date' => '2026-12-14', 'status' => 'scheduled', 'started_at' => null]);
     $new = new Stock;
     $new->forceFill(['outside_worker_id' => $f['worker']->getKey(), 'week_start_date' => '2026-12-14', 'net_type_id' => $f['net']->getKey(), 'planned_quantity' => $quantity, 'status' => 'nets_assigned'])->saveOrFail();

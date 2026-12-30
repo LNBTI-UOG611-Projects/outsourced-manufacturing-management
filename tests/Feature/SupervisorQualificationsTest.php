@@ -137,7 +137,7 @@ test('weekly capacity must be a positive whole database integer', function (mixe
 test('unverified inactive or out of zone Workers cannot be listed or mutated with the required photo policy', function (string $reason) {
     config(['onboarding.profile_photo_required' => true]);
     match ($reason) {
-        'zone' => DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->update(['zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other zone', 'delivery_day' => 1], 'zone_id')]),
+        'zone' => DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->update(['zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other zone'], 'zone_id')]),
         'inactive' => $this->worker->forceFill(['account_status' => 'deactivated'])->save(),
         'email' => $this->worker->forceFill(['email_verified_at' => null])->save(),
         'password' => $this->worker->forceFill(['password_set_at' => null])->save(),

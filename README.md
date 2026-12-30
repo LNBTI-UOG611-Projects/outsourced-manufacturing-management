@@ -8,7 +8,7 @@ Zone Staff is the Supervisor's single paginated directory for verified Workers
 and Delivery Staff in their currently effective zone. Search and role filters
 run on the server. A Worker card's **See More** opens Personal Information;
 **Manage Qualifications** opens Qualifications & Capacity in the same Worker
-Details modal. Its header and keyboard-accessible tabs stay visible above one
+Details panel. Its header and keyboard-accessible tabs stay visible above one
 scrollable body. Personal fields use two desktop columns and one mobile column.
 Qualification forms edit inline, keep the Worker and tab after saving, and reload
 that Worker's data. Delivery Staff use the same read-only details dialog without tabs.
@@ -29,8 +29,8 @@ Zone Staff; its existing POST/PATCH qualification APIs remain available. The
 Worker-only read endpoint is `/supervisor/zone-staff/{worker}/qualifications`.
 No database migration or data conversion is required.
 
-Account directories for Admin, Manager and Supervisor share `AccountDetailsDialog`:
-one 960px desktop layout, a responsive detail grid, identity header, status badges
+Account directories for Admin, Manager and Supervisor share `AccountDetailsPanel`:
+one right-side layout (full width on narrow screens), a responsive grouped detail grid, identity header, status badges
 and one scrollable body. Typed role mappings select applicable fields and use
 `Not provided` for unavailable values. Worker-only tabs reuse the existing
 Supervisor qualification component. Admin and Manager directories load the same
@@ -39,6 +39,20 @@ Edit controls; Manager target visibility still follows the existing staff-access
 rules. Qualification mutations remain Supervisor-only. Existing permitted account actions remain caller-owned
 slots. My Profile reuses the detail grid while keeping its editing, photo,
 security and location workflows separate.
+
+The shared account card centers identity and places a verification indicator on
+the avatar. Hover, focus or tap reveals only outstanding existing requirements;
+the panel provides the same information without hover. Action slots preserve
+each role's existing edit, activation, qualification and setup-link permissions.
+No card selection or qualification counts are introduced.
+
+Status chips default to **All Users**. Counts cover the complete authorized,
+searched, zone-filtered directory before pagination. Status counts respect the
+selected role and exclude the status facet itself; role counts respect the
+selected status and exclude the role facet itself. One grouped SQL aggregate
+supplies both facets. Private-photo existence retains its storage check using a
+minimal identity cursor. Supervisor scope remains verified active zone staff, so
+its Deactivated and Not Verified filters correctly have no matching records.
 
 All five roles use the existing `settings/profile` page with shared profile
 header, personal-information, editor and section components. Outside Workers
