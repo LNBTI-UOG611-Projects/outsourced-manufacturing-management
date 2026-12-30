@@ -167,7 +167,6 @@ test('new-week delivery and previous-week collection independently gate Complete
     // Only disposable fixture visits are removed while preparing the not-yet-started test journey.
     DB::table('iomdms.route_stop_visits')->where('visit_id', $f['visit'])->delete();
     DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['status' => 'scheduled', 'started_at' => null]);
-    DB::table('iomdms.zones')->where('zone_id', $f['zone'])->update(['delivery_day' => 1]);
     $nextWorker = completedStaffTestUser('outside_worker');
     DB::table('iomdms.outside_workers')->where('user_id', $nextWorker->getKey())->update(['zone_id' => $f['zone'], 'latitude' => 7.16, 'longitude' => 80.06]);
     $nextStop = DB::table('iomdms.route_stops')->insertGetId(['route_id' => $f['route'], 'outside_worker_id' => $nextWorker->getKey(), 'stop_sequence' => 2], 'stop_id');

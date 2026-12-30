@@ -29,8 +29,8 @@ final class DriverHandoverWeeks
         ]);
         $periods = $previous = [];
         foreach ($dates as $row) {
-            $day = (int) $row->delivery_day;
-            $upcoming = $this->weeks->upcoming($day, app(BusinessClock::class)->today());
+            $day = DeliveryStockPlanning::DELIVERY_DAY;
+            $upcoming = $this->weeks->upcoming(app(BusinessClock::class)->today());
             $current = ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
             $periods[$day] = compact('current', 'upcoming');
             $date = CarbonImmutable::parse($row->schedule_date);
@@ -63,7 +63,7 @@ final class DriverHandoverWeeks
         $filters = $selection['filters'];
         $available = [];
         foreach ($routes as $route) {
-            $day = (int) $route->delivery_day;
+            $day = DeliveryStockPlanning::DELIVERY_DAY;
             $period = match ($filters['week']) {
                 'current', 'upcoming' => $selection['periods'][$day][$filters['week']],
                 'previous' => $filters['week_start'] === '' || CarbonImmutable::parse($filters['week_start'])->isoWeekday() !== $day

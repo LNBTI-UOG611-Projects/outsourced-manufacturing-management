@@ -1,3 +1,4 @@
+import { index as capacityRequests } from '@/routes/supervisor/weekly-capacity-requests';
 import {
     LayoutDashboard,
     Package,
@@ -23,14 +24,19 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
                 href: dashboard.url(),
                 icon: LayoutDashboard,
             },
+            {
+                title: 'Weekly Capacity Requests',
+                href: capacityRequests.url(),
+                icon: Package,
+            },
             { title: 'Zone Staff', href: zoneStaff.url(), icon: UsersRound },
             {
-                title: 'Stock Assignment',
+                title: 'Weekly Stocks',
                 href: stockAssignment.url(),
                 icon: Package,
             },
             {
-                title: 'Route Assignment',
+                title: 'Weekly Routes',
                 href: routeAssignment.url(),
                 icon: Route,
             },

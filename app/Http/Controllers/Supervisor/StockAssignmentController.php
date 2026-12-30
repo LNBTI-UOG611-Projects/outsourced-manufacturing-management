@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Supervisor;
 use App\Accounts\SupervisorStaffAccess;
 use App\BusinessClock;
 use App\Http\Controllers\Controller;
+use App\Manufacturing\CapacityPercentage;
 use App\Manufacturing\DeliveryStockPlanning;
 use App\Manufacturing\StockItemNumberUnavailable;
 use App\Manufacturing\WeeklyStockWorkforce;
@@ -25,15 +26,15 @@ class StockAssignmentController extends Controller
 {
     public function __construct(private readonly SupervisorStaffAccess $access, private readonly DeliveryStockPlanning $planning, private readonly WeeklyStockWorkforce $workforce) {}
 
-    public function index(Request $request): Response
+    public function index(Request $request): Response|JsonResponse
     {
         $actor = $this->access->actor($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:160'], 'state' => ['nullable', Rule::in(['planned', 'assigned', 'in_progress', 'cancelled'])],
             'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])], 'week_start' => ['nullable', 'date_format:Y-m-d'],
         ]);
-        $zone = $this->access->currentAssignments($actor)->join('iomdms.zones as zone', 'zone.zone_id', '=', 'supervisor_zone_assignments.zone_id')->first(['zone.zone_id', 'zone.zone_name', 'zone.delivery_day']);
-        $upcoming = $zone === null ? null : $this->planning->upcoming((int) $zone->delivery_day);
+        $zone = $this->access->currentAssignments($actor)->join('iomdms.zones as zone', 'zone.zone_id', '=', 'supervisor_zone_assignments.zone_id')->first(['zone.zone_id', 'zone.zone_name']);
+        $upcoming = $zone === null ? null : $this->planning->upcoming();
         $workers = $this->access->verifiedAccounts($this->access->query($actor)->where('system_users.role', 'outside_worker')->orderBy('system_users.name'));
         $current = $upcoming === null ? null : ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
         $period = ($filters['week'] ?? 'all') === 'current' ? $current : $upcoming;
@@ -60,16 +61,42 @@ class StockAssignmentController extends Controller
         $choices = $workers->map(function (User $worker) use ($skills, $usages, $occupied): array {
             $usage = $usages[$worker->getKey()] ?? null;
 
-            return ['user_id' => $worker->getKey(), 'name' => $worker->name, 'employee_code' => $worker->getAttribute('employee_code'), 'stock_id' => $occupied->get($worker->getKey()),
+            return ['user_id' => $worker->getKey(), 'name' => $worker->name, 'employee_code' => $worker->getAttribute('employee_code'), 'stock_id' => $occupied->get($worker->getKey()), 'capacity_percent' => $usage['capacity_percent'] ?? '100.00',
                 'nets' => ($skills->get($worker->getKey()) ?? collect())->map(function ($skill) use ($usage): array {
-                    $remaining = $usage === null || $usage['blocked'] !== null ? 0 : max(0, (int) $skill->weekly_capacity - ($usage['usage'][$skill->net_type_id] ?? 0));
+                    $remaining = $usage === null || $usage['blocked'] !== null ? 0 : max(0, CapacityPercentage::effective((int) $skill->weekly_capacity, $usage['capacity_percent']) - ($usage['usage'][$skill->net_type_id] ?? 0));
                     if ($usage !== null && $usage['maximum'] !== null) {
                         $remaining = min($remaining, max(0, $usage['maximum'] - $usage['used']));
                     }
 
-                    return ['net_type_id' => $skill->net_type_id, 'type_name' => $skill->type_name, 'weekly_capacity' => (int) $skill->weekly_capacity, 'remaining' => $remaining];
+                    return ['net_type_id' => $skill->net_type_id, 'type_name' => $skill->type_name, 'weekly_capacity' => CapacityPercentage::effective((int) $skill->weekly_capacity, ($usage === null ? '100.00' : $usage['capacity_percent'])), 'remaining' => $remaining];
                 })->values()->all()];
         })->values()->all();
+        $guidedPlanning = $request->expectsJson() && $request->header('X-IOMDMS-Planning') === 'guided';
+        $statusCounts = null;
+        if (! $guidedPlanning) {
+            $statusCountQuery = DB::table('iomdms.stocks as counted_stock')->whereIn('counted_stock.outside_worker_id', $workers->modelKeys());
+            if ($week !== 'all') {
+                $viewingPeriod === null
+                    ? $statusCountQuery->whereRaw('false')
+                    : $statusCountQuery->whereDate('counted_stock.week_start_date', $viewingPeriod['start']);
+            }
+            $statusCountRow = $statusCountQuery->selectRaw("COUNT(*) AS all_count,
+                COUNT(*) FILTER (WHERE counted_stock.status = 'planned' AND NOT EXISTS (
+                    SELECT 1 FROM iomdms.stock_items AS item WHERE item.stock_id = counted_stock.stock_id
+                )) AS planned_count,
+                COUNT(*) FILTER (WHERE EXISTS (
+                    SELECT 1 FROM iomdms.stock_items AS item WHERE item.stock_id = counted_stock.stock_id
+                )) AS assigned_count,
+                COUNT(*) FILTER (WHERE counted_stock.status = 'in_progress') AS in_progress_count,
+                COUNT(*) FILTER (WHERE counted_stock.status = 'cancelled') AS cancelled_count")->first();
+            $statusCounts = [
+                'all' => (int) $statusCountRow->all_count,
+                'planned' => (int) $statusCountRow->planned_count,
+                'assigned' => (int) $statusCountRow->assigned_count,
+                'in_progress' => (int) $statusCountRow->in_progress_count,
+                'cancelled' => (int) $statusCountRow->cancelled_count,
+            ];
+        }
         $query = Stock::query()->whereIn('stocks.outside_worker_id', $workers->modelKeys())->join('iomdms.system_users as worker', 'worker.user_id', '=', 'stocks.outside_worker_id')
             ->leftJoin('iomdms.net_types as net', 'net.net_type_id', '=', 'stocks.net_type_id')->select('stocks.*', 'worker.name as worker_name', 'net.type_name')
             ->withCount('items');
@@ -101,22 +128,43 @@ class StockAssignmentController extends Controller
         $canPlan = $zone !== null && $week !== 'previous' && $this->workforce->coversWeek($actor->getKey(), $zone->zone_id, app(BusinessClock::class)->today(), CarbonImmutable::parse($period['start']))
             && ! $this->workforce->hasWeekConflict($actor->getKey(), $zone->zone_id, CarbonImmutable::parse($period['start']));
 
-        return Inertia::render('supervisor/stock-assignment', ['stocks' => $stocks, 'workers' => $choices, 'period' => $period,
+        $data = ['stocks' => $stocks, 'workers' => $choices, 'period' => $period,
             'weeks' => ['current' => $current, 'upcoming' => $upcoming, 'previous' => $history], 'viewingPeriod' => $viewingPeriod,
             'hasZone' => $zone !== null, 'canPlan' => $canPlan,
-            'filters' => ['search' => $filters['search'] ?? '', 'state' => $filters['state'] ?? '', 'week' => $week, 'week_start' => $historicalStart], 'maxQuantity' => Stock::MAX_PLANNED_QUANTITY]);
+            'filters' => ['search' => $filters['search'] ?? '', 'state' => $filters['state'] ?? '', 'week' => $week, 'week_start' => $historicalStart], 'maxQuantity' => Stock::MAX_PLANNED_QUANTITY];
+
+        if ($guidedPlanning) {
+            $data['quantityWorkerIds'] = $period === null ? [] : $this->planning->quantityWorkerIds($actor, $period['start']);
+        } else {
+            $data['statusCounts'] = $statusCounts;
+        }
+
+        return $guidedPlanning ? response()->json($data) : Inertia::render('supervisor/stock-assignment', $data);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
-        $this->savedPlan($this->planning->save($request));
+        $stock = $this->planning->save($request);
+        $this->savedPlan($stock);
+        if (($request->expectsJson() && $request->header('X-IOMDMS-Planning') === 'guided')) {
+            return response()->json(['stock_id' => $stock->getKey()], 201);
+        }
 
         return $this->success('Stock planned.');
     }
 
-    public function update(Request $request, string $stockId): RedirectResponse
+    public function finalizeQuantities(Request $request): JsonResponse
     {
-        $this->savedPlan($this->planning->save($request, $stockId));
+        return response()->json(['stock_ids' => $this->planning->finalizeQuantities($request)]);
+    }
+
+    public function update(Request $request, string $stockId): RedirectResponse|JsonResponse
+    {
+        $stock = $this->planning->save($request, $stockId);
+        $this->savedPlan($stock);
+        if (($request->expectsJson() && $request->header('X-IOMDMS-Planning') === 'guided')) {
+            return response()->json(['stock_id' => $stock->getKey()]);
+        }
 
         return $this->success('Stock plan updated.');
     }
@@ -128,7 +176,7 @@ class StockAssignmentController extends Controller
         return $this->success('Stock cancelled.');
     }
 
-    public function assign(Request $request, string $stockId): RedirectResponse
+    public function assign(Request $request, string $stockId): RedirectResponse|JsonResponse
     {
         try {
             $this->planning->assign($request, $stockId);
@@ -137,7 +185,7 @@ class StockAssignmentController extends Controller
             throw ValidationException::withMessages(['stock' => 'Nets could not be assigned. No partial assignment was saved. Please try again.']);
         }
 
-        return $this->success('Nets assigned.');
+        return ($request->expectsJson() && $request->header('X-IOMDMS-Planning') === 'guided') ? response()->json(['stock_id' => $stockId]) : $this->success('Nets assigned.');
     }
 
     public function nets(Request $request, string $stockId): JsonResponse

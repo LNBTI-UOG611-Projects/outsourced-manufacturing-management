@@ -13,7 +13,7 @@ beforeEach(function () {
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-20 12:00', Stock::BUSINESS_TIMEZONE));
     $this->manager = completedStaffTestUser('manager');
     $this->supervisor = completedStaffTestUser('supervisor');
-    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Renewal zone', 'delivery_day' => 1], 'zone_id');
+    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Renewal zone'], 'zone_id');
     $this->parent = DB::table('iomdms.supervisor_zone_assignments')->insertGetId(['manager_id' => $this->manager->getKey(), 'supervisor_id' => $this->supervisor->getKey(), 'zone_id' => $this->zone, 'effective_from' => '2026-12-19', 'effective_to' => '2026-12-20', 'status' => 'active'], 'assignment_id');
     $this->actingAs($this->manager);
 });
@@ -60,7 +60,7 @@ test('scheduled renewals grant effective manufacturing and route access only whe
 });
 
 test('ordinary future and backdated requests cannot create scheduled assignments', function (string $date) {
-    $otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other renewal zone', 'delivery_day' => 2], 'zone_id');
+    $otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other renewal zone'], 'zone_id');
     $otherSupervisor = completedStaffTestUser('supervisor');
     $body = ['supervisor_id' => $otherSupervisor->getKey(), 'effective_from' => $date, 'effective_to' => '2026-12-27', 'confirmed' => true];
     $this->postJson(route('manager.zones.assign', $otherZone), $body)->assertUnprocessable()->assertJsonValidationErrors('effective_from');

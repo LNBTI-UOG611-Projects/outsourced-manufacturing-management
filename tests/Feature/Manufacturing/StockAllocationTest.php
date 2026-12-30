@@ -9,6 +9,7 @@ use App\NetTypeStatus;
 use App\StockStatus;
 use App\UserRole;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -30,7 +31,7 @@ function allocationRequest(string $workerId, string $type, string $status = 'app
 {
     DB::table('iomdms.availability_requests')->insert([
         'outside_worker_id' => $workerId, 'week_start_date' => '2026-12-07',
-        'request_type' => $type, 'status' => $status, 'requested_qty' => $quantity,
+        'requested_capacity_percent' => $type === 'unavailable' ? 0 : ($quantity ?? 100), 'status' => $status,
     ]);
 }
 
@@ -74,7 +75,7 @@ test('single and multiple qualified types allocate atomically at the exact limit
     $net = $fixture['net']->getKey();
     $firstQuantity = $multi ? 3 : 4;
     DB::table('iomdms.worker_qualifications')->where('outside_worker_id', $worker)->update(['weekly_capacity' => $firstQuantity]);
-    allocationRequest($worker, 'quantity_change', quantity: 4);
+    allocationRequest($worker, 'quantity_change', quantity: 100);
     $lines = [['net_type_id' => strtoupper($net), 'quantity' => $firstQuantity]];
     if ($multi) {
         $second = NetType::query()->create(['type_name' => 'Second test type', 'unit_mfg_price' => '0.09']);
@@ -133,12 +134,18 @@ test('real qualification and availability rejections consume no numbering', func
         'inactive' => $fixture['net']->forceFill(['status' => NetTypeStatus::Inactive])->save(),
         'discontinued' => $fixture['net']->forceFill(['status' => NetTypeStatus::Discontinued])->save(),
         'unavailable', 'conflict' => allocationRequest($worker, 'unavailable'),
-        'overall' => allocationRequest($worker, 'quantity_change', quantity: 2),
+        'overall' => allocationRequest($worker, 'quantity_change', quantity: 0),
         'duplicate' => allocationRequest($worker, 'quantity_change', quantity: 3),
         default => null,
     };
     if (in_array($scenario, ['extra overall', 'conflict', 'duplicate'], true)) {
-        allocationRequest($worker, 'quantity_change', quantity: $scenario === 'extra overall' ? 99 : 3);
+        if ($scenario !== 'extra overall') {
+            expect(fn () => DB::transaction(fn () => allocationRequest($worker, 'quantity_change', quantity: 3)))->toThrow(UniqueConstraintViolationException::class);
+            $this->assertDatabaseCount('iomdms.stock_items', 0);
+
+            return;
+        }
+        allocationRequest($worker, 'quantity_change', quantity: 99);
     }
     if ($scenario === 'one invalid type') {
         $other = NetType::query()->create(['type_name' => 'Unqualified fixture type', 'unit_mfg_price' => '1.00']);

@@ -37,7 +37,10 @@ export default function ApplicationLayout({ children, navigation }: Props) {
         return <LargerScreenRequired />;
     }
     return (
-        <div className="application-shell flex min-h-dvh min-w-0 bg-background text-foreground">
+        <div
+            data-sidebar={desktopOpen ? 'open' : 'closed'}
+            className="group/application application-shell flex min-h-dvh min-w-0 bg-background text-foreground"
+        >
             <a
                 href="#application-content"
                 className="sr-only fixed top-2 left-2 z-[100] rounded bg-background p-3 text-foreground focus:not-sr-only"
@@ -81,12 +84,12 @@ export default function ApplicationLayout({ children, navigation }: Props) {
                 </div>
             </aside>
             {viewport === 'tablet' && <TabletTaskbar navigation={navigation} />}
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <main
                     id="application-content"
                     tabIndex={-1}
                     className={cn(
-                        'w-full min-w-0 flex-1 p-5 outline-none md:p-8 xl:p-10',
+                        'w-full min-w-0 flex-1 px-5 py-4 outline-none md:px-6 xl:px-8',
                         viewport === 'tablet' &&
                             'md:pb-[calc(6rem_+_env(safe-area-inset-bottom))]',
                         viewport === 'tablet' &&

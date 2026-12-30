@@ -25,7 +25,6 @@ type RouteChoice = {
     route_id: string;
     route_name: string;
     zone_name: string;
-    delivery_day: number;
 };
 type Journey = RouteChoice & {
     assign_id: string;
@@ -66,15 +65,6 @@ const statuses = {
     completed: 'Completed',
     cancelled: 'Cancelled',
 };
-const days = [
-    'Monday',
-    'Tuesday',
-    'Wednesday',
-    'Thursday',
-    'Friday',
-    'Saturday',
-    'Sunday',
-];
 const select =
     'h-9 min-w-0 max-w-full rounded-md border border-ash-300 bg-white px-3 text-sm text-soft-black focus-visible:outline-2 focus-visible:outline-brand-blue';
 const primary = 'bg-brand-blue text-white hover:bg-brand-blue-hover';
@@ -194,7 +184,7 @@ function AllocationForm({
                     )}
                     {route && (
                         <p className="text-sm text-brand-blue">
-                            Delivery day: {days[route.delivery_day - 1]}
+                            Delivery day: Monday
                         </p>
                     )}
                     <div className="grid gap-2">

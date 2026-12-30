@@ -20,7 +20,7 @@ function registrationPayload(string $role): array
     $payload = ['name' => 'Registered staff', 'email' => $role.'@example.test', 'role' => $role, 'confirmed' => true, 'contact_no' => '0771234567', 'nic' => $role === 'manager' ? '123456789V' : '987654321V', 'description' => 'Registration fixture'];
     if (in_array($role, ['outside_worker', 'delivery_staff'], true)) {
         $payload['zone_id'] = DB::table('iomdms.zones')->insertGetId([
-            'zone_name' => 'Registration zone', 'delivery_day' => 1,
+            'zone_name' => 'Registration zone',
         ], 'zone_id');
     }
     if ($role === 'outside_worker') {
@@ -107,7 +107,7 @@ test('staff registration rejects duplicate or irrelevant inputs and rolls back f
     Notification::fake();
     $admin = User::factory()->create(['role' => 'admin']);
     $this->actingAs($admin);
-    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Vehicle zone', 'delivery_day' => 1], 'zone_id');
+    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Vehicle zone'], 'zone_id');
     $manager = registrationPayload('manager');
     $this->post(route('admin.accounts.store'), $manager)->assertSessionHasNoErrors();
     $this->postJson(route('admin.accounts.store'), [...$manager, 'email' => 'another@example.test', 'zone_id' => $zone])

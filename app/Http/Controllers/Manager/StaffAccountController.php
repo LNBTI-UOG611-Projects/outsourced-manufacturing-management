@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Manager;
 
 use App\Accounts\AccountDirectory;
+use App\Accounts\AccountDirectoryFilters;
 use App\Accounts\AccountResponsibilities;
 use App\Accounts\ChangeAccountStatus;
 use App\Accounts\ManagerStaffAccess;
@@ -31,7 +32,7 @@ final class StaffAccountController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:160'],
             'role' => ['nullable', Rule::in(ManagerStaffAccess::ROLES)],
-            'status' => ['nullable', Rule::in(['active', 'deactivated'])],
+            'status' => ['nullable', Rule::in(AccountDirectoryFilters::STATUSES)],
             'zone_id' => ['nullable', 'uuid', Rule::exists(DB::getDefaultConnection().'.iomdms.zones', 'zone_id')],
         ]);
         $query = AccountDirectory::query()->whereIn('system_users.role', ManagerStaffAccess::ROLES)
@@ -40,12 +41,6 @@ final class StaffAccountController extends Controller
         if (filled($filters['search'] ?? null)) {
             $search = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search'])).'%';
             $query->where(fn ($accounts) => $accounts->where('system_users.name', 'ilike', $search)->orWhere('system_users.email', 'ilike', $search));
-        }
-        if (filled($filters['role'] ?? null)) {
-            $query->where('system_users.role', $filters['role']);
-        }
-        if (filled($filters['status'] ?? null)) {
-            $query->where('system_users.account_status', $filters['status']);
         }
         if (filled($filters['zone_id'] ?? null)) {
             $query->where(fn ($zones) => $zones
@@ -59,7 +54,9 @@ final class StaffAccountController extends Controller
         }
         // Storage existence is authoritative; filter before pagination so totals and pages cannot reveal excluded staff.
         $ids = $this->access->eligibleAccounts(clone $query)->modelKeys();
-        $accounts = $query->whereIn('system_users.user_id', $ids)->orderBy('system_users.name')->orderBy('system_users.user_id')
+        $query->whereIn('system_users.user_id', $ids);
+        $directory = app(AccountDirectoryFilters::class)->apply($query, $filters, ManagerStaffAccess::ROLES);
+        $accounts = $directory['query']->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $user): array => [
             ...$user->toArray(),
@@ -70,6 +67,7 @@ final class StaffAccountController extends Controller
 
         return Inertia::render('manager/staff-accounts', [
             'accounts' => $accounts,
+            'counts' => $directory['counts'],
             'filters' => [
                 'search' => $filters['search'] ?? '',
                 'role' => $filters['role'] ?? '',

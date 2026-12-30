@@ -8,10 +8,28 @@ use stdClass;
 final class DeliveryStockUsage
 {
     /**
+     * @param  array<int, int>  $remainingCapacities
+     */
+    public static function canPlanNewStock(bool $hasActiveStock, string $capacityPercent, ?string $blocked, array $remainingCapacities): bool
+    {
+        if ($hasActiveStock || $blocked !== null || CapacityPercentage::basisPoints($capacityPercent) === 0) {
+            return false;
+        }
+
+        foreach ($remainingCapacities as $remaining) {
+            if ($remaining > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @param  Collection<int, stdClass>  $stocks
      * @param  Collection<string, Collection<int, stdClass>>  $items
      * @param  Collection<int, stdClass>  $requests
-     * @return array{usage: array<string, int>, used: int, maximum: ?int, blocked: ?string}
+     * @return array{usage: array<string, int>, used: int, maximum: ?int, capacity_percent: string, blocked: ?string}
      */
     public static function summarize(Collection $stocks, Collection $items, Collection $requests): array
     {
@@ -42,11 +60,11 @@ final class DeliveryStockUsage
         if ($requests->groupBy('week_start_date')->contains(fn ($group) => $group->count() > 1)) {
             $blocked = 'Resolve conflicting approved availability decisions first.';
         }
-        if ($requests->contains('request_type', 'unavailable')) {
+        if ($requests->contains(fn ($request) => CapacityPercentage::basisPoints($request->requested_capacity_percent) === 0)) {
             $blocked = 'This Worker is unavailable for this delivery week.';
         }
-        $maximum = $requests->where('request_type', 'quantity_change')->min('requested_qty');
+        $percent = $requests->min('requested_capacity_percent') ?? '100.00';
 
-        return ['usage' => $usage, 'used' => array_sum($usage), 'maximum' => $maximum === null ? null : (int) $maximum, 'blocked' => $blocked];
+        return ['usage' => $usage, 'used' => array_sum($usage), 'maximum' => null, 'capacity_percent' => (string) $percent, 'blocked' => $blocked];
     }
 }

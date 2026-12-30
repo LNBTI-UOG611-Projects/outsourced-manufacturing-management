@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react';
+import VerificationIcon from '@/components/accounts/verification-icon';
 
 export default function AccountStatusBadges({
     status,
@@ -15,9 +15,9 @@ export default function AccountStatusBadges({
                 {status === 'active' ? 'Active' : 'Deactivated'}
             </span>
             <span
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${verified ? 'bg-green-50 text-green-700' : 'bg-brand-red-light text-brand-red'}`}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${verified ? 'bg-green-50 text-green-700' : 'bg-orange-50 text-orange-700'}`}
             >
-                {verified && <Check aria-hidden="true" className="size-4" />}
+                <VerificationIcon verified={verified} />
                 {verified ? 'Verified' : 'Not verified'}
             </span>
         </div>

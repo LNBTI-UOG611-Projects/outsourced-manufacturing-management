@@ -28,7 +28,6 @@ afterEach(fn () => $this->travelBack());
 function receiverCustodyFixture(int $quantity = 3): array
 {
     $f = routeDeliveryFixture($quantity);
-    DB::table('iomdms.zones')->where('zone_id', $f['zone'])->update(['delivery_day' => 1]);
     DB::table('iomdms.outside_workers')->where('user_id', $f['worker']->getKey())->update(['latitude' => '7.150000', 'longitude' => '80.050000']);
     $f['stock']->forceFill(['status' => 'nets_assigned', 'net_type_id' => $f['net']->getKey()])->save();
     DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['status' => 'scheduled', 'started_at' => null]);

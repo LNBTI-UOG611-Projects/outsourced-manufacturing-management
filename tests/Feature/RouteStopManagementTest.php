@@ -36,8 +36,8 @@ function stopsFixtureRows(string $route): array
 }
 
 beforeEach(function () {
-    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'North', 'delivery_day' => 1], 'zone_id');
-    $this->otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'South', 'delivery_day' => 2], 'zone_id');
+    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'North'], 'zone_id');
+    $this->otherZone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'South'], 'zone_id');
     $this->supervisor = stopsFixtureUser('supervisor', 'supervisors');
     $this->manager = stopsFixtureUser('manager', 'managers');
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
@@ -166,7 +166,7 @@ test('retained ineligible stops stay visible and are not implicitly removed', fu
     expect(array_column(stopsFixtureRows($this->route), 'outside_worker_id'))->toBe([$second, $worker]);
 });
 
-test('historical route statuses and any journey assignment make stops read-only', function (string $status) {
+test('historical route statuses and journey activity make stops read-only', function (string $status) {
     $worker = $this->worker->getKey();
     DB::table('iomdms.route_stops')->insert(['route_id' => $this->route, 'outside_worker_id' => $worker, 'stop_sequence' => 1]);
     if (in_array($status, ['approved', 'cancelled'], true)) {
@@ -180,6 +180,14 @@ test('historical route statuses and any journey assignment make stops read-only'
             'started_at' => in_array($status, ['in_progress', 'completed'], true) ? now() : null,
             'finished_at' => $status === 'completed' ? now() : null,
         ]);
+        if ($status === 'scheduled') {
+            DB::table('iomdms.route_stop_visits')->insert([
+                'route_id' => $this->route,
+                'route_assignment_id' => DB::table('iomdms.route_assignments')->where('route_id', $this->route)->value('assign_id'),
+                'route_stop_id' => DB::table('iomdms.route_stops')->where('route_id', $this->route)->value('stop_id'),
+                'status' => 'pending',
+            ]);
+        }
     }
     $before = stopsFixtureRows($this->route);
     $assignments = DB::table('iomdms.route_assignments')->get()->all();

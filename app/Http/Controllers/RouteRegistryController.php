@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Actions\StaffOnboarding;
+use App\Distribution\RoutePlanInput;
+use App\Distribution\SupervisorRoutePlanning;
 use App\Http\Middleware\EnforceActiveAccountSession;
 use App\Models\User;
 use App\UserRole;
@@ -94,6 +96,7 @@ class RouteRegistryController extends Controller
             if ($current->version !== $data['version']) {
                 throw ValidationException::withMessages(['version' => 'This route changed. Close this dialog and reopen it before saving.']);
             }
+            app(SupervisorRoutePlanning::class)->assertStructuralEdit($route);
             if ($current->route_name === $data['route_name']) {
                 return false;
             }
@@ -124,7 +127,7 @@ class RouteRegistryController extends Controller
         $reason = match (true) {
             ! $supervisor => 'Manager access is read-only.',
             $current->status !== 'proposed' => 'Only proposed routes can be edited.',
-            $this->hasJourney($route) => 'This route has a journey assignment. Its stop list is read-only.',
+            $this->hasJourney($route) => $this->structuralEditReason($route),
             default => null,
         };
         $stops = $this->workerRecords()->join('iomdms.route_stops as stop', 'stop.outside_worker_id', '=', 'w.user_id')
@@ -155,18 +158,44 @@ class RouteRegistryController extends Controller
             'version' => ['required', 'string', 'regex:/^[0-9]+$/D', 'max:10'],
         ]);
 
-        $changed = $this->write($request, function (User $actor) use ($route, $data): bool {
+        $changed = $this->write($request, function (User $actor) use ($route, $data, $request): bool {
             $zone = DB::table('iomdms.routes')->where('route_id', $route)->value('zone_id');
             abort_unless(is_string($zone) && $this->lockAssignment($actor, $zone), 404);
             $current = DB::table('iomdms.routes')->where('route_id', $route)->where('zone_id', $zone)
                 ->select('status', 'generated_at', 'optimization_status', 'estimated_duration_min')
                 ->selectRaw('xmin::text as version')->lockForUpdate()->first();
             abort_if($current === null, 404);
-            if ($current->status !== 'proposed' || $this->hasJourney($route)) {
-                throw ValidationException::withMessages(['workers' => 'Only proposed routes without a journey assignment can be edited.']);
+            if ($current->status !== 'proposed') {
+                throw ValidationException::withMessages(['workers' => 'Only proposed routes can be edited.']);
             }
             if ($current->version !== $data['version']) {
                 throw ValidationException::withMessages(['version' => 'This route changed. Reload the stop list before saving again.']);
+            }
+            if ($this->hasJourney($route)) {
+                try {
+                    app(SupervisorRoutePlanning::class)->assertStructuralEdit($route);
+                } catch (ValidationException $exception) {
+                    throw ValidationException::withMessages(['workers' => collect($exception->errors())->flatten()->all()]);
+                }
+                $assignment = DB::table('iomdms.route_assignments')->where('route_id', $route)->select('*')->selectRaw('xmin::text as version')->firstOrFail();
+                $name = DB::table('iomdms.routes')->where('route_id', $route)->value('route_name');
+                $copy = RoutePlanInput::withPayload($request, [
+                    'route_name' => $name, 'name_automatic' => false, 'driver_id' => $assignment->delivery_staff_id,
+                    'schedule_date' => $assignment->schedule_date, 'worker_ids' => $data['workers'],
+                    'expected' => ['route' => $current->version, 'assignment' => $assignment->version],
+                ]);
+                try {
+                    app(SupervisorRoutePlanning::class)->update($copy, $assignment->assign_id);
+                } catch (ValidationException $exception) {
+                    $errors = [];
+                    foreach ($exception->errors() as $field => $messages) {
+                        $key = str_starts_with($field, 'worker_ids') ? str_replace('worker_ids', 'workers', $field) : ($field === 'expected' ? 'version' : 'workers');
+                        $errors[$key] = [...($errors[$key] ?? []), ...$messages];
+                    }
+                    throw ValidationException::withMessages($errors);
+                }
+
+                return true;
             }
             $query = DB::table('iomdms.route_stops')->where('route_id', $route);
             $before = (clone $query)->orderBy('stop_sequence')->orderBy('stop_id')
@@ -216,6 +245,17 @@ class RouteRegistryController extends Controller
     private function hasJourney(string $route): bool
     {
         return DB::table('iomdms.route_assignments')->where('route_id', $route)->exists();
+    }
+
+    private function structuralEditReason(string $route): ?string
+    {
+        try {
+            app(SupervisorRoutePlanning::class)->assertStructuralEdit($route, lock: false);
+
+            return null;
+        } catch (ValidationException $exception) {
+            return collect($exception->errors())->flatten()->first() ?? 'This route has protected history.';
+        }
     }
 
     private function workerRecords(): Builder

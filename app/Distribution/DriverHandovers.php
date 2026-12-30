@@ -55,7 +55,7 @@ final class DriverHandovers
             ->join('iomdms.vehicles as v', 'v.vehicle_id', '=', 'a.vehicle_id');
         self::scopeToDriver($assigned, $id);
         $routes = $assigned->orderBy('a.schedule_date')->orderBy('r.route_name')->orderBy('a.assign_id')
-            ->get(['a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'r.route_name', 'z.delivery_day', 'v.number as vehicle_number', 'a.status as assignment_status', 'a.started_at', 'a.finished_at']);
+            ->get(['a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'r.route_name', 'v.number as vehicle_number', 'a.status as assignment_status', 'a.started_at', 'a.finished_at']);
         $selection = $this->weeks->withRoutes($this->weeks->resolve($request, $routes), $routes);
         $filters = $selection['filters'];
         $base->whereIn('a.assign_id', array_column($selection['routes'], 'assign_id'));

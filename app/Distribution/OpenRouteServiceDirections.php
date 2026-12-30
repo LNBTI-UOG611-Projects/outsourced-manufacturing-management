@@ -5,15 +5,71 @@ namespace App\Distribution;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 class OpenRouteServiceDirections
 {
+    public static function transientConnection(\Throwable $exception): bool
+    {
+        return $exception instanceof ConnectionException && ! in_array(self::transportCode($exception), [35, 51, 58, 60, 77, 83, 90, 91], true);
+    }
+
+    private static function transportCode(\Throwable $exception): ?int
+    {
+        for ($current = $exception; $current !== null; $current = $current->getPrevious()) {
+            if (preg_match('/\bcURL error ([0-9]{1,3}):/', $current->getMessage(), $match) === 1) {
+                return (int) $match[1];
+            }
+        }
+
+        return null;
+    }
+
+    public static function connectionFailure(\Throwable $exception, string $operation): RoadPreviewUnavailable
+    {
+        $code = self::transportCode($exception);
+        $category = match (true) {
+            in_array($code, [35, 51, 58, 60, 77, 83, 90, 91], true) => 'tls',
+            $code === 6 => 'dns', $code === 7 => 'connect', $code === 28 => 'timeout',
+            $exception instanceof ConnectionException => 'connection', default => 'client',
+        };
+        Log::notice('ORS preview request failed.', ['operation' => $operation, 'category' => $category, 'transport_code' => $code]);
+        $message = match ($category) {
+            'tls' => 'The routing service TLS certificate could not be verified. Ask the administrator to check the trusted CA configuration.',
+            'dns' => 'The routing service hostname could not be resolved. Check the connection and retry.',
+            'timeout' => 'The routing service timed out. Your planning selections are preserved. Retry to calculate routes.',
+            default => 'Route optimization is temporarily unavailable. Your planning selections are preserved. Retry to calculate balanced routes.',
+        };
+
+        return new RoadPreviewUnavailable($message, $category === 'timeout' ? 504 : 503);
+    }
+
     /**
      * @param  list<array{latitude: float, longitude: float}>  $points
      * @return array{geometry: array{type: string, coordinates: list<array{float, float}>}, distance_km: float, duration_seconds: float}
      */
     public function preview(array $points): array
     {
+        if (count($points) > 50) {
+            if (count($points) > 101) {
+                throw new RoadPreviewUnavailable('A road preview supports the existing maximum of 100 Worker stops.', 422);
+            }
+            $geometry = [];
+            $distance = 0.0;
+            $duration = 0.0;
+            for ($offset = 0; $offset < count($points) - 1; $offset += 49) {
+                $segment = $this->preview(array_slice($points, $offset, 50));
+                $coordinates = $segment['geometry']['coordinates'];
+                if ($geometry !== [] && end($geometry) === $coordinates[0]) {
+                    array_shift($coordinates);
+                }
+                array_push($geometry, ...$coordinates);
+                $distance += $segment['distance_km'];
+                $duration += $segment['duration_seconds'];
+            }
+
+            return ['geometry' => ['type' => 'LineString', 'coordinates' => $geometry], 'distance_km' => round($distance, 3), 'duration_seconds' => $duration];
+        }
         $key = config('services.openrouteservice.key');
         $base = config('services.openrouteservice.base_url');
         if (! is_string($key) || trim($key) === '' || ! is_string($base)) {
@@ -23,7 +79,7 @@ class OpenRouteServiceDirections
         if ($parts === false || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
             throw new RoadPreviewUnavailable('Road preview configuration needs attention.', 503);
         }
-        if (count($points) < 2 || count($points) > 50) {
+        if (count($points) < 2) {
             throw new RoadPreviewUnavailable('Select between 1 and 49 Worker stops for a road preview.', 422);
         }
         $coordinates = [];
@@ -64,12 +120,10 @@ class OpenRouteServiceDirections
         try {
             $response = Http::withHeaders(['Authorization' => $key])->accept('application/geo+json')->asJson()
                 ->connectTimeout(4)->timeout(15)->withOptions($options)
+                ->retry(2, 200, fn (\Throwable $exception): bool => self::transientConnection($exception), throw: false)
                 ->post($url, ['coordinates' => $coordinates, 'instructions' => false, 'units' => 'm']);
-        } catch (ConnectionException) {
-            // Do not report the upstream request or exception: it contains authorization credentials.
-            throw new RoadPreviewUnavailable('The road-routing service could not be reached. Please retry.');
-        } catch (\Throwable) {
-            throw new RoadPreviewUnavailable;
+        } catch (\Throwable $exception) {
+            throw self::connectionFailure($exception, 'directions');
         }
         if ($response->status() === 429) {
             $header = $response->header('Retry-After');

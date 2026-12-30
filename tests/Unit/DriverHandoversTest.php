@@ -13,16 +13,16 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
-test('Driver delivery weeks follow each zone and Sri Lanka midnight boundaries', function () {
+test('Driver delivery weeks use Monday for all zones and Sri Lanka midnight boundaries', function () {
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-20 18:45:00', 'UTC'));
     try {
         $data = app(DriverHandoverWeeks::class)->resolve(Request::create('/'), [
-            (object) ['delivery_day' => 1, 'schedule_date' => '2026-12-28'],
-            (object) ['delivery_day' => 2, 'schedule_date' => '2026-12-22'],
+            (object) ['schedule_date' => '2026-12-28'],
+            (object) ['schedule_date' => '2026-12-22'],
         ]);
         expect($data['periods'][1]['current'])->toBe(['start' => '2026-12-21', 'end' => '2026-12-28'])
             ->and($data['periods'][1]['upcoming'])->toBe(['start' => '2026-12-28', 'end' => '2027-01-04'])
-            ->and($data['periods'][2]['current'])->toBe(['start' => '2026-12-15', 'end' => '2026-12-22'])
+            ->and(array_keys($data['periods']))->toBe([1])
             ->and($data['filters']['week'])->toBe('all');
     } finally {
         CarbonImmutable::setTestNow();
@@ -33,8 +33,8 @@ test('historical delivery weeks are selectable and combine direction search and 
     $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00:00', 'Asia/Colombo'));
     $data = app(DriverHandoverWeeks::class)->resolve(Request::create('/', 'GET', [
         'week' => 'previous', 'week_start' => '2026-12-14', 'direction' => 'deliver', 'search' => '  NET-000042  ',
-    ]), [(object) ['delivery_day' => 1, 'schedule_date' => '2026-12-07'],
-        (object) ['delivery_day' => 1, 'schedule_date' => '2026-12-14'], (object) ['delivery_day' => 1, 'schedule_date' => '2026-12-28']]);
+    ]), [(object) ['schedule_date' => '2026-12-07'],
+        (object) ['schedule_date' => '2026-12-14'], (object) ['schedule_date' => '2026-12-28']]);
     expect(array_column($data['previousWeeks'], 'start'))->toBe(['2026-12-14', '2026-12-07'])
         ->and($data['filters'])->toMatchArray(['direction' => 'deliver', 'week' => 'previous', 'week_start' => '2026-12-14', 'search' => 'NET-000042']);
 });
@@ -88,10 +88,10 @@ test('only receiver-confirmed NETs count as verified received', function (array 
 test('approved route choices follow zone delivery weeks and preserve a valid selected route', function (string $week, ?string $start, array $expected) {
     $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00:00', 'Asia/Colombo'));
     $routes = [
-        (object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'delivery_day' => 1, 'schedule_date' => '2026-12-21', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
-        (object) ['assign_id' => '22222222-2222-4222-8222-222222222222', 'delivery_day' => 1, 'schedule_date' => '2026-12-28', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
-        (object) ['assign_id' => '33333333-3333-4333-8333-333333333333', 'delivery_day' => 2, 'schedule_date' => '2026-12-22', 'route_name' => 'Gampaha', 'vehicle_number' => 'CD-5678'],
-        (object) ['assign_id' => '44444444-4444-4444-8444-444444444444', 'delivery_day' => 1, 'schedule_date' => '2026-12-14', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+        (object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'schedule_date' => '2026-12-21', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+        (object) ['assign_id' => '22222222-2222-4222-8222-222222222222', 'schedule_date' => '2026-12-28', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
+        (object) ['assign_id' => '33333333-3333-4333-8333-333333333333', 'schedule_date' => '2026-12-22', 'route_name' => 'Gampaha', 'vehicle_number' => 'CD-5678'],
+        (object) ['assign_id' => '44444444-4444-4444-8444-444444444444', 'schedule_date' => '2026-12-14', 'route_name' => 'Colombo', 'vehicle_number' => 'AB-1234'],
     ];
     $service = app(DriverHandoverWeeks::class);
     $selection = $service->resolve(Request::create('/', 'GET', ['week' => $week, 'week_start' => $start, 'assignment' => $routes[$expected[0]]->assign_id, 'search' => 'NET-000042']), $routes);
@@ -106,7 +106,7 @@ test('approved route choices follow zone delivery weeks and preserve a valid sel
 
 test('a route unavailable in the selected week resets to All Routes without affecting search', function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-23 10:00:00', 'Asia/Colombo'));
-    $routes = [(object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'delivery_day' => 1, 'schedule_date' => '2026-12-28']];
+    $routes = [(object) ['assign_id' => '11111111-1111-4111-8111-111111111111', 'schedule_date' => '2026-12-28']];
     $service = app(DriverHandoverWeeks::class);
     $selection = $service->resolve(Request::create('/', 'GET', ['week' => 'current', 'assignment' => $routes[0]->assign_id, 'search' => 'Anusha']), $routes);
     $result = $service->withRoutes($selection, $routes);

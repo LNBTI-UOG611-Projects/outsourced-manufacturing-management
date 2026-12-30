@@ -63,7 +63,7 @@ final class DriverJourneys
         $routes = DB::table('iomdms.route_assignments as a')->join('iomdms.routes as r', 'r.route_id', '=', 'a.route_id')
             ->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')->join('iomdms.vehicles as v', 'v.vehicle_id', '=', 'a.vehicle_id');
         DriverHandovers::scopeToDriver($routes, $actor->getKey());
-        $rows = $routes->orderByDesc('a.schedule_date')->orderBy('a.assign_id')->get(['a.*', 'r.route_name', 'r.zone_id', 'z.delivery_day', 'v.number as vehicle_number']);
+        $rows = $routes->orderByDesc('a.schedule_date')->orderBy('a.assign_id')->get(['a.*', 'r.route_name', 'r.zone_id', 'v.number as vehicle_number']);
         $weeks = app(DriverHandoverWeeks::class);
         $selection = $weeks->withRoutes($weeks->resolve($request, $rows), $rows);
         $selected = $rows->firstWhere('assign_id', $selection['filters']['assignment']);
@@ -138,7 +138,7 @@ final class DriverJourneys
         }
 
         // Do not serialize assignment finance/agreement fields or other internal columns.
-        $selection['routes'] = array_map(fn ($row) => array_intersect_key($row, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'delivery_day', 'status'])), $selection['routes']);
+        $selection['routes'] = array_map(fn ($row) => array_intersect_key($row, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'status'])), $selection['routes']);
         $selection['selectedRoute'] = $selected === null ? null : array_intersect_key((array) $selected, array_flip(['assign_id', 'route_name', 'schedule_date', 'vehicle_number', 'status', 'can_start', 'can_finish', 'lock_reason', 'completed_stops', 'current_stop', 'started_at', 'finished_at', 'collected_quantity']));
 
         return $selection + ['company' => SupervisorRoutePlanning::COMPANY, 'today' => app(BusinessClock::class)->today()->toDateString(),

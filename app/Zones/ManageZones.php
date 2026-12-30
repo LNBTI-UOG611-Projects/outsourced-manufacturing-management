@@ -16,8 +16,6 @@ use stdClass;
 
 final class ManageZones
 {
-    public const DAYS = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'];
-
     /** @param array<string, mixed> $data */
     public function zone(Request $request, array $data, ?string $id = null): string
     {
@@ -32,26 +30,19 @@ final class ManageZones
                 ->when($id !== null, fn ($query) => $query->where('zone_id', '<>', $id))->exists()) {
                 $this->invalid('zone_name', 'Use a unique, non-empty zone name.');
             }
-            if ($current !== null && (int) $current->delivery_day !== (int) $data['delivery_day']) {
-                $hasRoutes = DB::table('iomdms.routes')->where('zone_id', $id)->exists();
-                $hasStock = DB::table('iomdms.stocks as stock')->join('iomdms.outside_workers as worker', 'worker.user_id', '=', 'stock.outside_worker_id')->where('worker.zone_id', $id)->exists();
-                if ($hasRoutes || $hasStock) {
-                    $this->invalid('delivery_day', 'This delivery day is referenced by routes or Stock records. Review those commitments before changing it.');
-                }
-            }
-            $values = ['zone_name' => $name, 'delivery_day' => (int) $data['delivery_day']];
+            $values = ['zone_name' => $name];
             if ($current !== null) {
-                if ($current->zone_name === $name && (int) $current->delivery_day === $values['delivery_day']) {
+                if ($current->zone_name === $name) {
                     return $id;
                 }
                 DB::table('iomdms.zones')->where('zone_id', $id)->update($values);
             } else {
-                $id = DB::scalar('INSERT INTO iomdms.zones (zone_name, delivery_day) VALUES (?, ?) RETURNING zone_id', [$name, $values['delivery_day']]);
+                $id = DB::scalar('INSERT INTO iomdms.zones (zone_name) VALUES (?) RETURNING zone_id', [$name]);
                 if (! is_string($id)) {
                     throw new \LogicException('PostgreSQL did not return the generated zone UUID.');
                 }
             }
-            $this->audit($actor, 'zones', $id, $current === null ? 'zone.created' : 'zone.updated', $current === null ? null : ['zone_name' => $current->zone_name, 'delivery_day' => $current->delivery_day], $values);
+            $this->audit($actor, 'zones', $id, $current === null ? 'zone.created' : 'zone.updated', $current === null ? null : ['zone_name' => $current->zone_name], $values);
 
             return $id;
         }, 3);

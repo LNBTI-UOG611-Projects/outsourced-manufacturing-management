@@ -1,3 +1,8 @@
+import AccountPanel from '@/components/accounts/account-panel';
+import CreateZonePanel from '@/components/accounts/create-zone-panel';
+import { AccountFilterChip } from '@/components/accounts/account-filter-chips';
+import AccountSearchInput from '@/components/accounts/account-search-input';
+import DirectoryPage from '@/components/application/directory-page';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     CalendarDays,
@@ -32,7 +37,7 @@ import { Label } from '@/components/ui/label';
 type Zone = {
     zone_id: string;
     zone_name: string;
-    delivery_day: number;
+
     version: string;
     current_supervisors: string[];
     current_assignment: Assignment | null;
@@ -70,9 +75,9 @@ type Props = {
         next_page_url: string | null;
     };
     supervisors: { user_id: string; name: string; email: string }[];
-    days: Record<string, string>;
     today: string;
-    filters: { search: string; delivery_day: number | ''; assignment: string };
+    filters: { search: string; assignment: string };
+    counts: { all: number; assigned: number; unassigned: number };
     notice?: string;
     createdZone: ZoneTarget | null;
 };
@@ -164,14 +169,12 @@ export default function Zones({
     migrationRequired,
     zones,
     supervisors,
-    days,
     today,
     filters,
+    counts,
     notice,
-    createdZone,
 }: Props) {
     const [search, setSearch] = useState(filters.search);
-    const [day, setDay] = useState(String(filters.delivery_day));
     const [assignmentFilter, setAssignmentFilter] = useState(
         filters.assignment,
     );
@@ -192,7 +195,6 @@ export default function Zones({
                 new Date(b.assigned_at).getTime() -
                     new Date(a.assigned_at).getTime(),
         );
-    const [offer, setOffer] = useState<ZoneTarget | null>(null);
     const [assignZone, setAssignZone] = useState<ZoneTarget | null>(null);
     const [change, setChange] = useState<{
         zone: ZoneTarget;
@@ -201,7 +203,7 @@ export default function Zones({
     } | null>(null);
     const zoneForm = useForm({
         zone_name: '',
-        delivery_day: '1',
+
         expected_version: '',
     });
     const assignmentForm = useForm({
@@ -216,18 +218,13 @@ export default function Zones({
         confirmed: false,
         reason: '',
     });
-    const dayOptions = Object.entries(days).map(([value, label]) => ({
-        value,
-        label,
-    }));
 
     useEffect(() => {
         setSearch(filters.search);
-        setDay(String(filters.delivery_day));
         setAssignmentFilter(filters.assignment);
-    }, [filters.search, filters.delivery_day, filters.assignment]);
+    }, [filters.search, filters.assignment]);
     useEffect(() => {
-        if (notice)
+        if (notice && editor !== 'new')
             toast(notice, {
                 id: 'manager-zone-notice',
                 position: 'bottom-right',
@@ -238,44 +235,30 @@ export default function Zones({
                     borderLeft: '4px solid var(--color-brand-blue)',
                 },
             });
-    }, [notice]);
-    useEffect(() => {
-        if (createdZone) setOffer(createdZone);
-    }, [createdZone]);
+    }, [notice, editor]);
 
-    function filter(event: FormEvent) {
-        event.preventDefault();
+    function filter(nextSearch = search, nextAssignment = assignmentFilter) {
         setLoading(true);
         router.get(
             ZoneController.index.url(),
-            { search, delivery_day: day, assignment: assignmentFilter },
+            { search: nextSearch, assignment: nextAssignment },
             {
                 preserveState: true,
+                preserveScroll: true,
                 replace: true,
                 onFinish: () => setLoading(false),
             },
         );
     }
-    function clear() {
-        setLoading(true);
-        router.get(
-            ZoneController.index.url(),
-            {},
-            {
-                preserveState: true,
-                replace: true,
-                onFinish: () => setLoading(false),
-            },
-        );
-    }
+
     function edit(zone: Zone | 'new') {
         zoneForm.clearErrors();
         zoneForm.setData(
             zone === 'new'
-                ? { zone_name: '', delivery_day: '1', expected_version: '' }
+                ? { zone_name: '', expected_version: '' }
                 : {
                       zone_name: zone.zone_name,
-                      delivery_day: String(zone.delivery_day),
+
                       expected_version: zone.version,
                   },
         );
@@ -283,19 +266,11 @@ export default function Zones({
     }
     function saveZone(event: FormEvent) {
         event.preventDefault();
-        if (!editor) return;
-        zoneForm.transform((data) =>
-            editor === 'new'
-                ? { zone_name: data.zone_name, delivery_day: data.delivery_day }
-                : data,
-        );
-        const options = {
+        if (!editor || editor === 'new') return;
+        zoneForm.put(ZoneController.update.url(editor.zone_id), {
             preserveScroll: true,
             onSuccess: () => setEditor(null),
-        };
-        if (editor === 'new')
-            zoneForm.post(ZoneController.store.url(), options);
-        else zoneForm.put(ZoneController.update.url(editor.zone_id), options);
+        });
     }
     async function show(zone: ZoneTarget) {
         setBusy(zone.zone_id);
@@ -323,7 +298,6 @@ export default function Zones({
             effective_to: '',
             confirmed: false,
         });
-        setOffer(null);
         setDetails(null);
         setAssignZone(zone);
     }
@@ -390,7 +364,7 @@ export default function Zones({
         return (
             <>
                 <Head title="Zone Management" />
-                <div className="space-y-3 p-5 md:p-8">
+                <div className="space-y-3">
                     <h1 className="text-2xl font-semibold text-brand-blue">
                         Zone Management
                     </h1>
@@ -408,84 +382,74 @@ export default function Zones({
     return (
         <>
             <Head title="Zone Management" />
-            <div className="space-y-6 p-5 md:p-8">
+            <DirectoryPage>
                 <header className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                         <h1 className="text-2xl font-semibold tracking-tight text-brand-blue md:text-3xl">
                             Zone Management
                         </h1>
-                        <p className="mt-1 text-sm text-ash-600">
-                            Delivery days, Supervisor assignments and assignment
-                            history.
-                        </p>
                     </div>
                     <Button onClick={() => edit('new')}>
                         <Plus aria-hidden="true" /> Create zone
                     </Button>
                 </header>
                 <form
-                    onSubmit={filter}
-                    className="flex flex-wrap items-end gap-3 rounded-xl border border-ash-200 bg-white p-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        filter();
+                    }}
+                    aria-label="Zone filters"
+                    className="space-y-3 rounded-xl border border-ash-200 bg-white p-4"
                 >
-                    <div className="min-w-48 flex-1 space-y-1">
-                        <Label htmlFor="zone-search">Search zones</Label>
-                        <Input
-                            id="zone-search"
-                            maxLength={160}
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                            placeholder="Search by zone name"
-                        />
-                    </div>
-                    <div className="min-w-40 space-y-1">
-                        <Label htmlFor="day-filter">Delivery day</Label>
-                        <SearchOptions
-                            id="day-filter"
-                            value={day}
-                            options={[
-                                { value: '', label: 'All days' },
-                                ...dayOptions,
-                            ]}
-                            placeholder="All days"
-                            onChange={setDay}
-                            floating
-                        />
-                    </div>
-                    <div className="min-w-40 space-y-1">
-                        <Label htmlFor="assignment-filter">Supervisor</Label>
-                        <SearchOptions
-                            id="assignment-filter"
-                            value={assignmentFilter}
-                            options={[
-                                { value: '', label: 'All zones' },
-                                { value: 'assigned', label: 'Assigned' },
-                                { value: 'unassigned', label: 'Unassigned' },
-                            ]}
-                            placeholder="All zones"
-                            onChange={setAssignmentFilter}
-                            floating
-                        />
-                    </div>
-                    <Button type="submit" variant="outline" disabled={loading}>
-                        {loading ? 'Loading...' : 'Apply filters'}
-                    </Button>
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={clear}
-                        disabled={loading}
+                    <div
+                        role="group"
+                        aria-label="Filter zones by Supervisor assignment"
+                        className="flex flex-wrap gap-2"
                     >
-                        Clear filters
-                    </Button>
+                        {(
+                            [
+                                ['', 'All', counts.all],
+                                ['assigned', 'Assigned', counts.assigned],
+                                ['unassigned', 'Unassigned', counts.unassigned],
+                            ] as const
+                        ).map(([value, label, count]) => (
+                            <AccountFilterChip
+                                key={value}
+                                label={label}
+                                count={count}
+                                selected={assignmentFilter === value}
+                                disabled={false}
+                                onClick={() => {
+                                    setAssignmentFilter(value);
+                                    filter(filters.search, value);
+                                }}
+                            />
+                        ))}
+                    </div>
+                    <div className="space-y-1">
+                        <Label htmlFor="zone-search">Search zones</Label>
+                        <AccountSearchInput
+                            id="zone-search"
+                            placeholder="Search by zone name"
+                            value={search}
+                            appliedValue={filters.search}
+                            loading={loading}
+                            onChange={setSearch}
+                            onClear={() => {
+                                setSearch('');
+                                filter('', assignmentFilter);
+                            }}
+                        />
+                    </div>
                 </form>
                 <section
                     aria-label="Zones"
-                    className="grid items-start gap-4 md:grid-cols-2 2xl:grid-cols-3"
+                    className="application-results grid content-start items-start gap-4 px-1 pb-2 md:grid-cols-2 2xl:grid-cols-3"
                 >
                     {zones.data.map((zone) => (
                         <article
                             key={zone.zone_id}
-                            className="@container min-w-0 space-y-4 rounded-xl border border-ash-200 bg-white p-5 transition-colors"
+                            className="@container min-w-0 space-y-3 rounded-xl border border-ash-200 bg-white p-4 transition-colors"
                         >
                             <div className="grid min-w-0 gap-4 @sm:grid-cols-2">
                                 <header className="flex min-w-0 gap-3">
@@ -500,13 +464,6 @@ export default function Zones({
                                             {zone.zone_name}
                                         </h2>
                                         <div className="mt-1 flex flex-wrap items-center gap-2">
-                                            <p className="flex items-center gap-1 text-sm font-medium text-brand-blue">
-                                                <CalendarDays
-                                                    aria-hidden="true"
-                                                    className="size-4 shrink-0"
-                                                />
-                                                {days[zone.delivery_day]}
-                                            </p>
                                             <span
                                                 className={
                                                     'inline-flex rounded-md px-2.5 py-1 text-xs font-medium capitalize ' +
@@ -668,89 +625,74 @@ export default function Zones({
                         )}
                     </div>
                 </div>
-            </div>
+            </DirectoryPage>
 
-            <Modal
-                open={editor !== null}
-                close={() => {
-                    if (!zoneForm.processing) setEditor(null);
+            {editor === 'new' && (
+                <CreateZonePanel
+                    today={today}
+                    supervisors={supervisors}
+                    onClose={() => {
+                        setEditor(null);
+                        router.reload({
+                            only: ['zones', 'counts', 'supervisors'],
+                        });
+                    }}
+                    onComplete={() => {
+                        setEditor(null);
+                        router.reload({
+                            only: ['zones', 'counts', 'supervisors'],
+                        });
+                    }}
+                />
+            )}
+            <AccountPanel
+                open={editor !== null && editor !== 'new'}
+                onOpenChange={(open) => {
+                    if (!open && !zoneForm.processing) setEditor(null);
                 }}
-                title={editor === 'new' ? 'Create zone' : 'Edit zone'}
-                description="Zone names must be unique. Delivery days use Monday through Sunday."
-            >
-                <form onSubmit={saveZone} className="space-y-4">
-                    <div className="space-y-1">
-                        <Label htmlFor="zone-name">Zone name</Label>
-                        <Input
-                            id="zone-name"
-                            autoFocus
-                            maxLength={160}
-                            required
-                            value={zoneForm.data.zone_name}
-                            onChange={(event) =>
-                                zoneForm.setData(
-                                    'zone_name',
-                                    event.target.value,
-                                )
-                            }
-                        />
-                    </div>
-                    <div className="space-y-1">
-                        <Label htmlFor="zone-day">Delivery day</Label>
-                        <SearchOptions
-                            id="zone-day"
-                            value={zoneForm.data.delivery_day}
-                            options={dayOptions}
-                            placeholder="Choose a delivery day"
-                            onChange={(value) =>
-                                zoneForm.setData('delivery_day', value)
-                            }
-                        />
-                    </div>
-                    <Errors errors={zoneForm.errors} />
-                    <div className="flex justify-end gap-2">
+                title="Edit zone"
+                description="Zone names must be unique. All zones deliver on Monday."
+                formId="edit-zone-form"
+                onSubmit={saveZone}
+                footer={
+                    <>
                         <Button
-                            variant="outline"
                             type="button"
+                            variant="outline"
                             disabled={zoneForm.processing}
                             onClick={() => setEditor(null)}
                         >
                             Cancel
                         </Button>
                         <Button
+                            type="submit"
+                            form="edit-zone-form"
                             disabled={
                                 zoneForm.processing ||
                                 !zoneForm.data.zone_name.trim()
                             }
                         >
-                            {zoneForm.processing
-                                ? 'Saving...'
-                                : editor === 'new'
-                                  ? 'Create zone'
-                                  : 'Save changes'}
+                            {zoneForm.processing ? 'Saving...' : 'Save changes'}
                         </Button>
-                    </div>
-                </form>
-            </Modal>
-            <Modal
-                open={offer !== null}
-                close={() => setOffer(null)}
-                title="Zone created"
-                description={`${offer?.zone_name ?? 'Your zone'} is saved. You can assign a Supervisor now or later.`}
+                    </>
+                }
             >
-                <div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="outline" onClick={() => setOffer(null)}>
-                        Skip for now
-                    </Button>
-                    <Button
-                        onClick={() => {
-                            if (offer) assign(offer);
-                        }}
-                    >
-                        Assign Supervisor
-                    </Button>
+                <div className="space-y-1">
+                    <Label htmlFor="zone-name">Zone name</Label>
+                    <Input
+                        id="zone-name"
+                        autoFocus
+                        maxLength={160}
+                        required
+                        value={zoneForm.data.zone_name}
+                        onChange={(event) =>
+                            zoneForm.setData('zone_name', event.target.value)
+                        }
+                    />
                 </div>
-            </Modal>
+
+                <Errors errors={zoneForm.errors} />
+            </AccountPanel>
             <Modal
                 open={assignZone !== null}
                 close={() => {
@@ -870,7 +812,7 @@ export default function Zones({
                 title={details?.zone.zone_name ?? 'Zone details'}
                 description={
                     details
-                        ? `${days[details.zone.delivery_day]} delivery · Supervisor assignment history`
+                        ? `Monday delivery · Supervisor assignment history`
                         : ''
                 }
             >

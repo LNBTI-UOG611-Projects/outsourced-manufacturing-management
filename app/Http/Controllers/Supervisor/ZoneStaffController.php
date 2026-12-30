@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Supervisor;
 
+use App\Accounts\AccountDirectoryFilters;
 use App\Accounts\SupervisorStaffAccess;
 use App\Actions\StaffOnboarding;
 use App\Http\Controllers\Controller;
@@ -25,15 +26,12 @@ class ZoneStaffController extends Controller
             'search' => ['nullable', 'string', 'max:160'],
             'role' => ['nullable', Rule::in(SupervisorStaffAccess::ROLES)],
             'zone_id' => ['prohibited'],
-            'status' => ['prohibited'],
+            'status' => ['nullable', Rule::in(AccountDirectoryFilters::STATUSES)],
         ]);
         $query = $this->access->query($actor);
         if (filled($filters['search'] ?? null)) {
             $search = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim($filters['search'])).'%';
             $query->where(fn ($accounts) => $accounts->where('system_users.name', 'ilike', $search)->orWhere('system_users.email', 'ilike', $search));
-        }
-        if (filled($filters['role'] ?? null)) {
-            $query->where('system_users.role', $filters['role']);
         }
         $query = $this->access->verifiedQuery($query);
         if (StaffOnboarding::photoRequired()) {
@@ -42,13 +40,15 @@ class ZoneStaffController extends Controller
                 ->map(static fn (User $account): string => $account->getKey())->all();
             $query->whereIn('system_users.user_id', $ids);
         }
-        $accounts = $query->orderBy('system_users.name')->orderBy('system_users.user_id')
+        $directory = app(AccountDirectoryFilters::class)->apply($query, $filters, SupervisorStaffAccess::ROLES);
+        $accounts = $directory['query']->orderBy('system_users.name')->orderBy('system_users.user_id')
             ->paginate(15)->withQueryString();
         $accounts->through(fn (User $account): array => $this->details($account));
 
         return Inertia::render('supervisor/zone-staff', [
             'accounts' => $accounts,
-            'filters' => ['search' => $filters['search'] ?? '', 'role' => $filters['role'] ?? '', 'status' => '', 'zone_id' => ''],
+            'counts' => $directory['counts'],
+            'filters' => ['search' => $filters['search'] ?? '', 'role' => $filters['role'] ?? '', 'status' => $filters['status'] ?? '', 'zone_id' => ''],
             'roles' => [
                 ['value' => 'outside_worker', 'label' => 'Worker', 'employee_code_preview' => null],
                 ['value' => 'delivery_staff', 'label' => 'Delivery Staff', 'employee_code_preview' => null],

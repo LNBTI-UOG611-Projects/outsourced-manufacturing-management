@@ -25,7 +25,6 @@ beforeEach(function () {
     $this->supervisor = completedStaffTestUser('supervisor');
     $this->worker = completedStaffTestUser('outside_worker');
     $this->zone = DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->value('zone_id');
-    DB::table('iomdms.zones')->where('zone_id', $this->zone)->update(['delivery_day' => 1]);
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId(['manager_id' => $this->manager->getKey(), 'supervisor_id' => $this->supervisor->getKey(), 'zone_id' => $this->zone, 'effective_from' => '2026-12-01', 'effective_to' => '2027-12-31', 'status' => 'active'], 'assignment_id');
     $this->net = NetType::query()->create(['type_name' => 'Assignment Net', 'unit_mfg_price' => '10.00']);
     DB::table('iomdms.worker_qualifications')->insert(['outside_worker_id' => $this->worker->getKey(), 'net_type_id' => $this->net->getKey(), 'weekly_capacity' => 10]);
@@ -48,13 +47,13 @@ function createStockPlan(TestCase $test, int $quantity = 3, string $week = '2026
         ->whereDate('week_start_date', $week)->where('status', StockStatus::Planned->value)->sole();
 }
 
-test('upcoming delivery weeks are calculated strictly after today for every delivery day', function (int $day, string $start, string $end) {
-    DB::table('iomdms.zones')->where('zone_id', $this->zone)->update(['delivery_day' => $day]);
+test('upcoming Monday delivery weeks are calculated strictly after every weekday', function (int $day, string $start, string $end) {
+    $this->travelTo(CarbonImmutable::parse('2026-12-21')->addDays($day - 1));
     $this->get(route('supervisor.stock-assignment.index'))->assertOk()->assertInertia(fn (Assert $p) => $p->where('period.start', $start)->where('period.end', $end));
     $stock = createStockPlan($this, 3, $start);
     expect($stock->net_type_id)->toBe($this->net->getKey())->and($stock->week_start_date->toDateString())->toBe($start);
     $this->assertDatabaseCount('iomdms.stock_items', 0);
-})->with([[1, '2026-12-21', '2026-12-28'], [2, '2026-12-22', '2026-12-29'], [3, '2026-12-23', '2026-12-30'], [4, '2026-12-24', '2026-12-31'], [5, '2026-12-25', '2027-01-01'], [6, '2026-12-26', '2027-01-02'], [7, '2026-12-27', '2027-01-03']]);
+})->with(array_map(fn (int $day): array => [$day, '2026-12-28', '2027-01-04'], range(1, 7)));
 
 test('past arbitrary future and manually selected weeks are rejected', function () {
     foreach (['2026-12-07', '2026-12-28', '2026-12-23'] as $week) {
@@ -244,7 +243,7 @@ test('qualification eligibility and verified zone ownership apply to all writes 
     config(['onboarding.profile_photo_required' => true]);
     $stock = createStockPlan($this);
     match ($reason) {
-        'zone' => DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->update(['zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other', 'delivery_day' => 1], 'zone_id')]),
+        'zone' => DB::table('iomdms.outside_workers')->where('user_id', $this->worker->getKey())->update(['zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other'], 'zone_id')]),
         'photo' => Storage::disk('local')->delete($this->worker->profile_pic),
         'inactive' => $this->worker->forceFill(['account_status' => 'deactivated'])->save(),
         'onboarding' => DB::table('iomdms.company_staff')->where('user_id', $this->worker->getKey())->update(['onboarding_status' => 'pending', 'onboarding_completed_at' => null]),

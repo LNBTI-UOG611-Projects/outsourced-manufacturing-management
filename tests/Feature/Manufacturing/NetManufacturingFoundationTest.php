@@ -22,7 +22,6 @@ afterEach(fn () => $this->travelBack());
 function netFoundationFixture(): array
 {
     $f = routeDeliveryFixture(3);
-    DB::table('iomdms.zones')->where('zone_id', $f['zone'])->update(['delivery_day' => 1]);
     $f['stock']->forceFill(['status' => 'nets_assigned', 'net_type_id' => $f['net']->getKey()])->save();
     DB::table('iomdms.route_assignments')->where('assign_id', $f['journey'])->update(['status' => 'scheduled', 'started_at' => null]);
 

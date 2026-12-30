@@ -1,11 +1,33 @@
 <?php
 
+use App\Manufacturing\CapacityPercentage;
 use App\Manufacturing\DeliveryStockUsage;
 
 test('empty weekly usage leaves all capacity unreserved', function () {
     expect(DeliveryStockUsage::summarize(collect(), collect(), collect()))
-        ->toBe(['usage' => [], 'used' => 0, 'maximum' => null, 'blocked' => null]);
+        ->toBe(['usage' => [], 'used' => 0, 'maximum' => null, 'capacity_percent' => '100.00', 'blocked' => null]);
 });
+
+test('new weekly stock eligibility excludes active assignments and releases cancelled history', function (bool $hasActiveStock, bool $eligible) {
+    expect(DeliveryStockUsage::canPlanNewStock($hasActiveStock, '100.00', null, [30]))->toBe($eligible);
+})->with([
+    'no current assignment' => [false, true],
+    'planned stock is already active' => [true, false],
+    'NET-assigned stock is already active' => [true, false],
+    'cancelled stock history is not active' => [false, true],
+]);
+
+test('weekly stock eligibility applies adjusted capacity and excludes unavailable workers', function (string $percent, int $normalCapacity, int $used, bool $eligible) {
+    $remaining = CapacityPercentage::effective($normalCapacity, $percent) - $used;
+
+    expect(DeliveryStockUsage::canPlanNewStock(false, $percent, null, [$remaining]))->toBe($eligible);
+})->with([
+    'approved zero percent' => ['0.00', 30, 0, false],
+    'approved seventy percent with remaining capacity' => ['70.00', 30, 20, true],
+    'approved seventy percent at its maximum' => ['70.00', 30, 21, false],
+    'no approved request uses normal capacity' => ['100.00', 30, 0, true],
+    'pending or rejected request does not reduce capacity' => ['100.00', 25, 0, true],
+]);
 
 test('typed plans reserve quantity while cancelled empty plans release it', function () {
     $stocks = collect([
@@ -16,7 +38,7 @@ test('typed plans reserve quantity while cancelled empty plans release it', func
     $items = collect(['assigned-a' => collect([(object) ['net_type_id' => 'net-a', 'quantity' => 8]])]);
 
     expect(DeliveryStockUsage::summarize($stocks, $items, collect()))
-        ->toBe(['usage' => ['net-a' => 20], 'used' => 20, 'maximum' => null, 'blocked' => null]);
+        ->toBe(['usage' => ['net-a' => 20], 'used' => 20, 'maximum' => null, 'capacity_percent' => '100.00', 'blocked' => null]);
 });
 
 test('legacy mixed item groups count each net type without inventing a typed plan', function () {
@@ -27,7 +49,7 @@ test('legacy mixed item groups count each net type without inventing a typed pla
     ])]);
 
     expect(DeliveryStockUsage::summarize($stocks, $items, collect()))
-        ->toBe(['usage' => ['net-a' => 4, 'net-b' => 5], 'used' => 9, 'maximum' => null, 'blocked' => null]);
+        ->toBe(['usage' => ['net-a' => 4, 'net-b' => 5], 'used' => 9, 'maximum' => null, 'capacity_percent' => '100.00', 'blocked' => null]);
 });
 
 test('ambiguous allocations still block planning after batching', function (string $case, string $message) {
@@ -44,20 +66,20 @@ test('ambiguous allocations still block planning after batching', function (stri
     ['legacy_draft', 'An overlapping legacy draft needs a Net Type before more stock can be planned.'],
 ]);
 
-test('approved quantity limits use the lowest overlapping limit', function () {
+test('approved percentage limits retain the most restrictive overlapping percentage', function () {
     $requests = collect([
-        (object) ['week_start_date' => '2026-12-21', 'request_type' => 'quantity_change', 'requested_qty' => 25],
-        (object) ['week_start_date' => '2026-12-28', 'request_type' => 'quantity_change', 'requested_qty' => 18],
+        (object) ['week_start_date' => '2026-12-21', 'requested_capacity_percent' => '85.71'],
+        (object) ['week_start_date' => '2026-12-28', 'requested_capacity_percent' => '50.00'],
     ]);
 
     expect(DeliveryStockUsage::summarize(collect(), collect(), $requests))
-        ->toBe(['usage' => [], 'used' => 0, 'maximum' => 18, 'blocked' => null]);
+        ->toBe(['usage' => [], 'used' => 0, 'maximum' => null, 'capacity_percent' => '50.00', 'blocked' => null]);
 });
 
 test('conflicting and unavailable decisions remain blocked', function (bool $unavailable, string $message) {
     $requests = collect([
-        (object) ['week_start_date' => '2026-12-28', 'request_type' => 'quantity_change', 'requested_qty' => 25],
-        (object) ['week_start_date' => '2026-12-28', 'request_type' => $unavailable ? 'unavailable' : 'quantity_change', 'requested_qty' => null],
+        (object) ['week_start_date' => '2026-12-28', 'requested_capacity_percent' => '85.71'],
+        (object) ['week_start_date' => '2026-12-28', 'requested_capacity_percent' => $unavailable ? '0.00' : '85.71'],
     ]);
 
     expect(DeliveryStockUsage::summarize(collect(), collect(), $requests)['blocked'])->toBe($message);

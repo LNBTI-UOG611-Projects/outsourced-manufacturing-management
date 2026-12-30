@@ -20,9 +20,11 @@ export default function WorkerLayout({ children }: PropsWithChildren) {
               ? 'Security'
               : path === '/worker/stock-custody'
                 ? 'Stock Custody'
-                : path === '/worker/my-nets'
-                  ? 'My NETs'
-                  : 'Worker workspace';
+                : path === '/worker/weekly-capacity-requests'
+                  ? 'Weekly Capacity Requests'
+                  : path === '/worker/my-nets'
+                    ? 'My NETs'
+                    : 'Worker workspace';
     const openMore = () => {
         setNotifications(false);
         setMoreOpen(true);

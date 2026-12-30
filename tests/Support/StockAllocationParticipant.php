@@ -114,7 +114,7 @@ function mutateAsWorkforceParticipant(array $payload): array
             'remove' => $skill->delete(),
             'reduce' => $skill->update(['weekly_capacity' => 2]),
             'unavailable' => $requests->insert([
-                'outside_worker_id' => $worker, 'week_start_date' => $week, 'request_type' => 'unavailable', 'status' => 'approved',
+                'outside_worker_id' => $worker, 'week_start_date' => $week, 'requested_capacity_percent' => 0, 'status' => 'approved',
             ]),
             'approve' => $requests->where('outside_worker_id', $worker)->where('week_start_date', $week)
                 ->where('status', 'pending')->update(['status' => 'approved']),

@@ -11,6 +11,29 @@ final class RouteLifecycleRules
 
     public const DEPENDENT_TABLES = ['route_stop_visits', 'stock_handovers', 'location_updates', 'driver_earnings'];
 
+    public static function stockReadyForApproval(string $status, int $quantity, int $items, int $matchingItems): bool
+    {
+        return $status === 'nets_assigned' && $quantity > 0 && $items === $quantity && $matchingItems === $quantity;
+    }
+
+    /** @param array<int, stdClass> $assignments */
+    public static function authorizeStructuralEdit(string $status, array $assignments, bool $dependencies): void
+    {
+        if ($status !== 'proposed' || $dependencies) {
+            throw ValidationException::withMessages(['route' => 'Only Proposed routes without journey activity, custody or receipt history can be edited.']);
+        }
+        foreach ($assignments as $assignment) {
+            if ($assignment->status !== 'scheduled' || ($assignment->driver_agreement_id ?? null) !== null) {
+                throw ValidationException::withMessages(['route' => 'Started, completed, cancelled or agreement-protected journeys cannot be edited.']);
+            }
+            foreach (self::PROTECTED_FIELDS as $field) {
+                if (($assignment->$field ?? null) !== null) {
+                    throw ValidationException::withMessages(['route' => 'Journey execution or confirmed distance history prevents editing.']);
+                }
+            }
+        }
+    }
+
     /** @param array<int, stdClass> $assignments */
     public static function authorizeTransition(string $status, string $action, array $assignments, bool $dependencies): void
     {

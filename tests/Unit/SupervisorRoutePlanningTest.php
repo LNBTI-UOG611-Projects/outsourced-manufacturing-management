@@ -17,6 +17,14 @@ function routePlanPayload(): array
         'schedule_date' => '2026-12-28', 'worker_ids' => ['18D9EC51-A7E2-43FF-B301-973642427094', '00000000-0000-4000-8000-000000000002']];
 }
 
+test('editing requires both original route and assignment versions and preserves stop order', function () {
+    $payload = [...routePlanPayload(), 'expected' => ['route' => '42', 'assignment' => '43']];
+    $result = RoutePlanInput::validate(Request::create('/', 'PATCH', $payload), true);
+    expect($result['expected'])->toBe($payload['expected'])->and($result['worker_ids'][0])->toBe(strtolower($payload['worker_ids'][0]));
+    unset($payload['expected']['assignment']);
+    expect(fn () => RoutePlanInput::validate(Request::create('/', 'PATCH', $payload), true))->toThrow(ValidationException::class);
+});
+
 test('route input preserves selected stop order and normalizes identifiers without storing billing fields', function () {
     $data = RoutePlanInput::validate(Request::create('/', 'POST', routePlanPayload()));
     expect($data['route_name'])->toBe('Veyangoda Monday')

@@ -11,6 +11,32 @@ export type AllocationNetType = {
 
 export type AllocationErrors = Record<string, string[]>;
 
+export type WeeklyStockWorkerAvailability = {
+    capacity_percent: string;
+    stock_id: string | null;
+    nets: { net_type_id: string }[];
+};
+
+export function weeklyStockEmptyMessage(
+    quantityWorkerIds: string[],
+    workers: WeeklyStockWorkerAvailability[],
+): string | null {
+    if (quantityWorkerIds.length > 0) return null;
+
+    const availableQualifiedWorkers = workers.filter(
+        (worker) =>
+            worker.nets.length > 0 && Number(worker.capacity_percent) > 0,
+    );
+    if (
+        availableQualifiedWorkers.length > 0 &&
+        availableQualifiedWorkers.every((worker) => worker.stock_id !== null)
+    ) {
+        return 'All eligible Workers have been assigned stocks for the upcoming week.';
+    }
+
+    return 'No Workers are currently eligible for stock planning this week.';
+}
+
 export type AllocationResponse = {
     status?:
         | 'allocated'
@@ -48,6 +74,9 @@ export function formatValue(minorUnits: bigint): string {
 export async function postAllocation<T>(
     path: string,
     body: object,
+    method: 'POST' | 'PATCH' = 'POST',
+    additionalHeaders: Record<string, string> = {},
+    signal?: AbortSignal,
 ): Promise<{ response: Response; data: T | null }> {
     const csrf = document.cookie
         .split(';')
@@ -56,6 +85,7 @@ export async function postAllocation<T>(
     const headers = new Headers({
         Accept: 'application/json',
         'Content-Type': 'application/json',
+        ...additionalHeaders,
     });
     if (csrf) {
         headers.set(
@@ -65,11 +95,12 @@ export async function postAllocation<T>(
     }
 
     const response = await fetch(path, {
-        method: 'POST',
+        method,
         credentials: 'same-origin',
         redirect: 'manual',
         headers,
         body: JSON.stringify(body),
+        signal,
     });
 
     return {

@@ -2,6 +2,27 @@
 
 @import 'tw-animate-css';
 
+@keyframes supervisor-planning-pulse {
+    0%,
+    100% {
+        transform: scale(0.99);
+    }
+    50% {
+        transform: scale(1);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .supervisor-planning-cta {
+        animation: supervisor-planning-pulse 4s ease-in-out infinite;
+    }
+
+    .supervisor-planning-cta:hover,
+    .supervisor-planning-cta:focus-visible {
+        animation-play-state: paused;
+    }
+}
+
 @keyframes application-taskbar-label-pan {
     0%,
     20% {
@@ -204,6 +225,33 @@
         var(--tw-ring-offset-shadow, 0 0 #0000),
         var(--tw-ring-shadow, 0 0 #0000),
         var(--tw-shadow, 0 0 #0000);
+}
+
+.application-directory {
+    @apply space-y-4;
+}
+
+.application-reveal-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--background);
+    padding-block: 0.5rem;
+    transition: top 180ms ease;
+}
+
+.application-reveal-header[data-revealed='false'] {
+    top: calc(-1 * var(--reveal-header-height, 100vh));
+}
+
+.application-reveal-header[data-scrolled='true'][data-revealed='true'] {
+    box-shadow: 0 8px 14px -12px rgb(15 35 64 / 25%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .application-reveal-header {
+        transition: none;
+    }
 }
 
 .application-shell {

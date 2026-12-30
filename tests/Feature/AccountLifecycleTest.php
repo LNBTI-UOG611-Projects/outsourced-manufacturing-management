@@ -25,7 +25,7 @@ test('staff profile state distinguishes account status from required subtype and
         ['user_id' => $worker->user_id, 'employee_code' => 'W-100', 'onboarding_status' => 'pending', 'onboarding_completed_at' => null],
     ]);
     DB::table('iomdms.managers')->insert(['user_id' => $manager->user_id]);
-    $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone', 'delivery_day' => 1], 'zone_id');
+    $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone'], 'zone_id');
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zoneId, 'address' => 'Test location']);
 
     $rows = $this->actingAs($admin)->get(route('admin.accounts'))->viewData('page')['props']['accounts']['data'];
@@ -161,7 +161,7 @@ test('responsibility lookup labels unresolved custody as unknown', function () {
 test('worker stock commitments are reported without altering historical records', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     $worker = User::factory()->create(['role' => 'outside_worker']);
-    $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone', 'delivery_day' => 2], 'zone_id');
+    $zoneId = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Test zone'], 'zone_id');
     DB::table('iomdms.company_staff')->insert(['user_id' => $worker->user_id, 'employee_code' => 'W-200', 'onboarding_status' => 'completed', 'onboarding_completed_at' => now()]);
     DB::table('iomdms.outside_workers')->insert(['user_id' => $worker->user_id, 'zone_id' => $zoneId, 'address' => 'Test location']);
     $stockId = DB::table('iomdms.stocks')->insertGetId(['outside_worker_id' => $worker->user_id, 'week_start_date' => '2026-12-07', 'planned_quantity' => 3, 'status' => 'planned'], 'stock_id');

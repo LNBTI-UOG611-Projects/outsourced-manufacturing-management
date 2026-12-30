@@ -4,6 +4,7 @@ namespace App\Distribution;
 
 use App\Accounts\SupervisorStaffAccess;
 use App\BusinessClock;
+use App\Manufacturing\DeliveryStockPlanning;
 use App\Manufacturing\ProductionMonitoring;
 use App\Manufacturing\WeeklyStockWorkforce;
 use App\Manufacturing\WorkerItemCustody;
@@ -34,7 +35,7 @@ final class SupervisorStockCustody
         $zone = $this->workforce->currentZone($actor->getKey(), app(BusinessClock::class)->today())['zoneId'];
 
         return $zone !== null && $this->access->currentAssignments($actor)->where('zone_id', $zone)->exists()
-            ? DB::table('iomdms.zones')->where('zone_id', $zone)->first(['zone_id', 'zone_name', 'delivery_day']) : null;
+            ? DB::table('iomdms.zones')->where('zone_id', $zone)->first(['zone_id', 'zone_name']) : null;
     }
 
     public function assignments(?string $zone): Builder
@@ -46,7 +47,7 @@ final class SupervisorStockCustody
             ->join('iomdms.vehicles as vehicle', 'vehicle.vehicle_id', '=', 'a.vehicle_id')
             ->where('r.status', 'approved')->where('a.status', '<>', 'cancelled')
             ->when($zone === null, fn (Builder $query) => $query->whereRaw('false'), fn (Builder $query) => $query->where('r.zone_id', $zone))
-            ->select('a.*', 'r.route_name', 'r.zone_id', 'zone.delivery_day', 'r.status as route_status', 'driver.name as driver_name',
+            ->select('a.*', 'r.route_name', 'r.zone_id', 'r.status as route_status', 'driver.name as driver_name',
                 'vehicle.number as vehicle_number', 'vehicle.owner_delivery_staff_id', 'vehicle.status as vehicle_status', 'driver_profile.zone_id as driver_zone_id');
     }
 
@@ -63,7 +64,7 @@ final class SupervisorStockCustody
     public function ready(stdClass $assignment): bool
     {
         return PreJourneyDispatch::canIssue($assignment, app(BusinessClock::class)->today()->toDateString())
-            && CarbonImmutable::parse($assignment->schedule_date)->isoWeekday() === (int) $assignment->delivery_day
+            && CarbonImmutable::parse($assignment->schedule_date)->isoWeekday() === DeliveryStockPlanning::DELIVERY_DAY
             && $this->execution->activeStaff($assignment->delivery_staff_id, UserRole::Driver)
             && ! DB::table('iomdms.driver_leave_requests')->where('delivery_staff_id', $assignment->delivery_staff_id)->where('status', 'approved')
                 ->whereDate('start_date', '<=', $assignment->schedule_date)->whereDate('end_date', '>=', $assignment->schedule_date)->exists();
@@ -149,7 +150,7 @@ final class SupervisorStockCustody
         $zone = $this->zone($actor);
         $base = $this->assignments($zone?->zone_id);
         $dates = (clone $base)->reorder()->distinct()->pluck('a.schedule_date')->all();
-        $selection = app(RouteAssignmentFilters::class)->resolve($request, $zone === null ? null : (int) $zone->delivery_day, array_values($dates));
+        $selection = app(RouteAssignmentFilters::class)->resolve($request, $zone !== null, array_values($dates));
         $filters = $selection['filters'];
         $mode = $data['mode'] ?? 'issue';
         $routeId = $data['assignment'] ?? '';

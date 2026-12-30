@@ -22,27 +22,46 @@ type Props = {
     selected: string[];
     onToggle?: (id: string) => void;
     assignmentId?: string;
+    editingAssignmentId?: string;
     completed?: boolean;
+    fixedView?: boolean;
+    initialPreview?: {
+        geometry: { type: string; coordinates: [number, number][] };
+        distance_km: number;
+        duration_seconds: number;
+    };
 };
 
-function fitPointsKey(company: RoutePoint, workers: RouteWorker[]): string {
+export function fitPointsKey(
+    company: RoutePoint,
+    workers: RouteWorker[],
+    road: LatLngTuple[] = [],
+): string {
     return JSON.stringify([
         [company.latitude, company.longitude],
         ...workers.flatMap((worker) => {
             const point = manufacturingPoint(worker.latitude, worker.longitude);
             return point ? [[point.latitude, point.longitude]] : [];
         }),
+        ...road,
     ]);
 }
 
-function FitMap({ pointsKey }: { pointsKey: string }) {
+function FitMap({
+    pointsKey,
+    fixedView,
+}: {
+    pointsKey: string;
+    fixedView: boolean;
+}) {
     const map = useMap();
     useEffect(() => {
         const fit = () => {
-            map.invalidateSize();
+            map.invalidateSize(fixedView ? { pan: false } : undefined);
             map.fitBounds(JSON.parse(pointsKey) as LatLngTuple[], {
                 padding: [35, 35],
                 maxZoom: 15,
+                ...(fixedView ? { animate: false } : {}),
             });
         };
         const frame = requestAnimationFrame(fit);
@@ -52,7 +71,7 @@ function FitMap({ pointsKey }: { pointsKey: string }) {
             cancelAnimationFrame(frame);
             observer.disconnect();
         };
-    }, [map, pointsKey]);
+    }, [map, pointsKey, fixedView]);
     return null;
 }
 
@@ -131,10 +150,25 @@ export default function RouteAssignmentMap({
     selected,
     onToggle,
     assignmentId,
+    editingAssignmentId,
     completed = false,
+    initialPreview,
+    fixedView = false,
 }: Props) {
     const [tileError, setTileError] = useState(false);
-    const road = useRoadRoutePreview(selected, assignmentId);
+    const requestedRoad = useRoadRoutePreview(
+        initialPreview ? [] : selected,
+        assignmentId,
+        editingAssignmentId,
+    );
+    const road = initialPreview
+        ? {
+              ...requestedRoad,
+              data: initialPreview,
+              loading: false,
+              error: undefined,
+          }
+        : requestedRoad;
     const line: LatLngTuple[] =
         road.data?.geometry.coordinates.map(([longitude, latitude]) => [
             latitude,
@@ -147,6 +181,17 @@ export default function RouteAssignmentMap({
                 zoom={13}
                 className="route-planning-map relative z-0 h-[48dvh] min-h-80 w-full rounded-xl border border-ash-200 lg:h-[58dvh]"
                 aria-label="Route stop-order preview"
+                {...(fixedView
+                    ? {
+                          dragging: false,
+                          scrollWheelZoom: false,
+                          doubleClickZoom: false,
+                          touchZoom: false,
+                          boxZoom: false,
+                          keyboard: false,
+                          zoomControl: false,
+                      }
+                    : {})}
             >
                 <TileLayer
                     url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -154,7 +199,14 @@ export default function RouteAssignmentMap({
                     maxZoom={19}
                     eventHandlers={{ tileerror: () => setTileError(true) }}
                 />
-                <FitMap pointsKey={fitPointsKey(company, workers)} />
+                <FitMap
+                    pointsKey={fitPointsKey(
+                        company,
+                        workers,
+                        fixedView ? line : [],
+                    )}
+                    fixedView={fixedView}
+                />
                 <Marker
                     position={[company.latitude, company.longitude]}
                     icon={warehouseIcon}

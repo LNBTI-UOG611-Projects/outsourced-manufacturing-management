@@ -6,6 +6,7 @@ use App\Actions\StaffOnboarding;
 use App\Distribution\DriverAvailability;
 use App\Distribution\DriverAvailabilityLookup;
 use App\Http\Middleware\EnforceActiveAccountSession;
+use App\Manufacturing\DeliveryStockPlanning;
 use App\Models\User;
 use App\UserRole;
 use App\Zones\AssignmentPeriod;
@@ -54,7 +55,7 @@ class JourneyAssignmentController extends Controller
                 $q->where(fn (Builder $match) => $match->where('r.route_name', 'ilike', $needle)->orWhere('z.zone_name', 'ilike', $needle)
                     ->orWhere('u.name', 'ilike', $needle)->orWhere('v.number', 'ilike', $needle));
             })
-            ->select('a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'a.status', 'r.route_name', 'z.zone_name', 'z.delivery_day', 'v.number as vehicle_number', 'u.name as driver_name')
+            ->select('a.assign_id', 'a.route_id', 'a.delivery_staff_id', 'a.schedule_date', 'a.status', 'r.route_name', 'z.zone_name', 'v.number as vehicle_number', 'u.name as driver_name')
             ->selectRaw('(select count(*) from iomdms.route_stops s where s.route_id = r.route_id) as stop_count')
             ->when($supervisor, fn (Builder $q) => $q->selectRaw('a.xmin::text as version'))
             ->orderByDesc('a.schedule_date')->orderBy('a.assign_id')->paginate(15)->withQueryString();
@@ -64,7 +65,7 @@ class JourneyAssignmentController extends Controller
 
         $routes = $supervisor ? DB::table('iomdms.routes as r')->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
             ->whereIn('r.zone_id', $this->assignments($actor)->select('zone_id'))->where('r.status', 'proposed')
-            ->orderBy('r.route_name')->orderBy('r.route_id')->get(['r.route_id', 'r.route_name', 'z.zone_name', 'z.delivery_day'])
+            ->orderBy('r.route_name')->orderBy('r.route_id')->get(['r.route_id', 'r.route_name', 'z.zone_name'])
             ->filter(fn (stdClass $route): bool => $this->ready($route->route_id, false))->values() : [];
 
         return Inertia::render($supervisor ? 'supervisor/journeys' : 'manager/journeys', [
@@ -244,7 +245,7 @@ class JourneyAssignmentController extends Controller
         $scope = $this->assignments($actor)->where('zone_id', $zone)->orderBy('assignment_id');
         abort_if(($lock ? $scope->lockForUpdate() : $scope)->first(['assignment_id']) === null, 404);
         $route = DB::table('iomdms.routes as r')->join('iomdms.zones as z', 'z.zone_id', '=', 'r.zone_id')
-            ->where('r.route_id', $id)->where('r.zone_id', $zone)->select('r.route_id', 'r.zone_id', 'r.status', 'z.delivery_day')
+            ->where('r.route_id', $id)->where('r.zone_id', $zone)->select('r.route_id', 'r.zone_id', 'r.status')
             ->when($lock, fn (Builder $q) => $q->lock('FOR UPDATE OF r FOR SHARE OF z'))->first();
         abort_if($route === null, 404);
 
@@ -256,8 +257,8 @@ class JourneyAssignmentController extends Controller
         if ($route->status !== 'proposed' || ! $this->ready($route->route_id, $lock)) {
             $this->invalid('route_id', 'Select an eligible route with a fully located and ordered stop list. Approved routes are read-only.');
         }
-        if ($date < now()->toDateString() || Carbon::parse($date)->dayOfWeekIso !== (int) $route->delivery_day) {
-            $this->invalid('schedule_date', 'Use today or a future date matching the zone delivery day.');
+        if ($date < now()->toDateString() || Carbon::parse($date)->dayOfWeekIso !== DeliveryStockPlanning::DELIVERY_DAY) {
+            $this->invalid('schedule_date', 'Use today or a future date on Monday.');
         }
     }
 

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Accounts\AccountDirectory;
+use App\Accounts\AccountDirectoryFilters;
 use App\Actions\LockAdministratorForAccountWrite;
 use App\Actions\StaffOnboarding;
 use App\Actions\WriteStaffProfile;
@@ -61,9 +62,6 @@ class AccountController extends Controller
                 ->where('system_users.name', 'ilike', '%'.$escaped.'%')
                 ->orWhere('system_users.email', 'ilike', '%'.$escaped.'%'));
         }
-        if (filled($filters['role'] ?? null)) {
-            $query->where('system_users.role', $filters['role']);
-        }
         if (filled($filters['zone_id'] ?? null)) {
             if ($filters['role'] === 'supervisor') {
                 $today = AssignmentPeriod::today();
@@ -79,16 +77,8 @@ class AccountController extends Controller
                 $query->where($filters['role'] === 'delivery_staff' ? 'driver_profile.zone_id' : 'worker_profile.zone_id', $filters['zone_id']);
             }
         }
-        if (in_array($filters['status'] ?? '', ['active', 'deactivated'], true)) {
-            $query->where('system_users.account_status', $filters['status']);
-        }
-        if (in_array($filters['status'] ?? '', ['verified', 'not_verified'], true)) {
-            $verified = $filters['status'] === 'verified';
-            $candidates = (clone $query)->get();
-            $verifiedIds = StaffOnboarding::verifiedAccounts($candidates)->modelKeys();
-            $ids = $verified ? $verifiedIds : array_values(array_diff($candidates->modelKeys(), $verifiedIds));
-            $query->whereIn('system_users.user_id', $ids);
-        }
+        $directory = app(AccountDirectoryFilters::class)->apply($query, $filters, array_column(UserRole::cases(), 'value'));
+        $query = $directory['query'];
 
         $accounts = $query->orderBy('system_users.name')->orderBy('system_users.user_id')->paginate(15)->withQueryString();
         $accounts->through(function (User $account): array {
@@ -105,6 +95,7 @@ class AccountController extends Controller
 
         return Inertia::render('admin/user-accounts', [
             'accounts' => $accounts,
+            'counts' => $directory['counts'],
             'filters' => [
                 'search' => $filters['search'] ?? '',
                 'role' => $filters['role'] ?? '',

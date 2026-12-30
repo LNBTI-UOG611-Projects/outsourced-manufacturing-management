@@ -11,7 +11,7 @@ function registryDriver(string $staffStatus = 'active', array $attributes = []):
 {
     $driver = User::factory()->create(['role' => 'delivery_staff', ...$attributes]);
     DB::table('iomdms.company_staff')->insert(['user_id' => $driver->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staffStatus === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staffStatus === 'active' ? now() : null]);
-    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid(), 'delivery_day' => 1], 'zone_id')]);
+    DB::table('iomdms.delivery_staff')->insert(['user_id' => $driver->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid()], 'zone_id')]);
 
     return $driver;
 }
@@ -71,7 +71,7 @@ test('only Supervisors can write availability and Managers retain read only acce
 test('Supervisor reviews current assignment impact and preserves journeys when changing availability', function (string $status) {
     $driver = registryDriver();
     $id = registryVehicle($driver, 'JOURNEY-1');
-    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Fixture zone', 'delivery_day' => 1], 'zone_id');
+    $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Fixture zone'], 'zone_id');
     $route = DB::table('iomdms.routes')->insertGetId(['zone_id' => $zone, 'route_name' => 'Fixture route', 'status' => 'approved'], 'route_id');
     $assignment = DB::table('iomdms.route_assignments')->insertGetId([
         'route_id' => $route, 'vehicle_id' => $id, 'delivery_staff_id' => $driver->getKey(),

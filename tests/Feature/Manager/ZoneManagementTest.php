@@ -24,7 +24,7 @@ afterEach(fn () => CarbonImmutable::setTestNow());
 
 function managerZone(string $name = 'Colombo'): string
 {
-    return DB::table('iomdms.zones')->insertGetId(['zone_name' => $name, 'delivery_day' => 1], 'zone_id');
+    return DB::table('iomdms.zones')->insertGetId(['zone_name' => $name], 'zone_id');
 }
 
 function zoneAssignmentBody(User $supervisor, string $from = '2026-12-19', ?string $to = '2026-12-31'): array
@@ -44,17 +44,17 @@ function managerAssignment(string $zone): object
 
 test('zone creation succeeds independently of Supervisor assignment and offers assignment afterward', function () {
     $this->supervisor->forceFill(['profile_pic' => null])->save();
-    $this->post(route('manager.zones.store'), ['zone_name' => '  Colombo   West  ', 'delivery_day' => 2])->assertRedirect(route('manager.zones.index'))->assertSessionHasNoErrors();
+    $this->post(route('manager.zones.store'), ['zone_name' => '  Colombo   West  '])->assertRedirect(route('manager.zones.index'))->assertSessionHasNoErrors();
     $zone = DB::table('iomdms.zones')->sole();
-    expect(Str::isUuid($zone->zone_id))->toBeTrue()->and($zone->zone_name)->toBe('Colombo West')->and((int) $zone->delivery_day)->toBe(2);
+    expect(Str::isUuid($zone->zone_id))->toBeTrue()->and($zone->zone_name)->toBe('Colombo West');
     $this->assertDatabaseCount('iomdms.supervisor_zone_assignments', 0);
-    $this->get(route('manager.zones.index'))->assertInertia(fn (Assert $p) => $p->component('manager/zones')->where('createdZone.zone_id', $zone->zone_id)->has('supervisors', 0)->where('days.1', 'Monday')->where('days.7', 'Sunday'));
+    $this->get(route('manager.zones.index'))->assertInertia(fn (Assert $p) => $p->component('manager/zones')->where('createdZone.zone_id', $zone->zone_id)->has('supervisors', 0)->missing('days'));
     $this->assertDatabaseHas('iomdms.audit_logs', ['actor_user_id' => $this->manager->getKey(), 'entity_id' => $zone->zone_id, 'action' => 'zone.created']);
 });
 
 test('zone validation rejects invalid names, duplicates and delivery days', function (array $data, string $field) {
     managerZone('Colombo West');
-    $this->postJson(route('manager.zones.store'), array_replace(['zone_name' => 'Gampaha', 'delivery_day' => 1], $data))->assertUnprocessable()->assertJsonValidationErrors($field);
+    $this->postJson(route('manager.zones.store'), array_replace(['zone_name' => 'Gampaha'], $data))->assertUnprocessable()->assertJsonValidationErrors($field);
     $this->assertDatabaseCount('iomdms.zones', 1);
 })->with([
     [['zone_name' => ''], 'zone_name'], [['zone_name' => str_repeat('a', 161)], 'zone_name'], [['zone_name' => ' COLOMBO   west '], 'zone_name'],
@@ -65,12 +65,12 @@ test('zone validation rejects invalid names, duplicates and delivery days', func
 test('zone edits use optimistic versions and preserve route relationships', function () {
     $zone = managerZone();
     $version = zoneVersion($zone);
-    $this->put(route('manager.zones.update', $zone), ['zone_name' => 'Colombo North', 'delivery_day' => 3, 'expected_version' => $version])->assertSessionHasNoErrors();
-    $this->assertDatabaseHas('iomdms.zones', ['zone_id' => $zone, 'zone_name' => 'Colombo North', 'delivery_day' => 3]);
-    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Stale name', 'delivery_day' => 4, 'expected_version' => $version])->assertUnprocessable()->assertJsonValidationErrors('expected_version');
+    $this->put(route('manager.zones.update', $zone), ['zone_name' => 'Colombo North', 'expected_version' => $version])->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('iomdms.zones', ['zone_id' => $zone, 'zone_name' => 'Colombo North']);
+    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Stale name', 'expected_version' => $version])->assertUnprocessable()->assertJsonValidationErrors('expected_version');
     $route = DB::table('iomdms.routes')->insertGetId(['route_name' => 'Workshop route', 'zone_id' => $zone, 'status' => 'approved'], 'route_id');
-    $this->put(route('manager.zones.update', $zone), ['zone_name' => 'Colombo District', 'delivery_day' => 3, 'expected_version' => zoneVersion($zone)])->assertSessionHasNoErrors();
-    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Colombo District', 'delivery_day' => 4, 'expected_version' => zoneVersion($zone)])->assertUnprocessable()->assertJsonValidationErrors('delivery_day');
+    $this->put(route('manager.zones.update', $zone), ['zone_name' => 'Colombo District', 'expected_version' => zoneVersion($zone)])->assertSessionHasNoErrors();
+    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Colombo District', 'delivery_day' => 2, 'expected_version' => zoneVersion($zone)])->assertUnprocessable()->assertJsonValidationErrors('delivery_day');
     $this->assertDatabaseHas('iomdms.routes', ['route_id' => $route, 'zone_id' => $zone]);
     $this->deleteJson(route('manager.zones.show', $zone))->assertStatus(405);
 });
@@ -79,7 +79,7 @@ test('Stock relationships also protect the established delivery day', function (
     $worker = completedStaffTestUser('outside_worker');
     $zone = DB::table('iomdms.outside_workers')->where('user_id', $worker->getKey())->value('zone_id');
     DB::table('iomdms.stocks')->insert(['outside_worker_id' => $worker->getKey(), 'week_start_date' => '2026-12-21', 'planned_quantity' => 1, 'status' => 'planned']);
-    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Worker zone', 'delivery_day' => 7, 'expected_version' => zoneVersion($zone)])->assertUnprocessable()->assertJsonValidationErrors('delivery_day');
+    $this->putJson(route('manager.zones.update', $zone), ['zone_name' => 'Worker zone', 'delivery_day' => 2, 'expected_version' => zoneVersion($zone)])->assertUnprocessable()->assertJsonValidationErrors('delivery_day');
     $this->assertDatabaseCount('iomdms.stocks', 1);
 });
 
@@ -256,7 +256,7 @@ test('search and assignment filters combine with delivery day', function () {
     $zone = managerZone('Colombo');
     managerZone('Gampaha');
     $this->post(route('manager.zones.assign', $zone), zoneAssignmentBody($this->supervisor));
-    $this->get(route('manager.zones.index', ['search' => 'col', 'delivery_day' => 1, 'assignment' => 'assigned']))->assertInertia(fn (Assert $p) => $p->where('zones.total', 1)->where('zones.data.0.current_supervisors.0', $this->supervisor->name));
+    $this->get(route('manager.zones.index', ['search' => 'col', 'assignment' => 'assigned']))->assertInertia(fn (Assert $p) => $p->where('zones.total', 1)->where('zones.data.0.current_supervisors.0', $this->supervisor->name));
     $this->get(route('manager.zones.index', ['assignment' => 'unassigned']))->assertInertia(fn (Assert $p) => $p->where('zones.total', 1)->where('zones.data.0.zone_name', 'Gampaha'));
 });
 

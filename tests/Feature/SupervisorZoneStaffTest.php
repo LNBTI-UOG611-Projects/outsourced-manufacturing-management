@@ -11,7 +11,7 @@ beforeEach(function () {
     $this->travelTo(CarbonImmutable::parse('2026-12-20 12:00:00', 'Asia/Colombo'));
     $this->manager = completedStaffTestUser('manager');
     $this->supervisor = completedStaffTestUser('supervisor');
-    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Zone Staff Test', 'delivery_day' => 1], 'zone_id');
+    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Zone Staff Test'], 'zone_id');
     $this->assignment = DB::table('iomdms.supervisor_zone_assignments')->insertGetId([
         'manager_id' => $this->manager->getKey(), 'supervisor_id' => $this->supervisor->getKey(), 'zone_id' => $this->zone,
         'effective_from' => '2026-12-19', 'effective_to' => '2026-12-21', 'status' => 'active',
@@ -34,7 +34,9 @@ test('Supervisor lists only their zone staff and supports search and the two rol
     $driver = zoneStaffTestTarget('delivery_staff', $this->zone, ['name' => 'Driver Visible']);
     completedStaffTestUser('outside_worker');
     $this->get(route('supervisor.zone-staff.index'))->assertOk()->assertInertia(fn (Assert $page) => $page
-        ->component('supervisor/zone-staff')->where('accounts.total', 2)->has('roles', 2)->has('zones', 0));
+        ->component('supervisor/zone-staff')->where('accounts.total', 2)->has('roles', 2)->has('zones', 0)
+        ->where('counts.statuses.all', 2)->where('counts.statuses.active', 2)->where('counts.statuses.verified', 2)
+        ->where('counts.roles.outside_worker', 1)->where('counts.roles.delivery_staff', 1)->missing('counts.roles.admin'));
     foreach (['outside_worker' => $worker, 'delivery_staff' => $driver] as $role => $target) {
         $this->get(route('supervisor.zone-staff.index', ['role' => $role]))->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('accounts.total', 1)->where('accounts.data.0.user_id', $target->getKey()));
@@ -44,7 +46,9 @@ test('Supervisor lists only their zone staff and supports search and the two rol
     }
     $this->get(route('supervisor.zone-staff.index', ['search' => '%_']))->assertOk()->assertInertia(fn (Assert $page) => $page
         ->where('accounts.total', 1)->where('accounts.data.0.user_id', $worker->getKey()));
-    foreach (['role' => 'manager', 'zone_id' => $this->zone, 'status' => 'deactivated'] as $key => $value) {
+    $this->get(route('supervisor.zone-staff.index', ['status' => 'deactivated']))->assertOk()->assertInertia(fn (Assert $page) => $page
+        ->where('accounts.total', 0)->where('counts.statuses.all', 2)->where('counts.statuses.deactivated', 0));
+    foreach (['role' => 'manager', 'zone_id' => $this->zone, 'status' => 'unsupported'] as $key => $value) {
         $this->getJson(route('supervisor.zone-staff.index', [$key => $value]))->assertUnprocessable();
     }
 });
@@ -54,7 +58,7 @@ test('hidden staff cannot be listed or accessed through details or photo URLs wi
     $target = zoneStaffTestTarget('outside_worker', $this->zone);
     match ($reason) {
         'zone' => DB::table('iomdms.outside_workers')->where('user_id', $target->getKey())->update([
-            'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other zone', 'delivery_day' => 2], 'zone_id'),
+            'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Other zone'], 'zone_id'),
         ]),
         'inactive' => $target->forceFill(['account_status' => 'deactivated'])->save(),
         'email' => $target->forceFill(['email_verified_at' => null])->save(),

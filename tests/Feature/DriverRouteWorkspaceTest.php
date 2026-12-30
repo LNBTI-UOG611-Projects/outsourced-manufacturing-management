@@ -11,7 +11,7 @@ function workspaceDriver(array $values = [], string $staffStatus = 'active'): Us
     $user = User::factory()->create(['role' => 'delivery_staff', ...$values]);
     DB::table('iomdms.company_staff')->insert(['user_id' => $user->getKey(), 'employee_code' => (string) Str::uuid(), 'onboarding_status' => $staffStatus === 'active' ? 'completed' : 'pending', 'onboarding_completed_at' => $staffStatus === 'active' ? now() : null]);
     giveStaffTestPhoto($user);
-    DB::table('iomdms.delivery_staff')->insert(['user_id' => $user->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid(), 'delivery_day' => 4], 'zone_id')]);
+    DB::table('iomdms.delivery_staff')->insert(['user_id' => $user->getKey(), 'zone_id' => DB::table('iomdms.zones')->insertGetId(['zone_name' => (string) Str::uuid()], 'zone_id')]);
     DB::table('iomdms.vehicles')->insert(['number' => (string) Str::uuid(), 'owner_delivery_staff_id' => $user->getKey(), 'status' => 'available']);
 
     return $user;
@@ -30,7 +30,7 @@ function workspaceJourney(User $driver, string $route, string $status, ?string $
 beforeEach(function () {
     $this->driver = workspaceDriver();
     $this->other = workspaceDriver();
-    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Fixture zone', 'delivery_day' => 4], 'zone_id');
+    $this->zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Fixture zone'], 'zone_id');
     $this->route = DB::table('iomdms.routes')->insertGetId(['route_name' => 'Fixture route', 'zone_id' => $this->zone, 'status' => 'approved'], 'route_id');
 });
 

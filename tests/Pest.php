@@ -103,7 +103,7 @@ function completedStaffTestUser(string $role, array $attributes = []): User
     $profile = ['user_id' => $user->user_id];
     if ($kind === UserRole::Driver || $kind === UserRole::Worker) {
         $profile['zone_id'] = DB::table('iomdms.zones')
-            ->insertGetId(['zone_name' => 'Test zone '.Str::uuid(), 'delivery_day' => 1], 'zone_id');
+            ->insertGetId(['zone_name' => 'Test zone '.Str::uuid()], 'zone_id');
     }
     if ($kind === UserRole::Worker) {
         $profile += ['address' => 'Test address', 'latitude' => 7, 'longitude' => 80];

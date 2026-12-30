@@ -16,20 +16,20 @@ final class RouteAssignmentFilters
     /** @param list<string> $dates
      * @return array{filters: array{search: string, status: string, optimization: string, week: string, week_start: string}, weeks: array{current: ?array{start: string, end: string}, upcoming: ?array{start: string, end: string}, previous: list<array{start: string, end: string}>}, viewingPeriod: ?array{start: string, end: string}}
      */
-    public function resolve(Request $request, ?int $deliveryDay, array $dates): array
+    public function resolve(Request $request, bool $hasZone, array $dates): array
     {
         $data = $request->validate(['search' => ['nullable', 'string', 'max:180'],
             'status' => ['nullable', Rule::in(['proposed', 'approved', 'cancelled'])],
             'optimization' => ['nullable', Rule::in(['optimized', 'not_optimized'])],
             'week' => ['nullable', Rule::in(['current', 'upcoming', 'previous', 'all'])],
             'week_start' => ['nullable', 'date_format:Y-m-d']]);
-        $upcoming = $deliveryDay === null ? null : $this->weeks->upcoming($deliveryDay, app(BusinessClock::class)->today());
+        $upcoming = ! $hasZone ? null : $this->weeks->upcoming(app(BusinessClock::class)->today());
         $current = $upcoming === null ? null : ['start' => CarbonImmutable::parse($upcoming['start'])->subWeek()->toDateString(), 'end' => $upcoming['start']];
         $history = [];
         if ($current !== null) {
             foreach ($dates as $date) {
                 $day = CarbonImmutable::parse($date);
-                $start = $day->subDays(($day->isoWeekday() - $deliveryDay + 7) % 7)->toDateString();
+                $start = $day->subDays(($day->isoWeekday() - DeliveryStockPlanning::DELIVERY_DAY + 7) % 7)->toDateString();
                 if ($start < $current['start']) {
                     $history[$start] = ['start' => $start, 'end' => CarbonImmutable::parse($start)->addWeek()->toDateString()];
                 }

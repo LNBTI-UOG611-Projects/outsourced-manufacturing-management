@@ -1,5 +1,6 @@
-﻿import { Link, usePage } from '@inertiajs/react';
-import { Bell, LogOut, UserRound } from 'lucide-react';
+import { index as capacityRequests } from '@/routes/worker/weekly-capacity-requests';
+import { Link, usePage } from '@inertiajs/react';
+import { Bell, CalendarDays, LogOut, UserRound } from 'lucide-react';
 import {
     Sheet,
     SheetContent,
@@ -54,6 +55,20 @@ export default function WorkerMoreMenu({
                             >
                                 Workspace
                             </h2>
+                            <Link
+                                href={capacityRequests.url()}
+                                onClick={() => onOpenChange(false)}
+                                className={cn(
+                                    itemClass,
+                                    'text-brand-blue hover:bg-brand-blue-light',
+                                )}
+                            >
+                                <CalendarDays
+                                    aria-hidden="true"
+                                    className="size-5"
+                                />
+                                Weekly Capacity Requests
+                            </Link>
                             <button
                                 type="button"
                                 onClick={onNotifications}

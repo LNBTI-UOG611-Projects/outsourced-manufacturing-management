@@ -30,7 +30,11 @@ test('Manager lists verified staff of each allowed role, including deactivated a
         ->component('manager/staff-accounts')->where('accounts.total', 1)
         ->where('accounts.data.0.user_id', $target->getKey())->where('accounts.data.0.role', $role)
         ->where('accounts.data.0.account_status', $status)->where('accounts.data.0.has_profile_photo', true)
-        ->has('roles', 3)->missing('accounts.data.0.password_hash')->missing('accounts.data.0.two_factor_secret'));
+        ->has('roles', 3)->where('counts.statuses.all', 1)->where('counts.statuses.verified', 1)
+        ->where('counts.roles.'.$role, 1)->missing('counts.roles.admin')->missing('counts.roles.manager')
+        ->missing('accounts.data.0.password_hash')->missing('accounts.data.0.two_factor_secret'));
+    $this->get(route('manager.staff-accounts.index', ['status' => 'not_verified']))->assertOk()->assertInertia(fn (Assert $p) => $p
+        ->where('accounts.total', 0)->where('counts.statuses.all', 1)->where('counts.statuses.not_verified', 0));
     $this->get(route('manager.staff-accounts.photo', $target))->assertOk()->assertHeader('cache-control', 'max-age=0, must-revalidate, no-store, private');
 })->with(['supervisor', 'outside_worker', 'delivery_staff'])->with(['active', 'deactivated']);
 
@@ -146,7 +150,7 @@ test('outstanding operational responsibilities are checked again at submission a
     if ($role === 'outside_worker') {
         DB::table('iomdms.stocks')->insert(['outside_worker_id' => $target->getKey(), 'week_start_date' => '2026-12-07', 'planned_quantity' => 1, 'status' => 'planned']);
     } elseif ($role === 'supervisor') {
-        $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Assigned zone', 'delivery_day' => 1], 'zone_id');
+        $zone = DB::table('iomdms.zones')->insertGetId(['zone_name' => 'Assigned zone'], 'zone_id');
         DB::table('iomdms.supervisor_zone_assignments')->insert(['manager_id' => $this->manager->getKey(), 'supervisor_id' => $target->getKey(), 'zone_id' => $zone, 'status' => 'active', 'effective_from' => now()->toDateString(), 'effective_to' => '2099-12-31']);
     } else {
         $zone = DB::table('iomdms.delivery_staff')->where('user_id', $target->getKey())->value('zone_id');

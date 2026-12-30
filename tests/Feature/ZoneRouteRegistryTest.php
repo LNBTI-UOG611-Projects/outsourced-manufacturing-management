@@ -26,7 +26,7 @@ function routeRegistryStaff(string $role, ?string $zone = null): User
 
 function routeRegistryZone(string $name = 'Zone A'): string
 {
-    return DB::table('iomdms.zones')->insertGetId(['zone_name' => $name, 'delivery_day' => 1], 'zone_id');
+    return DB::table('iomdms.zones')->insertGetId(['zone_name' => $name], 'zone_id');
 }
 
 function routeRegistryAssignment(User $supervisor, string $zone, array $overrides = []): string

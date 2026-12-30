@@ -22,11 +22,13 @@ export default function RouteOptimization({
     workers,
     disabled,
     onApply,
+    editingAssignmentId,
 }: {
     selected: string[];
     workers: RouteWorker[];
     disabled: boolean;
     onApply: (ids: string[]) => void;
+    editingAssignmentId?: string;
 }) {
     const key = JSON.stringify(selected);
     const request = useRef<AbortController | null>(null);
@@ -92,7 +94,12 @@ export default function RouteOptimization({
                 method: 'POST',
                 credentials: 'same-origin',
                 headers,
-                body: JSON.stringify({ worker_ids: ids }),
+                body: JSON.stringify({
+                    worker_ids: ids,
+                    ...(editingAssignmentId
+                        ? { editing_assignment_id: editingAssignmentId }
+                        : {}),
+                }),
                 signal: controller.signal,
             });
             const data: Suggestion & {

@@ -26,6 +26,7 @@ export type RouteAssignment = {
     route_name: string;
     schedule_date: string;
     driver_name: string;
+    driver_photo_url?: string | null;
     vehicle_number: string;
     stop_count: number;
     needs_handover: boolean;
@@ -45,7 +46,9 @@ export type RouteAssignment = {
 };
 
 export type RoutePreview = {
-    assignment: RouteAssignment;
+    assignment: Omit<RouteAssignment, 'journey_progress' | 'needs_handover'> & {
+        journey_progress?: RouteAssignment['journey_progress'];
+    };
     workers: RouteWorker[];
     company: RoutePoint;
 };
