@@ -1,6 +1,7 @@
 import { index as capacityRequests } from '@/routes/supervisor/weekly-capacity-requests';
 import {
     LayoutDashboard,
+    CalendarDays,
     Package,
     PackageCheck,
     Route,
@@ -25,9 +26,9 @@ export const supervisorNavigation: ApplicationNavigationGroup[] = [
                 icon: LayoutDashboard,
             },
             {
-                title: 'Weekly Capacity Requests',
+                title: 'Capacity Requests',
                 href: capacityRequests.url(),
-                icon: Package,
+                icon: CalendarDays,
             },
             { title: 'Zone Staff', href: zoneStaff.url(), icon: UsersRound },
             {
