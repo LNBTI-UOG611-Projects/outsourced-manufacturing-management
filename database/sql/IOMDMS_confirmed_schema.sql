@@ -1,15 +1,13 @@
--- IOMDMS — Confirmed current PostgreSQL schema reference
--- Updated: 2026-12-30
--- Source: verified Neon 24-migration baseline plus local-only capacity request tracking and cancellation migrations.
--- Baseline verified against TempMain 765333e7c01f150e46aed3ab0dd74bacd04e6a60 and local catalogs.
--- LOCAL CHANGE NOT YET SYNCHRONIZED TO NEON: local migration count is 26; Neon was not accessed for this change.
--- Local structure: 36 tables, 256 columns, 212 non-NOT-NULL constraints, 105 indexes, 6 functions, 7 triggers, 5 sequences.
--- Monday-only deliveries: no zones.delivery_day. Capacity requests use requested_capacity_percent.
--- The cancelled stock-name feature is absent.
--- REFERENCE ONLY: never an upgrade or restore script for populated databases.
+-- IOMDMS - Confirmed PostgreSQL schema reference
+-- Verified: 2026-12-31 against existing Neon iomdms_shared using TLS verify-full.
+-- Source: actual post-upgrade PostgreSQL schema-only export; 26 authoritative Laravel migrations.
+-- Domain structure: 36 tables, 256 columns, 212 non-NOT-NULL constraints, 105 indexes, 6 functions, 7 triggers, 5 sequences.
+-- Monday-only deliveries; percentage-based capacity requests with review tracking and cancellation history.
+-- No review note or cancelled stock-name feature. No local-only schema delta remains.
+-- REFERENCE ONLY: never execute as an upgrade or restore script for populated databases.
 -- Fresh installs use immutable IOMDMS_bootstrap_schema_v1.sql and versioned migrations.
--- No business rows, credentials, ledger rows, owners, privileges or current sequence values.
--- Required public extension retained from the previous reference:
+-- Contains no business rows, credentials, ledger rows, privileges or runtime sequence values.
+-- Existing required extension is verified in the public schema:
 CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
 -- Authoritative migration order:
 -- 01. 2026_11_17_135029_add_fortify_columns_to_system_users_table.php
@@ -36,8 +34,8 @@ CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
 -- 22. 2026_12_26_000001_protect_receiver_verified_company_returns.php
 -- 23. 2026_12_28_142728_remove_zone_delivery_day_for_monday_deliveries.php
 -- 24. 2026_12_28_153203_convert_availability_requests_to_capacity_percentages.php
--- 25. 2026_12_30_000000_add_review_tracking_to_availability_requests.php (local only)
--- 26. 2026_12_30_000001_allow_cancelled_capacity_requests.php (local only)
+-- 25. 2026_12_30_000000_add_review_tracking_to_availability_requests.php
+-- 26. 2026_12_30_000001_allow_cancelled_capacity_requests.php
 
 --
 -- PostgreSQL database dump
@@ -317,6 +315,9 @@ ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN week_start_date SET (
 ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN reason SET (pg_attver=29482176);
 ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN status SET (pg_attver=29482176);
 ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN requested_capacity_percent SET (pg_attver=39490120);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN requested_at SET (pg_attver=40421680);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN reviewed_by SET (pg_attver=40423024);
+ALTER TABLE ONLY iomdms.availability_requests ALTER COLUMN reviewed_at SET (pg_attver=40423472);
 
 
 --
@@ -2075,7 +2076,11 @@ ALTER TABLE ONLY iomdms.audit_logs
 ALTER TABLE ONLY iomdms.availability_requests
     ADD CONSTRAINT fk_availability_requests_1 FOREIGN KEY (outside_worker_id) REFERENCES iomdms.outside_workers(user_id) ON DELETE RESTRICT;
 
--- Local-only request review metadata; historical reviewer details may remain null.
+
+--
+-- Name: availability_requests fk_availability_requests_reviewer; Type: FK CONSTRAINT; Schema: iomdms; Owner: -
+--
+
 ALTER TABLE ONLY iomdms.availability_requests
     ADD CONSTRAINT fk_availability_requests_reviewer FOREIGN KEY (reviewed_by) REFERENCES iomdms.supervisors(user_id) ON DELETE RESTRICT;
 
