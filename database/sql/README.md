@@ -1,5 +1,29 @@
 # IOMDMS PostgreSQL initialization and identity upgrades
 
+## Local-only Pending capacity request cancellation — migration 26
+
+`2026_12_30_000001_allow_cancelled_capacity_requests.php` adds `cancelled` to the existing status check without changing columns, historical rows or the active-request unique index. Only `pending` and `approved` occupy the unique Worker/week slot. Cancelled requests remain visible under All history and never affect capacity. Approved requests cannot be cancelled by Workers.
+
+Applied exclusively to verified `127.0.0.1:5432/iomdms` after a validated custom-format backup (`iomdms-before-capacity-cancellation-20261230-160335.dump` in the local temporary directory). The ledger now contains **26 migrations**. All 36 domain-table fingerprints, including the existing Pending request, were unchanged by the migration. This local-only delta is reflected in `IOMDMS_confirmed_schema.sql`; Neon was not accessed.
+
+Cancellation requires the authenticated owner, explicit confirmation and a still-Pending row. It shares approval/rejection's transaction advisory lock and Worker/request row locks, preserves submission/review metadata and appends a `capacity.cancelled` audit event. The losing cancellation/approval attempt rejects the terminal state. `tests/Support/verify-local-capacity-cancellation.php` is an opt-in, exact-local-database-guarded rollback harness: 31 assertions cover authorization, immutable terminal decisions, both serialized decision orders, two-connection lock exclusion, reapplication, history and approved-only capacity. All temporary scenario writes are rolled back and original domain fingerprints checked. This is not a claim of simultaneous HTTP race testing.
+
+## Local-only capacity request tracking — migration 25
+
+`2026_12_30_000000_add_review_tracking_to_availability_requests.php` adds only `requested_at TIMESTAMPTZ NOT NULL DEFAULT now()`, nullable `reviewed_by` (Supervisor FK, `ON DELETE RESTRICT`) and nullable `reviewed_at`. It is forward-only. Existing percentages/statuses are untouched; historical reviewer IDs/times stay null. For pre-existing rows, the required submission timestamp defaults to migration time and must not be represented as a recovered historical submission time. No review note is added.
+
+Applied only to verified loopback `127.0.0.1:5432/iomdms` after a validated backup. Its request table was empty. All 36 original domain-table data fingerprints were preserved; ten rolled-back database assertions covered defaults, legacy-null reviews, persistence and reviewer foreign-key rejection. The local ledger is now **25**. `IOMDMS_confirmed_schema.sql` includes this explicitly local-only delta. Neon was not accessed or migrated, and the 24-migration agreement below describes the earlier baseline.
+
+Submission/review timestamps use real time. Pending submissions explicitly have null review fields. Approval/rejection keeps existing authorization, zone checks, advisory/row locks and duplicate-decision protection, and records the authenticated Supervisor and review timestamp in the same transaction as the decision/audit event. Clients cannot supply the tracking fields.
+
+## Verified current reference and non-destructive local upgrade
+
+On 30 December 2026, actual read-only Neon `iomdms_shared` and local `iomdms` catalogs were compared after the explicitly approved selective local replacement. Both ledgers contain **24 authoritative migrations**. Tables, columns, constraints, indexes, trigger/function definitions and sequence configuration agree. Runtime sequence positions and business data are not part of schema equivalence.
+
+`IOMDMS_confirmed_schema.sql` is a schema-only reference extracted from that actual verified structure. It includes Monday-only deliveries (no `zones.delivery_day`) and percentage-based capacity requests (`requested_capacity_percent`), and excludes the cancelled stock-name feature. No source rows or credentials are included. Never import this final snapshot into an existing database; the immutable bootstrap and versioned migration chain remain the installation/upgrade mechanism.
+
+The separately guarded `UpgradeLegacyLocalIomdms` path does **not** rebuild or reset a database. It requires exact loopback identity, a validated archive/fingerprint manifest, table locks and reviewed identity preservation or an explicitly approved demo replacement policy. Direct migrations still fail closed. See [preservation and selective replacement contract](../../docs/integration/non-destructive-local-identity-upgrade.md). The destructive tool below was not used for this upgrade.
+
 ## Destructive local rebuild (explicit approval required)
 
 `--rebuild-local` is disabled by default and is independent of normal initialization

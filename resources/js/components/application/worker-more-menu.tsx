@@ -57,10 +57,17 @@ export default function WorkerMoreMenu({
                             </h2>
                             <Link
                                 href={capacityRequests.url()}
+                                aria-current={
+                                    url.split('?')[0] === capacityRequests.url()
+                                        ? 'page'
+                                        : undefined
+                                }
                                 onClick={() => onOpenChange(false)}
                                 className={cn(
                                     itemClass,
-                                    'text-brand-blue hover:bg-brand-blue-light',
+                                    url.split('?')[0] === capacityRequests.url()
+                                        ? 'bg-brand-blue text-white hover:bg-brand-blue-hover'
+                                        : 'text-brand-blue hover:bg-brand-blue-light',
                                 )}
                             >
                                 <CalendarDays

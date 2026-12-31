@@ -93,6 +93,8 @@ class IomdmsDatabase
             'database/migrations/2026_12_26_000001_protect_receiver_verified_company_returns.php',
             'database/migrations/2026_12_28_142728_remove_zone_delivery_day_for_monday_deliveries.php',
             'database/migrations/2026_12_28_153203_convert_availability_requests_to_capacity_percentages.php',
+            'database/migrations/2026_12_30_000000_add_review_tracking_to_availability_requests.php',
+            'database/migrations/2026_12_30_000001_allow_cancelled_capacity_requests.php',
         ];
     }
 
@@ -141,6 +143,9 @@ class IomdmsDatabase
         }
         $database = $connection->scalar('SELECT current_database()');
         if ($database === 'iomdms') {
+            if (UpgradeLegacyLocalIomdms::authorized($connection)) {
+                return;
+            }
             if (config('iomdms.local_rebuild_connection') === $connection && $connection->transactionLevel() > 0) {
                 RebuildLocalIomdms::assertConnection($connection);
 

@@ -240,6 +240,13 @@
     transition: top 180ms ease;
 }
 
+/* The Worker workspace already has its own sticky top navigation. */
+.capacity-requests-page > .application-reveal-header {
+    position: static;
+    z-index: auto;
+    padding-block: 0;
+}
+
 .application-reveal-header[data-revealed='false'] {
     top: calc(-1 * var(--reveal-header-height, 100vh));
 }

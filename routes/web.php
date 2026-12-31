@@ -68,9 +68,11 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:'.UserRole::Worker->value)->prefix('worker/weekly-capacity-requests')->name('worker.weekly-capacity-requests.')->group(function () {
         Route::get('/', [WeeklyCapacityRequestController::class, 'index'])->name('index');
         Route::post('/', [WeeklyCapacityRequestController::class, 'store'])->middleware('throttle:10,1')->name('store');
+        Route::post('{capacityRequest}/cancel', [WeeklyCapacityRequestController::class, 'cancel'])->whereUuid('capacityRequest')->middleware('throttle:10,1')->name('cancel');
     });
     Route::middleware('role:'.UserRole::Supervisor->value)->prefix('supervisor/weekly-capacity-requests')->name('supervisor.weekly-capacity-requests.')->group(function () {
         Route::get('/', [WeeklyCapacityRequestController::class, 'index'])->name('index');
+        Route::post('selected/{decision}', [WeeklyCapacityRequestController::class, 'decideSelected'])->whereIn('decision', ['approved', 'rejected'])->middleware('throttle:10,1')->name('decide-selected');
         Route::post('{capacityRequest}/{decision}', [WeeklyCapacityRequestController::class, 'decide'])->whereUuid('capacityRequest')->whereIn('decision', ['approved', 'rejected'])->name('decide');
     });
     Route::middleware('role:'.UserRole::Admin->value)->prefix('admin')->name('admin.')->group(function () {
